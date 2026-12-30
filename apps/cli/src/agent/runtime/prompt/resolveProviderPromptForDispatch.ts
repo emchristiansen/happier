@@ -2,6 +2,7 @@ import {
     HAPPIER_STRUCTURED_INPUT_METADATA_KEY_V1,
     MENTION_BOUNDS,
     sanitizeMentionRefsV1,
+    renderSessionMessageProvenanceContextV1,
 } from '@happier-dev/protocol';
 
 import { fitHappierReplaySeedWithinTotalBudget } from '@happier-dev/agents';
@@ -16,6 +17,7 @@ import {
     type StructuredInputCatalogReaders,
 } from '@/agent/runtime/prompt/resolveStructuredInputProviderContext';
 import { buildSessionReferenceBlockV1 } from '@/agent/runtime/prompt/sessionReferenceBlock';
+import { makeHappierAuthoredPromptTextInertForSession } from '@/agent/runtime/prompt/happierAuthoredPromptText';
 import { logger } from '@/ui/logger';
 
 /**
@@ -92,7 +94,7 @@ export type ResolvedProviderPromptForDispatch = Readonly<{
     settleReplaySeedOnProviderAcceptance: () => Promise<ReplaySeedSettlementResultV1>;
 }>;
 
-export async function resolveProviderPromptForDispatch(params: Readonly<{
+type ProviderPromptDispatchParameters = Readonly<{
     session: ProviderPromptDispatchSession;
     userText: string;
     allowSeed: boolean;
@@ -101,12 +103,46 @@ export async function resolveProviderPromptForDispatch(params: Readonly<{
     refreshMetadataBeforeRead: boolean;
     meta?: unknown;
     catalogs?: StructuredInputCatalogReaders;
-}>): Promise<ResolvedProviderPromptForDispatch> {
+    providerContext?: string;
+}>;
+
+type ReplaySeedReadOptions = Pick<ProviderPromptDispatchParameters, 'nowMs' | 'refreshMetadataBeforeRead'>;
+
+export async function resolveProviderPromptForDispatch(
+    params: ProviderPromptDispatchParameters,
+): Promise<ResolvedProviderPromptForDispatch> {
+    const finalize = await prepareProviderPromptForDispatch(params);
+    return await finalize(params);
+}
+
+/** Resolve and validate input context ahead of admission. Read the replay seed at admission time. */
+export async function prepareProviderPromptForDispatch(
+    params: Omit<ProviderPromptDispatchParameters, keyof ReplaySeedReadOptions>,
+): Promise<(options: ReplaySeedReadOptions) => Promise<ResolvedProviderPromptForDispatch>> {
     // Built from the INBOUND metadata, before resolution strips `mentions[]`. It is a text
     // projection, so it reaches every backend family and both directions (send and steer)
     // without a single signature change (D-21a) — including the backends whose prompt call
     // takes only a string.
-    const sessionReferenceBlock = buildSessionReferenceBlockV1(params.meta);
+    // Every block Happier adds around the user's own text (a relayed agent message, Session
+    // references, provider context) keeps quoted slash commands inert for an agent that runs them
+    // anywhere in a prompt; the user's typed text keeps its exact bytes.
+    const inert = (text: string | null | undefined): string | null => (
+        text ? makeHappierAuthoredPromptTextInertForSession(text, params.session.getMetadataSnapshot()) : null
+    );
+    const sessionReferenceBlock = inert(buildSessionReferenceBlockV1(params.meta));
+    // Keep slash-prefixed input in its existing provider-command position. This
+    // controls layout only; the provider's existing command owner decides dispatch.
+    const preserveCommandSyntax = params.userText.trimStart().startsWith('/');
+    const senderContext = inert(renderSessionMessageProvenanceContextV1(
+        params.meta, preserveCommandSyntax ? undefined : params.userText,
+    ));
+    const messagePrompt = [
+        senderContext && !preserveCommandSyntax ? senderContext : params.userText,
+        sessionReferenceBlock,
+        preserveCommandSyntax ? senderContext : null,
+        inert(params.providerContext),
+    ].filter((block): block is string => Boolean(block)).join('\n\n');
+    const framingChars = messagePrompt.length - params.userText.length;
 
     // Reference resolution runs BEFORE the seed, because consuming the replay seed mutates
     // session metadata: a send rejected by D-27 must not have burned the seed on its way out.
@@ -137,6 +173,14 @@ export async function resolveProviderPromptForDispatch(params: Readonly<{
         }
     }
 
+    return (options) => finalizeProviderPrompt({ ...params, ...options, messagePrompt, framingChars, meta });
+}
+
+async function finalizeProviderPrompt(params: ProviderPromptDispatchParameters & Readonly<{
+    messagePrompt: string;
+    framingChars: number;
+}>): Promise<ResolvedProviderPromptForDispatch> {
+    const { messagePrompt, framingChars, meta } = params;
     const seedResolution = await resolveProviderPromptWithReplaySeed({
         session: params.session,
         userText: params.userText,
@@ -161,14 +205,12 @@ export async function resolveProviderPromptForDispatch(params: Readonly<{
             // A persisted seed may have been sealed under a larger Account or
             // wire cap than this daemon allows. Even without a Session
             // reference it therefore goes through the one dispatch budget;
-            // only the actual rendered reference block consumes a reservation.
-            reservedChars: sessionReferenceBlock ? sessionReferenceBlock.length + 2 : 0,
+            // only the rendered reference and sender context consumes a reservation.
+            reservedChars: Math.max(0, framingChars),
             maxPromptChars: configuration.replaySeedMaxChars,
         })
         : '';
-    const promptBody = seedResolution.seedApplied
-        ? (fittedSeedText ? `${fittedSeedText}\n\n${params.userText}` : params.userText)
-        : seedResolution.providerPrompt;
+    const providerPrompt = fittedSeedText ? `${fittedSeedText}\n\n${messagePrompt}` : messagePrompt;
 
     // Applied means DELIVERED. When the reservation leaves no room the fit yields
     // nothing and the provider receives only the user's text, so reporting the
@@ -179,7 +221,7 @@ export async function resolveProviderPromptForDispatch(params: Readonly<{
     const seedDelivered = seedResolution.seedApplied && fittedSeedText.length > 0;
 
     return {
-        providerPrompt: sessionReferenceBlock ? `${promptBody}\n\n${sessionReferenceBlock}` : promptBody,
+        providerPrompt,
         meta,
         seedApplied: seedDelivered,
         seedText: fittedSeedText || seedResolution.seedText,

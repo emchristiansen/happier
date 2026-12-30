@@ -20,6 +20,8 @@ export const AGENT_PROVIDER_IDS_V1 = [
   'devin',
   'copilot',
   'fx',
+  'agy',
+  'goose',
 ] as const;
 
 export type AgentProviderIdV1 = (typeof AGENT_PROVIDER_IDS_V1)[number];

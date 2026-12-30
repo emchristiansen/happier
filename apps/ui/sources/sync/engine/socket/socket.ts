@@ -5,7 +5,9 @@ import type { EphemeralUpdate } from '@happier-dev/protocol/updates';
 import { isPlainMachineDataKeyMarker, type ActionOperationRevisionEphemeralV1 } from '@happier-dev/protocol';
 import type { Metadata, Session } from '@/sync/domains/state/storageTypes';
 import type { Machine } from '@/sync/domains/state/storageTypes';
+import { isSessionListViewportRowDemanded } from '@/sync/domains/session/listing/sessionListViewportDemand';
 import { buildPendingChangedSessionPatch } from './pendingChangedSessionPatch';
+import { hasUncommittedLocalOutboundProjection } from '@/sync/store/domains/pending';
 import { isSessionVisible } from '@/sync/domains/session/activeViewingSession';
 import { computeNextSessionSeqFromUpdate } from '@/sync/domains/session/sequence/realtimeSessionSeq';
 import { normalizeSessionOrderingNumber, reconcileSessionSnapshot, resolveSessionPresence, shouldPreserveSessionRequestProjection } from '@/sync/domains/session/sessionLifecycleProjection';
@@ -34,6 +36,7 @@ import {
 } from '@/sync/engine/sessions/sessionApplyCoalescer';
 import { createSessionListRenderableProjectionPatchCoalescer } from '@/sync/engine/sessions/sessionListRenderableProjectionPatchCoalescer';
 import { createSessionMessageApplyCoalescer } from '@/sync/engine/sessions/sessionMessageApplyCoalescer';
+import { socketApplyFrame } from '@/sync/engine/sessions/socketApplyFrame';
 import {
     setReceivedSessionMessageApplier,
     settleReceivedSessionMessages,
@@ -103,6 +106,7 @@ import { normalizeRelationshipUpdatedUpdateBody } from '@/sync/engine/social/rel
 import { parseEphemeralUpdate, parseUpdateContainer } from './socketParse';
 import type { DirectSessionTranscriptUpdatedEphemeralUpdate } from './socketParse';
 import { FeedBodySchema } from '@/sync/domains/social/feedTypes';
+import { invalidateAccountPlan } from '@/sync/domains/plans/accountPlanResource';
 export { parseEphemeralUpdate, parseUpdateContainer } from './socketParse';
 
 type ApplySessions = (sessions: Array<Omit<Session, 'presence'> & { presence?: 'online' | number }>) => void;
@@ -120,6 +124,7 @@ type SocketMessageApplyHandlers = Readonly<{
 
 type DurableMessageProjectionPatchPayload = Readonly<{
     updateData: Pick<ApiUpdateContainer, 'seq' | 'createdAt'>;
+    cloudCopyLeftAt?: null;
     rawMessage: ApiMessage | undefined;
     messageSeq: number | null;
 }>;
@@ -195,6 +200,7 @@ const durableMessageProjectionPatchCoalescer = createSessionListRenderableProjec
     buildPatch: ({ renderable, payload }) => buildCacheOnlyDurableMessageProjectionPatch({
         renderable,
         updateData: payload.updateData,
+        cloudCopyLeftAt: payload.cloudCopyLeftAt,
         rawMessage: payload.rawMessage,
         messageSeq: payload.messageSeq,
     }),
@@ -310,6 +316,8 @@ const cacheOnlySessionMetadataHydrationCoalescer = createSessionLeadingTrailingC
 });
 
 export function resetSocketSessionProjectionStateForServerScope(): void {
+    // Settle frame-pending applies now; work from the previous scope fails its guard and is skipped.
+    socketApplyFrame.flushNow();
     durableMessageProjectionPatchCoalescer.reset();
     cacheOnlySessionUpdateProjectionPatchCoalescer.reset();
     activityRenderableProjectionPatchCoalescer.reset();
@@ -357,18 +365,27 @@ function normalizeProjectionSeq(value: unknown): number | null {
     return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.trunc(value)) : null;
 }
 
-function shouldReportReadyProjectionAdvance(
+type SocketReadyProjectionObserver = (sessionId: string, observation: Readonly<{
+    seq: number;
+    advancesUnreadProjection: boolean;
+}>) => void;
+
+function observeSocketReadyProjection(
     previous: Pick<SessionListRenderableSession, 'latestReadyEventSeq' | 'lastViewedSessionSeq' | 'metadata'> | Pick<Session, 'latestReadyEventSeq' | 'lastViewedSessionSeq' | 'metadata'> | null | undefined,
-    nextReadySeq: unknown,
-): nextReadySeq is number {
-    const normalizedReadySeq = normalizeProjectionSeq(nextReadySeq);
-    if (normalizedReadySeq === null) return false;
+    updateBody: Readonly<{ id: string; latestReadyEventSeq?: number | null }>,
+    onReadyProjection?: SocketReadyProjectionObserver,
+): boolean {
+    const seq = normalizeProjectionSeq(updateBody.latestReadyEventSeq);
     const previousReadySeq = normalizeProjectionSeq(previous?.latestReadyEventSeq) ?? 0;
+    if (seq === null || seq === 0) return false;
     const lastViewedSessionSeq =
         normalizeProjectionSeq(previous?.lastViewedSessionSeq)
         ?? normalizeProjectionSeq(previous?.metadata?.readStateV1?.sessionSeq)
         ?? 0;
-    return normalizedReadySeq > previousReadySeq && normalizedReadySeq > lastViewedSessionSeq;
+    const advancesUnreadProjection = previous != null && seq > previousReadySeq && seq > lastViewedSessionSeq;
+    // The live occurrence may arrive after HTTP has already applied a newer projection.
+    onReadyProjection?.(updateBody.id, { seq, advancesUnreadProjection });
+    return advancesUnreadProjection;
 }
 
 function isTerminalTurnStatus(value: unknown): boolean {
@@ -477,6 +494,9 @@ function buildCacheOnlySessionProjectionPatch(params: Readonly<{
     if (updateBody.lastRuntimeIssue === null || (updateBody.lastRuntimeIssue && typeof updateBody.lastRuntimeIssue === 'object')) {
         patch.lastRuntimeIssue = updateBody.lastRuntimeIssue;
     }
+    if (typeof updateBody.cloudCopyLeftAt === 'number' || updateBody.cloudCopyLeftAt === null) {
+        patch.cloudCopyLeftAt = updateBody.cloudCopyLeftAt;
+    }
     if (typeof updateBody.archivedAt === 'number' || updateBody.archivedAt === null) {
         patch.archivedAt = updateBody.archivedAt;
     }
@@ -524,6 +544,7 @@ function hasSafeCacheOnlySessionProjectionFields(updateBody: any): boolean {
         'latestTurnStatusObservedAt',
         'lastRuntimeIssue',
         'archivedAt',
+        'cloudCopyLeftAt',
         'meaningfulActivityAt',
     ].some((key) => Object.prototype.hasOwnProperty.call(updateBody, key))
         || hasSessionRuntimeActivityProjectionFields(updateBody);
@@ -636,11 +657,8 @@ function requestVisibleCacheOnlySessionHydration(params: Readonly<{
     });
 }
 
-function buildCacheOnlyDurableMessageProjectionPatch(params: Readonly<{
+function buildCacheOnlyDurableMessageProjectionPatch(params: DurableMessageProjectionPatchPayload & Readonly<{
     renderable: SessionListRenderableSession;
-    updateData: Pick<ApiUpdateContainer, 'seq' | 'createdAt'>;
-    rawMessage: ApiMessage | undefined;
-    messageSeq: number | null;
 }>): Readonly<Partial<Omit<SessionListRenderableSession, 'id'>>> {
     const { renderable, updateData, rawMessage, messageSeq } = params;
     const attentionImpact = storedSessionMessageAttentionImpact(rawMessage);
@@ -659,6 +677,8 @@ function buildCacheOnlyDurableMessageProjectionPatch(params: Readonly<{
     const currentMeaningfulActivityAt = finiteNumber(renderable.meaningfulActivityAt);
     const patch: Partial<Omit<SessionListRenderableSession, 'id'>> = {
         seq: nextSessionSeq,
+        ...(params.cloudCopyLeftAt === null && typeof renderable.cloudCopyLeftAt === 'number'
+            && (updateCreatedAt ?? 0) >= renderable.cloudCopyLeftAt ? { cloudCopyLeftAt: null } : {}),
         updatedAt: updateCreatedAt === null
             ? renderable.updatedAt
             : Math.max(currentUpdatedAt ?? updateCreatedAt, updateCreatedAt),
@@ -679,7 +699,8 @@ function shouldDeferLeadingDurableMessageProjectionPatch(params: Readonly<{
     renderable: SessionListRenderableSession;
     patch: Readonly<Partial<Omit<SessionListRenderableSession, 'id'>>>;
 }>): boolean {
-    return (params.renderable.hasUnreadMessages === true) === (params.patch.hasUnreadMessages === true);
+    return params.patch.cloudCopyLeftAt === undefined
+        && (params.renderable.hasUnreadMessages === true) === (params.patch.hasUnreadMessages === true);
 }
 
 function hasPatchField(
@@ -729,6 +750,7 @@ function classifyCacheOnlySessionUpdateProjectionPatch(params: Readonly<{
         active: patchBooleanFieldChanged(renderable, patch, 'active'),
         thinking: patchBooleanFieldChanged(renderable, patch, 'thinking'),
         archived: patchNullableFieldChanged(renderable, patch, 'archivedAt'),
+        cloudCopyLeft: patchNullableFieldChanged(renderable, patch, 'cloudCopyLeftAt'),
         runtimeIssue: hasPatchField(patch, 'lastRuntimeIssue')
             && !areSessionRuntimeIssuesEqual(renderable.lastRuntimeIssue ?? null, patch.lastRuntimeIssue ?? null),
         runtimeActivityCount: patchNumberFieldChanged(renderable, patch, 'runtimeActivityActiveCount'),
@@ -744,6 +766,7 @@ function classifyCacheOnlySessionUpdateProjectionPatch(params: Readonly<{
             || reasons.active
             || reasons.thinking
             || reasons.archived
+            || reasons.cloudCopyLeft
             || reasons.runtimeIssue
             || reasons.runtimeActivityCount
             || reasons.runtimeActivityState
@@ -792,11 +815,8 @@ function applyCacheOnlySessionUpdateProjectionPatch(params: Readonly<{
     );
 }
 
-function applyCacheOnlyDurableMessageProjectionPatch(params: Readonly<{
+function applyCacheOnlyDurableMessageProjectionPatch(params: DurableMessageProjectionPatchPayload & Readonly<{
     sessionId: string;
-    updateData: Pick<ApiUpdateContainer, 'seq' | 'createdAt'>;
-    rawMessage: ApiMessage | undefined;
-    messageSeq: number | null;
     shouldContinue?: () => boolean;
 }>): boolean {
     if (storedSessionMessageAttentionImpactOrNull(params.rawMessage) === null) {
@@ -808,6 +828,7 @@ function applyCacheOnlyDurableMessageProjectionPatch(params: Readonly<{
     const leadingPatch = buildCacheOnlyDurableMessageProjectionPatch({
         renderable,
         updateData: params.updateData,
+        cloudCopyLeftAt: params.cloudCopyLeftAt,
         rawMessage: params.rawMessage,
         messageSeq: params.messageSeq,
     });
@@ -815,6 +836,7 @@ function applyCacheOnlyDurableMessageProjectionPatch(params: Readonly<{
         params.sessionId,
         {
             updateData: params.updateData,
+            cloudCopyLeftAt: params.cloudCopyLeftAt,
             rawMessage: params.rawMessage,
             messageSeq: params.messageSeq,
         },
@@ -829,17 +851,31 @@ function applyCacheOnlyDurableMessageProjectionPatch(params: Readonly<{
     return true;
 }
 
+function countSessionRequests(session: Pick<Session, 'agentState' | 'pendingPermissionRequestCount' | 'pendingUserActionRequestCount'>): Readonly<{
+    ids: readonly string[];
+    pending: number;
+}> {
+    return {
+        ids: Object.keys(session.agentState?.requests ?? {}),
+        pending: (session.pendingPermissionRequestCount ?? 0) + (session.pendingUserActionRequestCount ?? 0),
+    };
+}
+
+function isTurnEndOrNewRequest(previous: Session, next: Session): boolean {
+    if (previous.thinking === true && next.thinking === false) return true;
+    const before = countSessionRequests(previous);
+    const after = countSessionRequests(next);
+    if (after.pending > before.pending) return true;
+    return after.ids.some((id) => !before.ids.includes(id));
+}
+
 function enqueueSocketSessionApplyGuarded(
     applySessions: ApplySessions,
     sessions: SessionApplyCoalescerSession[],
     shouldContinue: () => boolean,
-    options?: Readonly<{ deferLeadingBatch?: boolean }>,
 ): void {
     setSocketSessionApplyHandler(applySessions);
-    socketSessionApplyCoalescer.enqueue(sessions, {
-        shouldContinue,
-        deferLeadingBatch: options?.deferLeadingBatch,
-    });
+    socketSessionApplyCoalescer.enqueue(sessions, { shouldContinue });
 }
 
 function flushQueuedSocketSessionApplies(applySessions: ApplySessions, sessionIds: readonly string[]): void {
@@ -1081,6 +1117,20 @@ function dropDeferredTranscriptStreamSegments(sessionId: string): void {
     }
 }
 
+export function retireSessionSocketState(params: Parameters<typeof handleDeleteSessionSocketUpdate>[0]): void {
+    const { sessionId } = params;
+    socketSessionApplyCoalescer.dropSessionIds([sessionId]);
+    socketMessageApplyCoalescer.dropSessionIds([sessionId]);
+    durableMessageProjectionPatchCoalescer.dropSessionIds([sessionId]);
+    cacheOnlySessionUpdateProjectionPatchCoalescer.dropSessionIds([sessionId]);
+    activityRenderableProjectionPatchCoalescer.dropSessionIds([sessionId]);
+    cacheOnlySessionMetadataHydrationCoalescer.drop(sessionId);
+    sessionShellRefreshCoalescer.drop(sessionId);
+    cacheOnlySessionUpdateSeqBySession.delete(sessionId);
+    dropDeferredTranscriptStreamSegments(sessionId);
+    handleDeleteSessionSocketUpdate(params);
+}
+
 function scheduleDeferredTranscriptStreamSegmentFlush(
     sessionId: string,
     state: DeferredTranscriptStreamSegmentQueueState,
@@ -1137,11 +1187,13 @@ export async function handleSocketUpdate(params: {
     sourceServerId?: string | null;
     shouldContinue?: () => boolean;
     artifactDataKeys: ArtifactDataKeyCache;
+    retireSession: typeof retireSessionSocketState;
     applySessions: ApplySessions;
     fetchSessions: () => void;
     hydrateSessionById?: (sessionId: string, reason: SocketSessionHydrationReason) => void;
     applyMessages: (sessionId: string, messages: NormalizedMessage[]) => void;
     onSessionVisible: (sessionId: string) => void;
+    onPendingQueueSettled?: (sessionId: string) => void;
     isSessionMessagesLoaded: (sessionId: string) => boolean;
     getSessionMaterializedMaxSeq: (sessionId: string) => number;
     markSessionMaterializedMaxSeq: (sessionId: string, seq: number) => void;
@@ -1150,7 +1202,7 @@ export async function handleSocketUpdate(params: {
     markSessionTranscriptDeferred?: (sessionId: string, marker: { updateType: 'new-message' | 'message-updated'; seq: number | null; messageId?: string }) => void;
     markSessionTranscriptStale?: (sessionId: string, marker: { updateType: 'new-message' | 'message-updated'; seq: number | null; messageId?: string }) => void;
     markSessionStateHydrationDeferred?: (sessionId: string) => void;
-    onReadyProjectionAdvance?: (sessionId: string, seq: number) => void;
+    onReadyProjection?: SocketReadyProjectionObserver;
     assumeUsers: (userIds: string[]) => Promise<void>;
     applyTodoSocketUpdates: (changes: any[]) => Promise<void>;
     invalidateMachines: () => void;
@@ -1173,11 +1225,13 @@ export async function handleSocketUpdate(params: {
         sourceServerId,
         shouldContinue = () => true,
         artifactDataKeys,
+        retireSession,
         applySessions,
         fetchSessions,
         hydrateSessionById,
         applyMessages,
         onSessionVisible,
+        onPendingQueueSettled,
         isSessionMessagesLoaded,
         getSessionMaterializedMaxSeq,
         markSessionMaterializedMaxSeq,
@@ -1186,7 +1240,7 @@ export async function handleSocketUpdate(params: {
         markSessionTranscriptDeferred,
         markSessionTranscriptStale,
         markSessionStateHydrationDeferred,
-        onReadyProjectionAdvance,
+        onReadyProjection,
         assumeUsers,
         applyTodoSocketUpdates,
         invalidateMachines,
@@ -1215,11 +1269,13 @@ export async function handleSocketUpdate(params: {
         sourceServerId,
         shouldContinue,
         artifactDataKeys,
+        retireSession,
         applySessions,
         fetchSessions,
         hydrateSessionById,
         applyMessages,
         onSessionVisible,
+        onPendingQueueSettled,
         isSessionMessagesLoaded,
         getSessionMaterializedMaxSeq,
         markSessionMaterializedMaxSeq,
@@ -1228,7 +1284,7 @@ export async function handleSocketUpdate(params: {
         markSessionTranscriptDeferred,
         markSessionTranscriptStale,
         markSessionStateHydrationDeferred,
-        onReadyProjectionAdvance,
+        onReadyProjection,
         assumeUsers,
         applyTodoSocketUpdates,
         invalidateMachines,
@@ -1284,11 +1340,13 @@ export async function handleUpdateContainer(params: {
     sourceServerId?: string | null;
     shouldContinue?: () => boolean;
     artifactDataKeys: ArtifactDataKeyCache;
+    retireSession: typeof retireSessionSocketState;
     applySessions: ApplySessions;
     fetchSessions: () => void;
     hydrateSessionById?: (sessionId: string, reason: SocketSessionHydrationReason) => void;
     applyMessages: (sessionId: string, messages: NormalizedMessage[]) => void;
     onSessionVisible: (sessionId: string) => void;
+    onPendingQueueSettled?: (sessionId: string) => void;
     isSessionMessagesLoaded: (sessionId: string) => boolean;
     getSessionMaterializedMaxSeq: (sessionId: string) => number;
     markSessionMaterializedMaxSeq: (sessionId: string, seq: number) => void;
@@ -1297,7 +1355,7 @@ export async function handleUpdateContainer(params: {
     markSessionTranscriptDeferred?: (sessionId: string, marker: { updateType: 'new-message' | 'message-updated'; seq: number | null; messageId?: string }) => void;
     markSessionTranscriptStale?: (sessionId: string, marker: { updateType: 'new-message' | 'message-updated'; seq: number | null; messageId?: string }) => void;
     markSessionStateHydrationDeferred?: (sessionId: string) => void;
-    onReadyProjectionAdvance?: (sessionId: string, seq: number) => void;
+    onReadyProjection?: SocketReadyProjectionObserver;
     assumeUsers: (userIds: string[]) => Promise<void>;
     applyTodoSocketUpdates: (changes: any[]) => Promise<void>;
     invalidateMachines: () => void;
@@ -1320,11 +1378,13 @@ export async function handleUpdateContainer(params: {
         sourceServerId,
         shouldContinue = () => true,
         artifactDataKeys,
+        retireSession,
         applySessions,
         fetchSessions,
         hydrateSessionById,
         applyMessages,
         onSessionVisible,
+        onPendingQueueSettled,
         isSessionMessagesLoaded,
         getSessionMaterializedMaxSeq,
         markSessionMaterializedMaxSeq,
@@ -1333,7 +1393,7 @@ export async function handleUpdateContainer(params: {
         markSessionTranscriptDeferred,
         markSessionTranscriptStale,
         markSessionStateHydrationDeferred,
-        onReadyProjectionAdvance,
+        onReadyProjection,
         assumeUsers,
         applyTodoSocketUpdates,
         invalidateMachines,
@@ -1351,22 +1411,27 @@ export async function handleUpdateContainer(params: {
 
     if (!shouldContinue()) return;
 
-    const isPlainSessionBlockedByClientRequirement = (sessionId: string): boolean => {
-        const state = storage.getState();
-        const requirement = resolveUiClientEncryptionRequirement({
-            syncedSettings: state.settings,
-            localSettings: state.settings,
-        });
-        if (requirement !== 'require_e2ee') return false;
+    const retireSessionById = (sessionId: string): void => retireSession({
+        sessionId,
+        deleteSession: (id) => storage.getState().deleteSession(id),
+        removeSessionEncryption: (id) => encryption.removeSessionEncryption(id),
+        removeProjectManagerSession: (id) => projectManager.removeSession(id),
+        clearScmStatusForSession: (id) => scmStatusSync.clearForSession(id),
+        log,
+    });
+
+    const clientAllowsSessionContent = (sessionId: string): boolean => {
+        const { settings } = storage.getState();
+        const requirement = resolveUiClientEncryptionRequirement({ syncedSettings: settings, localSettings: settings });
+        if (isUiSessionEncryptionModeAllowed({ mode: 'plain', requirement })) return true;
         const session = getSocketSessionApplyBase(sessionId);
-        const mode = session
-            ? (session.encryptionMode === 'plain' ? 'plain' : 'e2ee')
-            : undefined;
-        return mode !== 'e2ee';
+        // An absent session cannot prove that the Home stored it encrypted.
+        const mode = session && session.encryptionMode !== 'plain' ? 'e2ee' : 'plain';
+        return isUiSessionEncryptionModeAllowed({ mode, requirement });
     };
 
     if (updateData.body.t === 'new-message') {
-        if (isPlainSessionBlockedByClientRequirement(updateData.body.sid)) return;
+        if (!clientAllowsSessionContent(updateData.body.sid)) return;
         const getSessionMaterializedMaxSeqForGapDetection = (sessionId: string) =>
             Math.max(
                 getSessionMaterializedMaxSeq(sessionId),
@@ -1389,9 +1454,7 @@ export async function handleUpdateContainer(params: {
             }),
             applySessions: (sessions) => {
                 if (!shouldContinue()) return;
-                enqueueSocketSessionApplyGuarded(applySessions, sessions, shouldContinue, {
-                    deferLeadingBatch: sessions.every((session) => !isSessionFullContentConsumerActiveForRealtime(session.id, sourceServerId)),
-                });
+                enqueueSocketSessionApplyGuarded(applySessions, sessions, shouldContinue);
             },
             fetchSessions: () => {
                 if (!shouldContinue()) return;
@@ -1413,7 +1476,6 @@ export async function handleUpdateContainer(params: {
                 applyMessages(sessionId, messages);
             },
             enqueueMessages: (sessionId, messages) => socketMessageApplyCoalescer.enqueue(sessionId, messages, {
-                deferLeadingBatch: !isSessionFullContentConsumerActiveForRealtime(sessionId, sourceServerId),
                 shouldContinue,
             }),
             isMutableToolCall: (sessionId, toolUseId) => storage.getState().isMutableToolCall(sessionId, toolUseId),
@@ -1445,7 +1507,7 @@ export async function handleUpdateContainer(params: {
                 : undefined,
         }));
     } else if (updateData.body.t === 'message-updated') {
-        if (isPlainSessionBlockedByClientRequirement(updateData.body.sid)) return;
+        if (!clientAllowsSessionContent(updateData.body.sid)) return;
         const getSessionMaterializedMaxSeqForGapDetection = (sessionId: string) =>
             Math.max(
                 getSessionMaterializedMaxSeq(sessionId),
@@ -1465,20 +1527,7 @@ export async function handleUpdateContainer(params: {
             }),
             applySessions: (sessions) => {
                 if (!shouldContinue()) return;
-                const hiddenProjectionSessions = sessions.filter((session) => (
-                    !isSessionFullContentConsumerActiveForRealtime(session.id, sourceServerId)
-                ));
-                const liveTranscriptSessions = sessions.filter((session) => (
-                    isSessionFullContentConsumerActiveForRealtime(session.id, sourceServerId)
-                ));
-                if (hiddenProjectionSessions.length > 0) {
-                    enqueueSocketSessionApplyGuarded(applySessions, hiddenProjectionSessions, shouldContinue, {
-                        deferLeadingBatch: true,
-                    });
-                }
-                if (liveTranscriptSessions.length > 0) {
-                    applySessionsAfterFlushingQueued(applySessions, liveTranscriptSessions);
-                }
+                enqueueSocketSessionApplyGuarded(applySessions, sessions, shouldContinue);
             },
             fetchSessions: () => {
                 if (!shouldContinue()) return;
@@ -1536,22 +1585,7 @@ export async function handleUpdateContainer(params: {
     } else if (updateData.body.t === 'delete-session') {
         log.log('🗑️ Delete session update received');
         if (!shouldContinue()) return;
-        socketSessionApplyCoalescer.dropSessionIds([updateData.body.sid]);
-        socketMessageApplyCoalescer.dropSessionIds([updateData.body.sid]);
-        durableMessageProjectionPatchCoalescer.dropSessionIds([updateData.body.sid]);
-        cacheOnlySessionUpdateProjectionPatchCoalescer.dropSessionIds([updateData.body.sid]);
-        activityRenderableProjectionPatchCoalescer.dropSessionIds([updateData.body.sid]);
-        cacheOnlySessionMetadataHydrationCoalescer.drop(updateData.body.sid);
-        cacheOnlySessionUpdateSeqBySession.delete(updateData.body.sid);
-        dropDeferredTranscriptStreamSegments(updateData.body.sid);
-        handleDeleteSessionSocketUpdate({
-            sessionId: updateData.body.sid,
-            deleteSession: (sessionId) => storage.getState().deleteSession(sessionId),
-            removeSessionEncryption: (sessionId) => encryption.removeSessionEncryption(sessionId),
-            removeProjectManagerSession: (sessionId) => projectManager.removeSession(sessionId),
-            clearScmStatusForSession: (sessionId) => scmStatusSync.clearForSession(sessionId),
-            log,
-        });
+        retireSessionById(updateData.body.sid);
     } else if (updateData.body.t === 'pending-changed') {
         const sessionId = updateData.body.sid;
         const pendingPatch = buildPendingChangedSessionPatch(updateData.body);
@@ -1609,6 +1643,9 @@ export async function handleUpdateContainer(params: {
             await settleReceivedSessionMessages(sessionId);
             if (!shouldContinue()) return;
             storage.getState().pruneServerPendingMessages(sessionId);
+            if (hasUncommittedLocalOutboundProjection(storage.getState(), sessionId)) {
+                onPendingQueueSettled?.(sessionId);
+            }
         }
     } else if (updateData.body.t === 'update-session') {
         const session = getSocketSessionApplyBase(updateData.body.id);
@@ -1636,7 +1673,7 @@ export async function handleUpdateContainer(params: {
             && canPatchRenderableWithoutDetailedSession
         ) {
             const previousRenderable = cachedRenderable as SessionListRenderableSession;
-            if (isPlainSessionBlockedByClientRequirement(updateData.body.id)) {
+            if (!clientAllowsSessionContent(updateData.body.id)) {
                 if (!hasSafeCacheOnlySessionProjectionFields(updateData.body)) return;
                 applyCacheOnlySessionUpdateProjectionPatch({
                     sessionId: updateData.body.id,
@@ -1660,12 +1697,7 @@ export async function handleUpdateContainer(params: {
                     updateSeq: updateData.seq,
                     updateCreatedAt: updateData.createdAt,
                 });
-                if (
-                    shouldReportReadyProjectionAdvance(previousRenderable, updateData.body.latestReadyEventSeq)
-                    && typeof updateData.body.latestReadyEventSeq === 'number'
-                ) {
-                    onReadyProjectionAdvance?.(updateData.body.id, Math.trunc(updateData.body.latestReadyEventSeq));
-                }
+                observeSocketReadyProjection(previousRenderable, updateData.body, onReadyProjection);
                 if (updateData.body.agentState != null) {
                     markSessionStateHydrationDeferred?.(updateData.body.id);
                 }
@@ -1677,13 +1709,12 @@ export async function handleUpdateContainer(params: {
                     shouldContinue,
                 });
                 const sessionEncryption = encryption.getSessionEncryption(updateData.body.id);
-                if (!fullContentConsumerActive && sessionEncryption) {
-                    // The list already has a stale-while-revalidate metadata projection, while
-                    // update-session carries the complete encrypted metadata envelope. Decrypting
-                    // that detail for every hidden session duplicates the snapshot hydrator's work
-                    // and can monopolize the JS/crypto workers. Keep the public projection current
-                    // and let the existing onSessionVisible force refresh hydrate the latest
-                    // envelope when a detail surface actually consumes it.
+                if (
+                    !fullContentConsumerActive
+                    && sessionEncryption
+                    && !isSessionListViewportRowDemanded(sourceServerId, updateData.body.id)
+                ) {
+                    // Keep offscreen projections current without decrypting every encrypted metadata update.
                     markSessionStateHydrationDeferred?.(updateData.body.id);
                     syncPerformanceTelemetry.count('sync.socket.sessions.metadataHydration.deferred', {
                         sessions: 1,
@@ -1725,12 +1756,7 @@ export async function handleUpdateContainer(params: {
                 updateSeq: updateData.seq,
                 updateCreatedAt: updateData.createdAt,
             });
-            if (
-                shouldReportReadyProjectionAdvance(previousRenderable, updateData.body.latestReadyEventSeq)
-                && typeof updateData.body.latestReadyEventSeq === 'number'
-            ) {
-                onReadyProjectionAdvance?.(updateData.body.id, Math.trunc(updateData.body.latestReadyEventSeq));
-            }
+            observeSocketReadyProjection(previousRenderable, updateData.body, onReadyProjection);
             if (updateData.body.agentState != null) {
                 markSessionStateHydrationDeferred?.(updateData.body.id);
             }
@@ -1757,6 +1783,9 @@ export async function handleUpdateContainer(params: {
             return;
         }
         if (!session) {
+            if (clientAllowsSessionContent(updateData.body.id)) {
+                observeSocketReadyProjection(null, updateData.body, onReadyProjection);
+            }
             requestTargetedSessionHydration({
                 sessionId: updateData.body.id,
                 reason: 'socket-update-unpatchable',
@@ -1771,17 +1800,10 @@ export async function handleUpdateContainer(params: {
         }
 
         const sessionEncryptionMode: 'e2ee' | 'plain' = session.encryptionMode === 'plain' ? 'plain' : 'e2ee';
-        const state = storage.getState();
-        const clientAllowsSessionContent = isUiSessionEncryptionModeAllowed({
-            mode: sessionEncryptionMode,
-            requirement: resolveUiClientEncryptionRequirement({
-                syncedSettings: state.settings,
-                localSettings: state.settings,
-            }),
-        });
-        const shouldHydrateMetadata = clientAllowsSessionContent && updateData.body.metadata != null;
+        const mayHydrateContent = clientAllowsSessionContent(updateData.body.id);
+        const shouldHydrateMetadata = mayHydrateContent && updateData.body.metadata != null;
         const shouldHydrateAgentState =
-            clientAllowsSessionContent
+            mayHydrateContent
             && (
             fullContentConsumerActive
             || shouldHydrateAgentStateForHiddenSession({
@@ -1869,13 +1891,18 @@ export async function handleUpdateContainer(params: {
             };
         }
         const agentState = nextSession.agentState;
-        if (
-            shouldReportReadyProjectionAdvance(currentSession, nextSession.latestReadyEventSeq)
-            && typeof nextSession.latestReadyEventSeq === 'number'
-        ) {
-            onReadyProjectionAdvance?.(updateData.body.id, nextSession.latestReadyEventSeq);
-        }
+        const readyAdvanced = observeSocketReadyProjection(
+            currentSession,
+            updateData.body,
+            clientAllowsSessionContent(updateData.body.id) ? onReadyProjection : undefined,
+        );
         enqueueSocketSessionApplyGuarded(applySessions, [nextSession], shouldContinue);
+        if (readyAdvanced || isTurnEndOrNewRequest(currentSession, nextSession)
+            || currentSession.cloudCopyLeftAt !== nextSession.cloudCopyLeftAt) {
+            // The user acts on these at once: publish them, and everything queued before them,
+            // without waiting for the streaming frame.
+            socketApplyFrame.flushNow();
+        }
         if (shouldHydrateTurnsProjectionForSessionUpdate({
             updateBody: updateData.body,
             fullContentConsumerActive,
@@ -1924,6 +1951,11 @@ export async function handleUpdateContainer(params: {
         }
     } else if (updateData.body.t === 'update-account') {
         const accountUpdate = updateData.body;
+        // A plan or supporter change marks its push; it carries no profile fields (plan 01).
+        if ((accountUpdate as { plan?: unknown }).plan === true) {
+            invalidateAccountPlan();
+            return;
+        }
         const currentProfile = storage.getState().profile;
 
         await handleUpdateAccountSocketUpdate({
@@ -1976,7 +2008,7 @@ export async function handleUpdateContainer(params: {
             metadata: null,
             metadataVersion: machineUpdate.metadataVersion,
             daemonState: null,
-            daemonStateVersion: machineUpdate.daemonStateVersion,
+            daemonStateVersion: machineUpdate.daemonState == null ? machineUpdate.daemonStateVersion : 0,
         }], false, { sourceServerId });
 
         // Hydrate machine details + encryption keys via the existing machines sync pipeline.
@@ -1987,6 +2019,7 @@ export async function handleUpdateContainer(params: {
         let machine = storage.getState().machines[machineId];
 
         if (Object.prototype.hasOwnProperty.call(machineUpdate, 'dataEncryptionKey')) {
+            const previousEncryption = encryption.getMachineEncryption(machineId);
             // A whole-row conversion carries both content versions. A replayed older
             // conversion must not replace the codec after its documents are stale.
             const isStaleConversion = () => {
@@ -2010,12 +2043,16 @@ export async function handleUpdateContainer(params: {
                 invalidateMachines();
                 return;
             }
+            if (machine && previousEncryption !== encryption.getMachineEncryption(machineId)) {
+                machine = { ...machine, daemonState: null };
+            }
         }
 
         // Machine encryption is derived from the machine's dataEncryptionKey, which can
         // arrive slightly later (e.g. after a machines refresh). Fail closed and
         // trigger a rehydrate instead of logging errors or applying undecryptable updates.
-        if (!encryption.getMachineEncryption(machineId)) {
+        const machineEncryption = encryption.getMachineEncryption(machineId);
+        if (!machineEncryption) {
             invalidateMachines();
             return;
         }
@@ -2029,9 +2066,16 @@ export async function handleUpdateContainer(params: {
         });
         if (!updatedMachine) return;
         if (!shouldContinue()) return;
+        if (encryption.getMachineEncryption(machineId) !== machineEncryption) {
+            invalidateMachines();
+            return;
+        }
 
         // Update storage using applyMachines which rebuilds sessionListViewData
         storage.getState().applyMachines([updatedMachine], false, { sourceServerId });
+        if (machineUpdate.daemonState && updatedMachine.daemonStateVersion < machineUpdate.daemonState.version) {
+            invalidateMachines();
+        }
     } else if (updateData.body.t === 'relationship-updated') {
         log.log('👥 Received relationship-updated update');
         const normalized = normalizeRelationshipUpdatedUpdateBody(updateData.body, {
@@ -2212,21 +2256,7 @@ export async function handleUpdateContainer(params: {
             invalidateSessions();
             return;
         }
-        socketSessionApplyCoalescer.dropSessionIds([sessionId]);
-        socketMessageApplyCoalescer.dropSessionIds([sessionId]);
-        durableMessageProjectionPatchCoalescer.dropSessionIds([sessionId]);
-        cacheOnlySessionUpdateProjectionPatchCoalescer.dropSessionIds([sessionId]);
-        activityRenderableProjectionPatchCoalescer.dropSessionIds([sessionId]);
-        cacheOnlySessionUpdateSeqBySession.delete(sessionId);
-        dropDeferredTranscriptStreamSegments(sessionId);
-        handleDeleteSessionSocketUpdate({
-            sessionId,
-            deleteSession: (targetSessionId) => storage.getState().deleteSession(targetSessionId),
-            removeSessionEncryption: (targetSessionId) => encryption.removeSessionEncryption(targetSessionId),
-            removeProjectManagerSession: (targetSessionId) => projectManager.removeSession(targetSessionId),
-            clearScmStatusForSession: (targetSessionId) => scmStatusSync.clearForSession(targetSessionId),
-            log,
-        });
+        retireSessionById(sessionId);
     } else if (
         updateData.body.t === 'public-share-created' ||
         updateData.body.t === 'public-share-updated' ||

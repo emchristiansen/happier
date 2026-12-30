@@ -7,6 +7,8 @@ import {
 } from '../tuiControls/controlRuntime';
 import { answerClaudeUnifiedRegisteredDialog } from '../tuiControls/dialogAnswer';
 import { answerClaudeNativeQuestion } from '../tuiControls/nativeQuestion';
+import { CLAUDE_DIALOG_RESOLVED_IN_TERMINAL_REASON } from '@happier-dev/agents';
+import { PublicRpcHandlerError, PUBLIC_RPC_HANDLER_ERROR_CODES } from '@happier-dev/protocol/rpcErrors';
 import {
   getClaudeUnifiedDialogIdentity,
   type ClaudeUnifiedDialogId,
@@ -91,7 +93,7 @@ export function createClaudeUnifiedDialogChoiceScreenProbe(params: Readonly<{
     ) {
       return;
     }
-    await params.broker.noteDialogResolvedInTerminal('claude_dialog_resolved_in_terminal');
+    await params.broker.noteDialogResolvedInTerminal(CLAUDE_DIALOG_RESOLVED_IN_TERMINAL_REASON);
   };
 
   const startAnswerTask = (
@@ -119,8 +121,10 @@ export function createClaudeUnifiedDialogChoiceScreenProbe(params: Readonly<{
             const result = dialog.dialogId === 'ask_user_question' && decision.structuredAnswersV1
               ? await answerClaudeNativeQuestion({
                 port: params.port, questions: dialog.questions, answers: decision.structuredAnswersV1,
+                state: params.broker.getNativeQuestionAnswerState(dialog),
                 isCurrent: () => params.broker.isCurrentNativeDialog(dialog),
                 verifyApplied: () => params.broker.verifyNativeQuestionAnswer(dialog, decision.structuredAnswersV1!),
+                onFailure: (failure) => logger.infoFile('[claude-unified-dialog-choice] Native question answer failed', failure),
                 wait: params.wait, settleMs: params.settleMs,
                 verifyPollIntervalMs: params.verifyPollIntervalMs, verifyPollTimeoutMs: params.verifyPollTimeoutMs,
               })
@@ -133,6 +137,10 @@ export function createClaudeUnifiedDialogChoiceScreenProbe(params: Readonly<{
                 wait: params.wait, settleMs: params.settleMs,
                 verifyPollIntervalMs: params.verifyPollIntervalMs, verifyPollTimeoutMs: params.verifyPollTimeoutMs,
               });
+            if (result.status === 'submitted' || result.status === 'failed' && result.reason === 'native_question_already_submitted') {
+              logger.infoFile('[claude-unified-dialog-choice] Native question submitted; provider confirmation pending');
+              throw new PublicRpcHandlerError(PUBLIC_RPC_HANDLER_ERROR_CODES.STRUCTURED_QUESTION_SUBMISSION_UNCONFIRMED);
+            }
             if (result.status !== 'answered') throw new Error(
               result.status === 'failed' ? result.reason : 'claude_native_prompt_changed',
             );
@@ -157,7 +165,7 @@ export function createClaudeUnifiedDialogChoiceScreenProbe(params: Readonly<{
         });
         if (result.status === 'not_visible') {
           params.broker.noteTerminalAnswerFailed(dialog);
-          params.broker.noteDialogResolvedInTerminal('claude_dialog_resolved_in_terminal');
+          params.broker.noteDialogResolvedInTerminal(CLAUDE_DIALOG_RESOLVED_IN_TERMINAL_REASON);
         } else if (result.status === 'answered') {
           params.broker.noteTerminalAnswerSucceeded(dialog);
         } else if (result.status === 'dialog_changed') {

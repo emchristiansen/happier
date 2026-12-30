@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { ConnectedServiceSessionAuthSwitchCore } from '../../runtimeAuth/connectedServiceSessionAuthSwitchCore';
 import { runSerializedConnectedServiceTransition } from './runSerializedConnectedServiceTransition';
@@ -22,11 +22,11 @@ describe('runSerializedConnectedServiceTransition', () => {
   it('does not let a legacy boolean skip the session transition lock', async () => {
     const calls: string[] = [];
     const core: ConnectedServiceSessionAuthSwitchCore = {
+      clearSession: vi.fn(),
       async run({ execute }) {
         calls.push('lock');
         return await execute();
       },
-      clearSession() {},
     };
     const input = {
       core,
@@ -44,11 +44,11 @@ describe('runSerializedConnectedServiceTransition', () => {
   it('allows only explicit test-only mode to bypass the session transition lock', async () => {
     const calls: string[] = [];
     const core: ConnectedServiceSessionAuthSwitchCore = {
+      clearSession: vi.fn(),
       async run() {
         calls.push('lock');
         throw new Error('test-only mode should bypass the core lock');
       },
-      clearSession() {},
     };
     const input = {
       core,
@@ -69,11 +69,11 @@ describe('runSerializedConnectedServiceTransition', () => {
   it('rejects fabricated production group lease bypass data', async () => {
     const calls: string[] = [];
     const core: ConnectedServiceSessionAuthSwitchCore = {
+      clearSession: vi.fn(),
       async run({ execute }) {
         calls.push('lock');
         return await execute();
       },
-      clearSession() {},
     };
     const input = {
       core,

@@ -1,5 +1,12 @@
 export const HAPPY_PROTOCOL_PACKAGE = '@happier-dev/protocol';
+export {
+  createSessionRepositoryV1Schema,
+  SessionRepositoryV1Schema,
+  readSessionRepositoryV1FromMetadata,
+  type SessionRepositoryV1,
+} from './sessionMetadata/sessionRepositoryV1.js';
 export { lazySchema } from './lazySchema.js';
+export { isAbsoluteWindowsFileSystemPath, normalizeLiteralFileSystemPath } from './normalizeLiteralFileSystemPath.js';
 export {
   SessionPermissionResponseSchema,
   SessionPermissionResponseToOccurrenceV1Schema,
@@ -40,6 +47,7 @@ export {
   type ServerRetentionDomainV2,
   type ServerRetentionPolicyV2,
 } from './retention/serverRetentionPolicyV2.js';
+export { computeSessionLeavesAt, type SessionRetentionRule } from './retention/computeSessionLeavesAt.js';
 
 export {
   isPendingLocalId,
@@ -50,15 +58,29 @@ export {
 } from './sessionMessages/pendingLocalId.js';
 
 export {
+  SessionMessagePresenceRequestSchema,
+  SessionMessagePresenceResponseSchema,
+} from './sessionMessages/sessionMessagePresence.js';
+
+export {
   ACCEPTED_PENDING_SETTLEMENT_EVENT_V1,
+  AcceptedPendingSettlementRequestSchema,
   AcceptedPendingSettlementRequestV1Schema,
   AcceptedPendingSettlementResponseV1Schema,
   type AcceptedPendingSettlementRequestV1,
   type AcceptedPendingSettlementResponseV1,
+  AcceptedPendingSettlementRequestV2Schema,
+  AcceptedPendingSettlementResponseV2Schema,
+  type AcceptedPendingSettlementRequestV2,
+  type AcceptedPendingSettlementResponseV2,
 } from './sessionMessages/acceptedPendingSettlementV1.js';
 
 export {
   PendingRequestedActionV1Schema,
+    PENDING_FOREGROUND_STATES,
+    isPendingForegroundState,
+    resolvePendingPriorityInvocation,
+    type PendingForegroundState,
   type PendingRequestedActionV1,
 } from './sessionMessages/pendingRequestedActionV1.js';
 
@@ -572,6 +594,8 @@ export {
   isProviderAccountUsageRefreshRequestSettled,
   ProviderAccountUsageQuotaScopeV1Schema,
   ProviderAccountUsageRecordIdSchema,
+  ProviderAccountUsageSourceLinkOutcomeSchema,
+  type ProviderAccountUsageSourceLinkOutcome,
   ProviderAccountUsageRecordKeyV1Schema,
   ProviderAccountUsageSnapshotV1Schema,
   ProviderAccountUsageSourceV1Schema,
@@ -610,6 +634,7 @@ export {
   CONNECTED_SERVICE_AUTO_DISABLE_PLAN_INVALID_QUERY_KEY,
   CONNECTED_SERVICE_POOL_QUOTA_LIMIT_SELECTION_QUERY_KEY,
   CONNECTED_SERVICE_POOL_EXPIRY_FIRST_QUERY_KEY,
+  CONNECTED_SERVICE_CLAUDE_AUTO_CONTINUE_QUERY_KEY,
   CONNECTED_SERVICE_AUTH_GROUP_READER_CAPABILITY_QUERY_VALUE,
   CONNECTED_SERVICE_POOL_PER_SESSION_SOFTMAX_QUERY_KEY,
   CONNECTED_SERVICE_AUTH_GROUP_SOFTMAX_DEFAULT_TEMPERATURE,
@@ -776,14 +801,20 @@ export {
 } from './connect/normalizeConnectedServiceSelectionInput.js';
 
 export {
+  CONNECTED_SERVICE_MANUAL_OVERRIDABLE_RUNTIME_BLOCKER_KEYS,
   clearConnectedServiceAuthGroupMemberRuntimeBlockers,
   readConnectedServiceManualActiveProfileRuntimeBlocker,
   type ConnectedServiceManualActiveProfileRuntimeBlocker,
 } from './connect/connectedServiceAuthGroupMemberRuntimeStatePolicy.js';
 
 export {
+  hasConnectedServiceQuotaCreditHeadroom,
+  isConnectedServiceQuotaCreditMeter,
+  isConnectedServiceQuotaMeterApplicableToModel,
   resolveConnectedServiceQuotaMeterLimitIdentity,
   selectConnectedServiceQuotaMetersForLimitSelection,
+  summarizeConnectedServiceQuotaCredits,
+  type ConnectedServiceQuotaCreditSummary,
 } from './connect/connectedServiceQuotaLimitSelection.js';
 
 export {
@@ -939,13 +970,17 @@ export {
   normalizeClaudeTaskToolUseToWorkStateItem,
   normalizeClaudeSdkInitSkills,
   normalizeClaudeOauthProfileEntitlement,
+  formatClaudeOauthPlanLabel,
   readClaudeOauthCredentialMetadata,
+  readClaudeOauthProfileSubscriptionStatus,
   readClaudeOauthCredentialOrganizationId,
   type ClaudeOauthCredentialMetadata,
   type ClaudeOauthEntitlementMetadata,
   normalizeClaudeTaskEventToWorkStateItem,
   normalizeClaudeTodoWriteTodosToWorkStateItems,
   readClaudeAgentSdkProviderTaskStatus,
+  readClaudeAgentToolResultModelId,
+  readClaudeAssistantModelId,
   readClaudeSlashCommandNames,
   formatClaudePeerMessageText,
   readClaudePeerMessage,
@@ -1025,6 +1060,10 @@ export {
   type PendingDeliveryStatusPersistedProjectionV1,
   type PendingDeliveryStatusTransitionTargetV1,
   type PendingDeliveryStatusV1,
+  PendingClaimCustodySchema,
+  readPendingCustodyDeliveryStatuses,
+  type PendingClaimCustody,
+  type PendingCustodyDeliveryStatus,
 } from './sessionMessages/pendingDeliveryStatusV1.js';
 export {
   SessionMessageDeliveryResolutionV1Schema,
@@ -1153,6 +1192,17 @@ export {
   type TranscriptRawUsageDataV1,
 } from './sessionMessages/transcriptRawRecordV1.js';
 export { coerceSessionUserPromptV1 } from './sessionMessages/coerceSessionUserPromptV1.js';
+export {
+  SESSION_EVENT_ACTION_SIDECAR_KEY,
+  SESSION_OPEN_URL_ACTION_LABEL_KEYS,
+  SessionContinueWithHistoryActionV1Schema,
+  SessionEventActionV1Schema,
+  SessionOpenUrlActionV1Schema,
+  readSessionEventActionV1,
+  type SessionContinueWithHistoryActionV1,
+  type SessionEventActionV1,
+  type SessionOpenUrlActionV1,
+} from './sessionMessages/sessionEventActionV1.js';
 export {
   SESSION_TRANSCRIPT_OBSERVATION_CAPABILITY_V1,
   SESSION_TRANSCRIPT_OBSERVATION_CAPABILITY_EVENT_V1,
@@ -1372,6 +1422,7 @@ export {
   type McpValueRefV1,
 } from './mcpServers/settingsV1.js';
 
+export { resolveApplicableServerBindingV1 } from './mcpServers/resolveServerBindingV1.js';
 export {
   resolveEffectiveServersV1,
   type ResolveEffectiveServersV1Result,
@@ -1430,6 +1481,8 @@ export {
   DaemonMcpServersTestRequestSchema,
   DaemonMcpServersTestResponseSchema,
   DetectedMcpServerV1Schema,
+  resolveDetectedMcpServerEnabledInDirectoryV1,
+  resolveLegacyDetectedMcpWorkspaceRootV1,
   type DaemonMcpServersDetectRequest,
   type DaemonMcpServersDetectResponse,
   type DaemonMcpServersDetectWarningV1,
@@ -1458,9 +1511,12 @@ export {
   SPAWN_SESSION_ERROR_DETAIL_KINDS,
   TerminalHostUnavailableSpawnErrorDetailSchema,
   SpawnSessionExecutionAuthorizationSchema,
+  CONNECTED_SERVICE_RESUME_CONVERSATION_GONE_REASONS,
+  isConnectedServiceResumeConversationGoneReason,
   isConnectedServiceUxDiagnosticSpawnErrorDetail,
   isConnectedServiceResumeUnreachableSpawnErrorDetail,
   isSpawnSessionErrorDetail,
+  isWorkspacePathPlatformMismatchSpawnErrorDetail,
   normalizeSpawnSessionErrorDetail,
   type ConnectedServiceResumeUnreachableContinuityCode,
   type PendingFirstInputV1,
@@ -1634,8 +1690,6 @@ export {
   GH_BINARY_NAME,
   GH_DEP_ID,
   GH_GITHUB_REPO,
-  AGY_ACP_SERVER_DEP_ID,
-  AGY_ACP_SERVER_VERSION,
   type InstallableAutoUpdateMode,
   type InstallableCatalogEntry,
   type InstallableDefaultPolicy,
@@ -1646,6 +1700,7 @@ export {
 export { applyInstallablePolicyOverride, resolveInstallablePolicy, type InstallablePolicyOverride } from './installablesPolicy.js';
 export { SOCKET_RPC_EVENTS, type SocketRpcEvent } from './socketRpc.js';
 export type { SocketRpcTargetFailureV1 } from './socketRpc.js';
+export { SESSION_UPDATE_INTEREST_SOCKET_AUTH_FIELD, LIVE_TRANSCRIPT_DISABLED_SOCKET_AUTH_FIELD } from './socketSessionUpdateInterest.js';
 export * from './tools/structuredQuestionAnswersV1.js';
 export {
   ChangeEntrySchema,
@@ -1696,6 +1751,13 @@ export {
 } from './updates.js';
 
 export { SENT_FROM_VALUES, SentFromSchema, createSentFromSchema, type SentFrom } from './sentFrom.js';
+export {
+    HAPPIER_SESSION_MESSAGE_PROVENANCE_META_KEY,
+    SessionMessageProvenanceV1Schema,
+    readSessionMessageProvenanceV1,
+    renderSessionMessageProvenanceContextV1,
+    type SessionMessageProvenanceV1,
+} from './sessionMessages/sessionMessageProvenance.js';
 export {
   AuthStatusEnvelopeSchema,
   AuthStatusResultSchema,
@@ -1770,6 +1832,7 @@ export {
   buildSessionTurnsProjectionV1,
   countCompletedSessionTurnsFromStartSeq,
   findCompletedSessionTurnByStartUserSeq,
+  findSessionTurnByUserMessageSeq,
   listCompletedSessionTurns,
   resolveLatestCompletedSessionTurn,
   PrimaryTurnStatusV1Schema,
@@ -1793,6 +1856,7 @@ export {
   SESSION_USAGE_LIMIT_RECOVERY_OPERATION_RESULT_ERROR_STATUSES_V1,
   SESSION_USAGE_LIMIT_RECOVERY_OPERATION_RESULT_OK_STATUSES_V1,
   SESSION_USAGE_LIMIT_RECOVERY_STATE_FIELD_ID,
+  SESSION_USAGE_LIMIT_RECOVERY_STOPPED_PROBE_ERROR,
   TurnTerminalStatusV1Schema,
   V2SessionByIdNotFoundSchema,
   V2SessionByIdResponseSchema,
@@ -1865,6 +1929,7 @@ export {
   type SessionUsageLimitRecoveryV1,
   buildUsageLimitIssueFingerprint,
   isSessionUsageLimitRecoveryForIssue,
+  isSessionUsageLimitRecoveryStoppedByPolicy,
   readSessionUsageLimitRecoveryForIssue,
   type TurnTerminalStatusV1,
   type V2SessionByIdNotFound,
@@ -2043,6 +2108,7 @@ export {
   type SessionTerminalMetadata,
   type TerminalControlServiceabilityPolicy,
   createSessionTerminalMetadataSchema,
+  normalizeHerdrCoreTerminalIdentity,
   normalizeSessionMetadataForRead,
   projectSessionMetadataForWire,
   resolveTerminalControlServiceabilityPolicy,
@@ -2060,7 +2126,7 @@ export {
   createProviderSessionInfoV1Schema,
 } from './sessionMetadata/providerSessionInfoV1.js';
 
-export { hasSessionTitleInMetadata } from './sessionMetadata/sessionTitle.js';
+export { createFirstMessageTitleMetadataUpdater, createSessionTitleMetadataUpdater, hasSessionTitleInMetadata, readFirstMessageTitle } from './sessionMetadata/sessionTitle.js';
 
 export {
   WINDOWS_REMOTE_SESSION_LAUNCH_MODES,
@@ -2480,7 +2546,9 @@ export {
   SessionUserMessageSendRequestSchema,
   SessionUserMessageSendResponseSchema,
   admitStructuredInputMentionsForText,
+  normalizeSessionAttachmentUploadPath,
   readAttachmentEnvelopeLocalImagePaths,
+  readAttachmentEnvelopeUploads,
   readHappierStructuredInputV1FromMeta,
   readStructuredInputMentionSourcesV1,
   sanitizeHappierStructuredInputV1,
@@ -2529,6 +2597,7 @@ export {
   ExecutionRunListResponseSchema,
   ExecutionRunGetRequestSchema,
   ExecutionRunGetResponseSchema,
+  ExecutionRunSendDeliverySchema,
   ExecutionRunSendRequestSchema,
   ExecutionRunSendResponseSchema,
   ExecutionRunStopRequestSchema,
@@ -2571,6 +2640,7 @@ export {
   type ExecutionRunListResponse,
   type ExecutionRunGetRequest,
   type ExecutionRunGetResponse,
+  type ExecutionRunSendDelivery,
   type ExecutionRunSendRequest,
   type ExecutionRunSendResponse,
   type ExecutionRunStopRequest,
@@ -2659,6 +2729,12 @@ export {
 export {
   DirectSessionsProviderIdSchema,
   DirectSessionsSourceSchema,
+  DirectSessionRetentionDaysSchema,
+  DirectSessionRetentionRequestSchema,
+  DirectSessionRetentionResponseSchema,
+  type DirectSessionRetentionRequest,
+  type DirectSessionRetentionResponse,
+  type DirectSessionRetentionState,
   DirectSessionsAcpSessionListCapabilityRequestSchema,
   DirectSessionsAcpSessionListCapabilityResponseSchema,
   DirectSessionCandidateV1Schema,
@@ -2721,7 +2797,9 @@ export {
   type DirectSessionTakeoverPersistRequest,
   type DirectSessionTakeoverPersistResponse,
   type DirectSessionTakeoverPersistStartResponse,
+    DIRECT_SESSION_LINK_TAG_PREFIX,
 } from './directSessions/daemonRpcV1.js';
+export { LocalHistoryItemsSchema, LocalHistoryRpcRequestSchema, LocalHistoryRpcResponseSchema, type LocalHistoryRpcRequest, type LocalHistoryRpcResponse } from './directSessions/localHistoryRpc.js';
 
 export {
   AGENT_PROVIDER_IDS_V1,
@@ -2841,6 +2919,8 @@ export {
 export {
   canonicalizeServerUrlForIdentity,
   createServerUrlComparableKey,
+  HAPPIER_CLOUD_SERVER_URL,
+  isHappierCloudServerUrl,
   isLoopbackHostname,
   normalizeHostnameForLoopbackCheck,
   SERVER_URL_COMPARABLE_KEY_ERROR_CODE,
@@ -3331,6 +3411,7 @@ export {
   HAPPIER_BASE_SYSTEM_PROMPT_SESSION_TITLE_V1,
   HAPPIER_BASE_SYSTEM_PROMPT_V1,
   buildHappierBaseSystemPromptV1,
+  isHappierSessionTitleInstructionEchoV1,
 } from './prompts/systemPromptBaseV1.js';
 export {
   CodingPromptBehaviorModeV1Schema,
@@ -3584,6 +3665,12 @@ export {
   ConnectedServicesProviderStateSharingModeV1Schema,
   ConnectedServicesProviderStateSharingPolicyV1Schema,
   ConnectedServicesProviderStateSharingSettingsV1Schema,
+  ConnectedServicesAccountStatusByAgentIdV1Schema,
+  DEFAULT_CONNECTED_SERVICES_ACCOUNT_STATUS_BY_AGENT_ID_V1,
+  type ConnectedServicesAccountStatusByAgentIdV1,
+  ConnectedServicesAccountUsageReadsByServiceIdV1Schema,
+  DEFAULT_CONNECTED_SERVICES_ACCOUNT_USAGE_READS_BY_SERVICE_ID_V1,
+  type ConnectedServicesAccountUsageReadsByServiceIdV1,
   ForegroundBehaviorSchema,
   NotificationsSettingsV1Schema,
   DEFAULT_ACTIONS_SETTINGS_V1,
@@ -3788,4 +3875,48 @@ export {
 export { assertAccountKeyProvisioningAllowed, AccountKeyProvisioningUnavailableError, verifyAccountContentPublicKeyBinding, createAccountContentPublicKeyBindingMessage } from './auth/accountKeyProvisioning.js';
 export { PushNotificationTestRequestSchema, PushNotificationTestResultSchema, type PushNotificationTestResult } from './push/pushNotificationTest.js';
 
-export { projectNotificationQuestion, readNotificationQuestionAnswer, isNotificationQuestionAnswerAction, NotificationQuestionAnswerV1Schema, NOTIFICATION_QUESTION_MAX_CHOICES, type NotificationQuestionAnswerV1 } from './push/notificationQuestionActions.js';
+export {
+  projectNotificationQuestion,
+  readNotificationQuestionAnswer,
+  isNotificationQuestionAnswerAction,
+  resolveNotificationQuestionCategoryId,
+  NotificationQuestionAnswerV1Schema,
+  NOTIFICATION_QUESTION_CHOICES,
+  NOTIFICATION_QUESTION_MAX_CHOICES,
+  type NotificationQuestionAnswerV1,
+} from './push/notificationQuestionActions.js';
+export {
+  ClaudeSessionRetentionPolicyV1Schema,
+  ClaudeSessionRetentionReportV1Schema,
+  type ClaudeSessionRetentionPolicyV1,
+  type ClaudeSessionRetentionReportV1,
+} from './providers/claude/sessionRetention.js';
+export {
+  AccountLimitsV1Schema,
+  AccountPlanResponseV1Schema,
+  AccountPlanViaV1Schema,
+  PlanDefinitionV1Schema,
+  PlanPriceV1Schema,
+  PlansConfigV1Schema,
+  SupporterOfferV1Schema,
+  type AccountLimitsV1,
+  type AccountPlanResponseV1,
+  type PlanDefinitionV1,
+  type PlanPriceV1,
+  type PlansConfigV1,
+  type SupporterOfferV1,
+} from './plans/accountPlanV1.js';
+export {
+  AccountSupporterPutRequestV1Schema,
+  AccountSupporterResponseV1Schema,
+  SupporterCodeV1Schema,
+  SupporterKindV1Schema,
+  SupporterLookupRequestV1Schema,
+  SupporterLookupResponseV1Schema,
+  SupporterRecordFactsV1Schema,
+  countSupporterMonths,
+  type AccountSupporterPutRequestV1,
+  type AccountSupporterResponseV1,
+  type SupporterKindV1,
+  type SupporterRecordFactsV1,
+} from './plans/supporterV1.js';

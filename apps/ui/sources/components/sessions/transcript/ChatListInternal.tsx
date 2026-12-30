@@ -7,8 +7,9 @@ import { Dimensions, Platform, View } from 'react-native';
 import { useCallback } from 'react';
 import type { Message } from '@/sync/domains/messages/messageTypes';
 import { sync, type SessionViewportAnchorSnapshot } from '@/sync/sync';
-import { useSessionCatchingUpNewer, useSessionTailContiguousBoundary } from '@/sync/store/hooks';
+import { useLocalSetting, useSessionCatchingUpNewer, useSessionTailContiguousBoundary } from '@/sync/store/hooks';
 import { useSessionScreenIsFocused } from '@/components/sessions/shell/useSessionScreenIsFocused';
+import { useSuggestedRepliesAnsweredResolver } from '@/components/sessions/transcript/suggestedReplies';
 import { useSessionActionFieldOptionsForRowHeight } from '@/components/sessions/actions/useSessionActionFieldOptions';
 import { fireAndForget } from '@/utils/system/fireAndForget';
 import { useTranscriptMotionConfig } from '@/components/sessions/transcript/motion/useTranscriptMotionConfig';
@@ -87,6 +88,7 @@ import type {
     SessionOpenEntryKind,
     SessionOpenLatchEffect,
 } from '@/components/sessions/transcript/viewport/sessionOpen/types';
+import { isNativeTranscriptScrollable } from '@/components/sessions/transcript/scroll/isNativeTranscriptScrollable';
 import { resolveSessionEntryViewportState } from '@/components/sessions/transcript/scroll/resolveSessionEntryBottomFollow';
 import type { LastNativeRestoreIndexCommand, ScrollableChatListRef } from '@/components/sessions/transcript/viewport/transcriptScrollableListTypes';
 import { createWebDomScrollObservation, type WebDomScrollObservation } from '@/components/sessions/transcript/viewport/driver/webDomObservation';
@@ -304,6 +306,7 @@ export const ChatListInternal = React.memo((props: ChatListInternalProps) => {
 
     const transcriptMessageSelection = useOptionalTranscriptSelectionState();
     const transcriptContentMaxWidth = useLayoutMaxWidth();
+    const rowFontScaleKey = resolveFontScaleKey(useLocalSetting('uiFontScale'));
     const [isLoadingOlder, setIsLoadingOlder] = React.useState(false);
     const [listLayoutHeight, setListLayoutHeight] = React.useState(0);
     const [listLayoutWidthPx, setListLayoutWidthPx] = React.useState(() => {
@@ -311,7 +314,12 @@ export const ChatListInternal = React.memo((props: ChatListInternalProps) => {
         return typeof width === 'number' && Number.isFinite(width) && width > 0 ? Math.round(width) : 0;
     });
     const [listLayoutWidthBucket, setListLayoutWidthBucket] = React.useState(resolveInitialTranscriptRowWidthBucket);
-    const [listContentHeight, setListContentHeight] = React.useState(0);
+    const [listContentHeight, setListContentHeightState] = React.useState(0);
+    const committedContentHeightRef = React.useRef(0);
+    const setListContentHeight = React.useCallback((height: number) => {
+        committedContentHeightRef.current = height;
+        setListContentHeightState(height);
+    }, []);
     const [nativeMountSettleStable, setNativeMountSettleStable] = React.useState(false);
     const [nativeMountSettleDeadlineReached, setNativeMountSettleDeadlineReached] = React.useState(false);
     const [nativeInitialViewportPendingObservation, setNativeInitialViewportPendingObservation] = React.useState(false);
@@ -676,6 +684,7 @@ export const ChatListInternal = React.memo((props: ChatListInternalProps) => {
     // `useSetting('backendEnabledByTargetKey')` subscription, no machine-capabilities snapshot — and
     // its result identity is keyed on the enabled-agent list, so it does not churn the transcript.
     const resolveActionDraftFieldOptions = useSessionActionFieldOptionsForRowHeight();
+    const resolveSuggestedRepliesAnswered = useSuggestedRepliesAnsweredResolver(props.sessionId);
     const [scrollPin, setScrollPin] = React.useState<TranscriptScrollPinState>(() => ({
         isPinned: resolveSessionEntryViewportState(readSessionViewportForEntry(props.sessionId)).shouldFollowBottom,
         newActivityCount: 0,
@@ -1163,14 +1172,17 @@ export const ChatListInternal = React.memo((props: ChatListInternalProps) => {
     // Tail-reset discontinuity floor: bounds the tail display to content contiguous with
     // the live tail while an older-page walk is filling a catch-up hole.
     const tailContiguousBoundary = useSessionTailContiguousBoundary(props.sessionId);
+    // Legend retains mounted row elements when their items and extraData stay the same.
     const transcriptListExtraData = React.useMemo(() => ({
         messagePins: props.messagePins,
         rollbackActionsByMessageId: props.rollbackActionsByMessageId,
+        rowFontScaleKey,
         selectionVersion: transcriptMessageSelection.selectionVersion,
         thinkingExpandedByMessageId,
     }), [
         props.messagePins,
         props.rollbackActionsByMessageId,
+        rowFontScaleKey,
         thinkingExpandedByMessageId,
         transcriptMessageSelection.selectionVersion,
     ]);
@@ -1188,6 +1200,8 @@ export const ChatListInternal = React.memo((props: ChatListInternalProps) => {
         return { limit: Math.max(1, Math.trunc(configuredLimit)) };
     }, []);
     const [firstListPaintObserved, setFirstListPaintObserved] = React.useState(false);
+    const firstListPaintObservedRef = React.useRef(false);
+    useCommittedTranscriptRef(firstListPaintObservedRef, firstListPaintObserved);
     const [nativeViewportPaintObserved, setNativeViewportPaintObservedState] = React.useState(false);
     const nativeViewportPaintObservedRef = React.useRef(false);
     const updateNativeViewportPaintObserved = React.useCallback((observed: boolean) => {
@@ -1226,6 +1240,8 @@ export const ChatListInternal = React.memo((props: ChatListInternalProps) => {
     const itemsPipeline = useTranscriptItemsPipeline({
         activeTargetWindowTargetRef,
         activeThinkingMessageId: props.activeThinkingMessageId,
+        rollbackActionsByMessageId: props.rollbackActionsByMessageId,
+        rollbackRanges: props.rollbackRanges,
         canonicalWindowedItemsRef,
         committedMessagesCount: props.committedMessagesCount,
         entrySliceWindow,
@@ -1247,8 +1263,9 @@ export const ChatListInternal = React.memo((props: ChatListInternalProps) => {
         rendererKind: mainTranscriptRendererSelection.renderer.kind,
         renderWindowIndexMapRef,
         resolveActionDraftFieldOptions,
+        resolveSuggestedRepliesAnswered,
         resolveThinkingExpanded,
-        rowFontScaleKey: resolveFontScaleKey(),
+        rowFontScaleKey,
         rowWidthBucket: listLayoutWidthBucket,
         sessionActive: props.sessionActive,
         sessionId: props.sessionId,
@@ -1613,6 +1630,7 @@ export const ChatListInternal = React.memo((props: ChatListInternalProps) => {
         shouldCommitContentHeightState,
     } = useTranscriptNativeMountSettleLifecycle({
         closeEntryViewportOwnership,
+        committedContentHeightRef,
         composerInsetHeightRef,
         flushPendingNativeMountSettleBottomPin,
         jumpToSeqActive: props.jumpToSeq != null,
@@ -2109,6 +2127,7 @@ export const ChatListInternal = React.memo((props: ChatListInternalProps) => {
     }, [isOlderPaginationNearEdge, resolveWebScrollMetrics]);
     const entryHost = useTranscriptEntryHost({
         activeTargetWindowTargetRef,
+        firstListPaintObservedRef,
         anchorLookupExhaustedRef,
         anchorLookupInFlightRef,
         anchorLookupLoadCountRef,
@@ -2120,7 +2139,6 @@ export const ChatListInternal = React.memo((props: ChatListInternalProps) => {
         autoPinDelayMs: TRANSCRIPT_SCROLL_USER_INTENT_AUTO_PIN_DELAY_MS,
         closeEntryViewportOwnership,
         committedMessagesCount: props.committedMessagesCount,
-        composerInsetHeightRef,
         currentSessionIdRef,
         decomposedItems,
         displayItemsLength: displayItems.length,
@@ -2135,6 +2153,7 @@ export const ChatListInternal = React.memo((props: ChatListInternalProps) => {
         initialWebPinStabilizingRef,
         invalidateViewportAnchorCapture,
         isLoaded: props.isLoaded,
+        hasMoreOlderRef,
         isScrollable: isScrollableForEntryHost,
         isViewportAnchorSeqLoaded,
         isViewportNearOlderEdge,
@@ -2309,11 +2328,10 @@ export const ChatListInternal = React.memo((props: ChatListInternalProps) => {
                 // fall through to measurement-based heuristic
             }
         }
-        const layout = listLayoutHeight;
-        const content = listContentHeight;
-        if (!Number.isFinite(layout) || layout <= 0) return false;
-        if (!Number.isFinite(content) || content <= 0) return false;
-        return content > layout + 16;
+        return isNativeTranscriptScrollable({
+            contentHeight: listContentHeight,
+            layoutHeight: listLayoutHeight,
+        });
     }, [listContentHeight, listLayoutHeight, resolveWebScrollMetrics]);
     useCommittedTranscriptRef(isScrollableRef, isScrollable);
     const skipRendererOwnedContentSizePin = React.useCallback(() => false, []);
@@ -2407,7 +2425,6 @@ export const ChatListInternal = React.memo((props: ChatListInternalProps) => {
         commitJumpToBottomDistanceForVisibility: commitJumpToBottomDistanceFromScrollObservation,
         commitScrollPinEvent: commitScrollPinEventFromScrollObservation,
         commitScrollPinState,
-        composerInsetHeightRef,
         continuousFollowOwner: mainTranscriptRendererOwnerPolicy.continuousFollow,
         currentSessionIdRef,
         dispatchViewportLifecycleEvent,

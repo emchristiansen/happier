@@ -1,9 +1,9 @@
+import { inSessionWriteTx } from "@/app/session/inSessionWriteTx";
 import { applyPendingSessionStateChange } from "@/app/session/pending/applyPendingSessionStateChange";
 import { reofferPendingRowAsNewInTx, reofferRecoverablePendingRowsInTx } from "@/app/session/pending/reofferPendingRowAsNewInTx";
 import { type SessionParticipantCursor } from "@/app/session/changeTracking/markSessionParticipantsChanged";
 import { markPendingStateChangedParticipants } from "@/app/session/pending/markPendingStateChangedParticipants";
 import {
-    inTx,
     isTransactionAcquisitionUnavailableError,
     isTransactionDeadlineExceededError,
     type Tx,
@@ -28,9 +28,9 @@ import { logger } from "@/utils/logging/log";
 import { readStoredSessionRuntimeActivityProjectionResult } from "@/app/session/runtimeActivity/projection";
 import {
     acquireTrustedPendingPublisherAuthority,
-    isTrustedPendingPublisherFenceCurrent,
+    readTrustedPublisherSession,
     type TrustedPendingPublisherFence,
-} from "@/app/session/pending/pendingPublisherAuthority";
+} from "@/app/presence/publisherWriteAuthority";
 import { reconcilePendingActivationAuthorizationForRemovedRequestInTx } from "@/app/session/pending/pendingActivationAuthorization";
 
 type ParticipantCursor = SessionParticipantCursor;
@@ -53,7 +53,7 @@ type RuntimeActivityPendingDeferredReason =
     | "runtime_activity_unknown";
 
 export type PendingForegroundState = "ready" | "active_steerable" | "active_unsteerable";
-export type { TrustedPendingPublisherFence } from "@/app/session/pending/pendingPublisherAuthority";
+export type { TrustedPendingPublisherFence } from "@/app/presence/publisherWriteAuthority";
 
 export type MaterializeNextPendingMessageResult =
     | {
@@ -95,6 +95,7 @@ async function tryRejoinProviderClaimInTx(params: Readonly<{
     trustedPublisherFence: TrustedPendingPublisherFence;
     requestedLocalId?: string;
     heldLocalIds?: readonly string[];
+    acceptedCustodyLocalIds?: readonly string[];
     recordChange: (state: Awaited<ReturnType<typeof applyPendingSessionStateChange>>) => void;
 }>): Promise<MaterializeNextPendingMessageResult | null> {
         const tx = params.tx;
@@ -181,6 +182,7 @@ export async function materializeNextPendingMessageForCurrentPublisher(params: R
     requestedLocalId?: string;
     trustedPublisherFence: TrustedPendingPublisherFence;
     heldLocalIds?: readonly string[];
+    acceptedCustodyLocalIds?: readonly string[];
     expectedPendingVersion?: number;
     deliveryTiming: SessionPendingQueueDeliveryTiming;
     foregroundState: PendingForegroundState;
@@ -188,9 +190,10 @@ export async function materializeNextPendingMessageForCurrentPublisher(params: R
     deadlineAtMs?: number;
 }>): Promise<MaterializeNextPendingMessageResult> {
     try {
-        return await inTx(
+        return await inSessionWriteTx(
+            params.sessionId,
             async (tx) => await materializeNextPendingMessageForCurrentPublisherInTx({ ...params, tx }),
-            params.deadlineAtMs === undefined ? {} : { deadlineAtMs: params.deadlineAtMs },
+            { deadlineAtMs: params.deadlineAtMs, postgresIsolationLevel: "ReadCommitted", publisherMachine: params.trustedPublisherFence },
         );
     } catch (error) {
         return mapPendingMaterializationError(error);
@@ -204,6 +207,7 @@ export async function materializeNextPendingMessageForCurrentPublisherInTx(param
     requestedLocalId?: string;
     trustedPublisherFence: TrustedPendingPublisherFence;
     heldLocalIds?: readonly string[];
+    acceptedCustodyLocalIds?: readonly string[];
     expectedPendingVersion?: number;
     deliveryTiming: SessionPendingQueueDeliveryTiming;
     foregroundState: PendingForegroundState;
@@ -217,6 +221,7 @@ type MaterializeNextPendingMessageCommonParams = Readonly<{
     sessionId: string;
     requestedLocalId?: string;
     heldLocalIds?: readonly string[];
+    acceptedCustodyLocalIds?: readonly string[];
     expectedPendingVersion?: number;
     deliveryTiming?: SessionPendingQueueDeliveryTiming;
     foregroundState?: PendingForegroundState;
@@ -298,7 +303,7 @@ async function materializeNextPendingMessageInTx(
         tx, actorUserId, sessionId,
         trustedPublisherFence: params.trustedPublisherFence,
         ...(requestedLocalId !== undefined ? { requestedLocalId } : {}),
-        heldLocalIds: params.heldLocalIds,
+        heldLocalIds: [...(params.heldLocalIds ?? []), ...(params.acceptedCustodyLocalIds ?? [])],
         recordChange: (state) => { changes.push(state); },
     });
     if (rejoined !== null) return await finish(rejoined);
@@ -398,7 +403,7 @@ async function materializeNextPendingMessageInTx(
             });
 
             if (
-                !await isTrustedPendingPublisherFenceCurrent({
+                !await readTrustedPublisherSession({
                     tx,
                     actorUserId,
                     sessionId,
@@ -461,6 +466,15 @@ async function materializeNextPendingMessageInTx(
                 }
                 queuedPending.push(row);
             }
+            // Acceptance lets an explicit action advance while automatic delivery waits for settlement.
+            // A native steer can join other steers in the same active turn.
+            const accepted = new Set(params.acceptedCustodyLocalIds);
+            const explicitActionsOnly = queuedBeforeRecovery.some((row) =>
+                row.deliveryState === "delivering"
+                && accepted.has(row.localId)
+                && (row.providerAction === "send" || row.providerAction === "interrupt_and_send"
+                    || (row.providerAction === "steer" && foregroundState !== "active_steerable"))
+            );
             const queueHead = queuedPending[0];
             const exactActionCandidate = queuedPending.find((row) => {
                 if (requestedLocalId !== undefined && row.localId !== requestedLocalId) return false;
@@ -473,6 +487,7 @@ async function materializeNextPendingMessageInTx(
                     || action.data.kind === "steer_now_bound"
                     || (
                         action.data.kind === "steer_if_active"
+                        && !explicitActionsOnly
                         && foregroundState === "active_steerable"
                     );
             });
@@ -558,7 +573,17 @@ async function materializeNextPendingMessageInTx(
             if (selectedAction && !selectedAction.success) {
                 return { ok: false, error: "invalid-params" } as const;
             }
-            // Automatic delivery picks the first eligible row; retained claims and blocks hold nothing.
+            if (explicitActionsOnly && !exactActionCandidate) {
+                return {
+                    ok: true,
+                    didMaterialize: false,
+                    pendingCount: sessionBefore.pendingCount ?? 0,
+                    pendingBlockedCount: sessionBefore.pendingBlockedCount ?? 0,
+                    pendingVersion: sessionBefore.pendingVersion ?? 0,
+                    deferredReason: "waiting_for_predecessor",
+                    ...(noopDeliveryState ? { deliveryState: noopDeliveryState } : {}),
+                } as const;
+            }
             // Explicit actions may still bypass ordinary enqueue input.
             let selected: { row: NonNullable<typeof queueHead>; action: PendingRequestedActionV1 } | undefined;
             if (exactActionCandidate && selectedAction?.success) {
@@ -722,7 +747,7 @@ async function materializeNextPendingMessageInTx(
                         id: sessionId,
                         active: true,
                         archivedAt: null,
-                        lastActiveAt: params.trustedPublisherFence.committedFence,
+                        publisherGeneration: params.trustedPublisherFence.publisherGeneration,
                         ...(consumesRuntimeActivity
                             ? { runtimeActivityRevision: BigInt(params.expectedRuntimeActivityRevision!) }
                             : {}),

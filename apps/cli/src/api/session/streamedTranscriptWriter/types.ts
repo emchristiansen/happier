@@ -4,7 +4,6 @@ import type { StreamedTranscriptSegmentState } from './segmentRuntime';
 import type { EphemeralSendResult } from '../ephemeralSendOutcome';
 import type { SessionTranscriptObservationProvenanceV1 } from '@happier-dev/protocol';
 import type { SessionMessageCommitResult } from '../sessionMessageCommitResult';
-import type { ManagedConnectionState } from '@happier-dev/connection-supervisor';
 
 export type StreamedTranscriptCommitOptions = {
   localId: string;
@@ -14,10 +13,11 @@ export type StreamedTranscriptCommitOptions = {
 
 export type StreamedTranscriptEnqueueOptions = StreamedTranscriptCommitOptions & Readonly<{
   provenance: SessionTranscriptObservationProvenanceV1;
+  awaitDelivery?: boolean;
 }>;
 
 export type StreamedTranscriptWriterSession = Readonly<{
-  subscribeToSessionConnectionState?: (listener: (state: ManagedConnectionState) => void) => () => void;
+  subscribeToTranscriptReplayReady?: (listener: (signal: AbortSignal) => Promise<void>) => () => void;
   sendAgentMessage?: (
     provider: ACPProvider,
     body: ACPMessageData,
@@ -89,10 +89,15 @@ export type StreamedTranscriptWriter = Readonly<{
     reason: 'tool-call-boundary' | 'turn-end' | 'abort';
     interruptedReason?: string;
   }) => Promise<StreamedTranscriptFlushSummary>;
+  /**
+   * Returns once every terminal snapshot entered the session's commit queue. The summary's
+   * `didDurablyFlush` covers only acknowledgements received by then; the writer keeps a
+   * snapshot whose commit fails and retries it.
+   */
   flushAllThroughDurableAdmission: (opts: {
     reason: 'tool-call-boundary' | 'turn-end' | 'abort';
     interruptedReason?: string;
-  }) => Promise<void>;
+  }) => Promise<StreamedTranscriptFlushSummary>;
 }>;
 
 export type StreamedTranscriptSegmentFlushSummary = Readonly<{

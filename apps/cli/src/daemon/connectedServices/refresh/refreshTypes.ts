@@ -53,6 +53,14 @@ export type ConnectedServiceCredentialRefreshResult = Readonly<{
   credentialRevision?: string;
   /** Metadata attestation changes revision without proving auth or quota recovery. */
   mutationKind?: 'provider_context';
+  /** The stored credential already replaced the refused one: nothing was renewed or distributed. */
+  adoptedCurrent?: true;
+}>;
+
+/** What a runtime knows about the credential its provider refused. */
+export type RefusedRuntimeCredential = Readonly<{
+  credentialRevision?: string | null;
+  accessTokenFingerprint?: string | null;
 }>;
 
 export type ConnectedServiceRuntimeAuthCredentialRefreshResult =
@@ -75,6 +83,8 @@ export type ConnectedServiceQuotaCredentialRefreshOutcome = Readonly<{
   record: ConnectedServiceCredentialRecordV1 | null;
   reauthRequired: boolean;
   credentialRevision?: string;
+  /** Exact credential revision whose refresh failed or was blocked (non-enumerable when `reauthRequired` is true). */
+  reauthCredentialRevision?: string | null;
 }>;
 
 export type ConnectedServiceCredentialHealthNotificationStatus =

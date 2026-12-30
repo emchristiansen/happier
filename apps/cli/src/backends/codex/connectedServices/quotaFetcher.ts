@@ -10,36 +10,10 @@ import {
   type ConnectedServiceQuotaFetcher,
   type ConnectedServiceQuotaFetcherDescriptor,
 } from '@/daemon/connectedServices/quotas/types';
-import { isRecord, normalizeNonEmptyString, normalizePct, resolveConnectedServiceQuotaAccountLabel } from '@/daemon/connectedServices/quotas/quotaNormalization';
-import { parseProviderTimestampMs, parseRetryAfterHeader } from '@/daemon/connectedServices/quotas/normalization';
+import { isRecord, normalizeNonEmptyString, resolveConnectedServiceQuotaAccountLabel } from '@/daemon/connectedServices/quotas/quotaNormalization';
+import { parseRetryAfterHeader } from '@/daemon/connectedServices/quotas/normalization';
 import { createOpenAiCodexSubscriptionFetcher } from './subscriptionFetcher';
-import { normalizeCodexQuotaWindows } from './codexQuotaWindows';
 import { mapCodexRateLimitPayloadToQuotaMeters } from './mapCodexRateLimitSnapshot';
-
-const RESET_AT_PLAUSIBILITY_FLOOR_TOLERANCE_MS = 24 * 60 * 60_000;
-
-function normalizeResetAtMs(value: unknown, nowMs: number): number | null {
-  const epochMs = parseProviderTimestampMs(value);
-  if (epochMs === null || epochMs <= 0) return null;
-  // Sanity floor (RD-QUO-1): a relative-seconds value misparsed as an epoch lands in the
-  // 1970 era. Reject resets implausibly far in the past instead of persisting bogus data.
-  if (epochMs < nowMs - RESET_AT_PLAUSIBILITY_FLOOR_TOLERANCE_MS) return null;
-  return epochMs;
-}
-
-function normalizeWindowResetAtMs(window: Record<string, unknown> | null, nowMs: number): number | null {
-  if (!window) return null;
-  const absolute = normalizeResetAtMs(window.reset_at ?? window.resets_at ?? window.resetAt ?? window.resetsAt, nowMs);
-  if (absolute !== null) return absolute;
-  // Legacy relative shape: seconds-until-reset converted at fetch time.
-  const seconds = typeof window.resets_in_seconds === 'number'
-    ? window.resets_in_seconds
-    : typeof window.resetsInSeconds === 'number'
-      ? window.resetsInSeconds
-      : null;
-  if (seconds === null || !Number.isFinite(seconds) || seconds < 0) return null;
-  return Math.trunc(nowMs + seconds * 1000);
-}
 
 function resolveAccountLabel(record: ConnectedServiceCredentialRecordV1): string | null {
   return resolveConnectedServiceQuotaAccountLabel(record);
@@ -93,6 +67,7 @@ export const openAiCodexQuotaFetcherDescriptor: ConnectedServiceQuotaFetcherDesc
     disablePrivateEndpoint: parseDisableQuotaEndpointEnv(env.HAPPIER_CONNECTED_SERVICES_DISABLE_CODEX_SUBSCRIPTION_ENDPOINT),
   }),
   loadQuota: ({ env, staleAfterMs }) => createOpenAiCodexQuotaFetcher({
+    env,
     usageUrl: parseNonEmptyStringEnv(env.HAPPIER_CONNECTED_SERVICES_OPENAI_CODEX_USAGE_URL),
     resetCreditsUrl: parseNonEmptyStringEnv(env.HAPPIER_CONNECTED_SERVICES_OPENAI_CODEX_RESET_CREDITS_URL),
     staleAfterMs,
@@ -104,6 +79,7 @@ export const openAiCodexQuotaFetcherDescriptor: ConnectedServiceQuotaFetcherDesc
 };
 
 export function createOpenAiCodexQuotaFetcher(params?: Readonly<{
+  env?: NodeJS.ProcessEnv;
   usageUrl?: string;
   resetCreditsUrl?: string | null;
   staleAfterMs?: number;
@@ -289,15 +265,14 @@ export function createOpenAiCodexQuotaFetcher(params?: Readonly<{
         planLabel,
         accountLabel: resolveAccountLabel(record),
         ...(recoveryCredits ? { recoveryCredits } : {}),
-        meters: [
-          ...normalizeCodexQuotaWindows(rateLimit, now, normalizePct, normalizeWindowResetAtMs),
-          ...mapCodexRateLimitPayloadToQuotaMeters({
-            additional_rate_limits: data.additional_rate_limits,
-          }, now, {
-            legacyPrimary: { meterId: 'session', label: 'Session' },
-            legacySecondary: { meterId: 'weekly', label: 'Weekly' },
-          }),
-        ],
+        meters: [...mapCodexRateLimitPayloadToQuotaMeters({
+          rate_limit: rateLimit,
+          additional_rate_limits: data.additional_rate_limits,
+          credits: data.credits,
+          spend_control: data.spend_control,
+        }, now, {
+          reportedWindows: true,
+        })],
       };
     },
   };

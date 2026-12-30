@@ -68,12 +68,6 @@ function createSession(): Session {
     isWorkflowOwnedTaskReference: vi.fn(() => false),
     hookSettingsPath: undefined,
     hookPluginDir: null,
-    queue: {
-      size: vi.fn(() => 0),
-      waitForMessagesSignal: vi.fn(async () => true),
-      waitForMessagesAndGetAsString: vi.fn(),
-      unshift: vi.fn(),
-    },
     getOrCreateHappierMcpBridge: vi.fn(async () => ({ mcpConfigJson: '{}' })),
     addClaudeSessionHookCallback: vi.fn(),
     removeClaudeSessionHookCallback: vi.fn(),
@@ -112,7 +106,6 @@ describe('Claude unified pending queue materialization pump', () => {
         abortSignal.addEventListener('abort', () => resolve(false), { once: true });
       });
     };
-    vi.mocked(session.queue.waitForMessagesSignal).mockImplementation(waitUntilAborted);
     const blockPendingMessageDelivery = session.client.blockPendingMessageDelivery;
     if (!blockPendingMessageDelivery) throw new Error('test fixture missing blockPendingMessageDelivery');
     let blockAttempt = 0;

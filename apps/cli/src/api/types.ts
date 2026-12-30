@@ -2,11 +2,13 @@ import { z } from 'zod'
 import { UsageSchema } from '@/api/usage'
 import { SOCKET_RPC_EVENTS, type SocketRpcRequestPayload as ProtocolSocketRpcRequestPayload } from '@happier-dev/protocol/socketRpc'
 import { CliUpdateFactsSchema, SentFromSchema } from '@happier-dev/protocol'
-import type { ExecutionRunPublicState } from '@happier-dev/protocol'
+import type { ExecutionRunPublicState, PendingForegroundState } from '@happier-dev/protocol'
 import type {
   AcpConfigOptionOverridesV1,
   AcceptedPendingSettlementRequestV1,
   AcceptedPendingSettlementResponseV1,
+  AcceptedPendingSettlementRequestV2,
+  AcceptedPendingSettlementResponseV2,
   AcpSessionModeOverrideV1,
   ConnectedServiceBindingsV1,
   ConnectedServiceId,
@@ -14,6 +16,8 @@ import type {
   DirectSessionsSource,
   ModelOverrideV1,
   MachineReplacementReason,
+  PendingClaimCustody,
+  PendingCustodyDeliveryStatus,
   PrimaryTurnStatusV1,
   ContentPublicKeyFingerprint,
   SessionRollbackRangesV1,
@@ -26,6 +30,7 @@ import type {
   SessionTranscriptObservationAckV1,
   SessionTranscriptObservationCapabilityAckV1,
   SessionWorkspaceLocationV1,
+  SessionRepositoryV1,
 } from '@happier-dev/protocol'
 import {
   ContentPublicKeyFingerprintSchema,
@@ -177,8 +182,8 @@ export interface ServerToClientEvents {
  */
 export interface ClientToServerEvents {
   'pending-delivery-accepted-v1': (
-    data: AcceptedPendingSettlementRequestV1,
-    cb?: (answer: AcceptedPendingSettlementResponseV1) => void,
+    data: AcceptedPendingSettlementRequestV1 | AcceptedPendingSettlementRequestV2,
+    cb?: (answer: AcceptedPendingSettlementResponseV1 | AcceptedPendingSettlementResponseV2) => void,
   ) => void
   'transcript-observation-capability-v1': (
     data: { v: 1; sessionId: string },
@@ -208,10 +213,11 @@ export interface ClientToServerEvents {
     expectedRuntimeActivityRevision?: number;
     deliveryState?: 'provider';
     deliveryTiming?: 'after_foreground_ready' | 'after_runtime_idle';
-    foregroundState?: 'ready' | 'active_steerable' | 'active_unsteerable';
-  }, cb?: (answer: {
+    foregroundState?: PendingForegroundState;
+  } & PendingClaimCustody, cb?: (answer: {
     ok: boolean;
     didMaterialize?: boolean;
+    custodyDeliveryStatuses?: readonly PendingCustodyDeliveryStatus[];
 	    didWrite?: boolean;
 	    pendingCount?: number;
 	    pendingBlockedCount?: number;
@@ -400,6 +406,9 @@ export const DaemonStateSchema = lazySchema(() => z.object({
   startedAt: z.number().optional(),
   startedWithCliVersion: z.string().optional(),
   daemonPendingSessionActivationSupported: z.boolean().optional(),
+  keptDueAtMs: z.number().nullable().optional(),
+  providerSettingsV1: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
+  providerSettingsSourceV1: z.object({ pid: z.number().int().positive(), cliVersion: z.string(), startedAt: z.number() }).optional(),
   shutdownRequestedAt: z.number().optional(),
   shutdownSource:
     z.union([
@@ -578,6 +587,7 @@ export type Metadata = {
   },
   machineId?: string,
   sessionWorkspaceLocationV1?: SessionWorkspaceLocationV1,
+  sessionRepositoryV1?: SessionRepositoryV1,
   claudeSessionId?: string, // Claude Code session ID
   claudeTranscriptPath?: string | null, // Claude Code transcript path (hooks)
   claudeLastCheckpointId?: string | null, // Claude SDK file checkpoint UUID (remote)
@@ -609,6 +619,7 @@ export type Metadata = {
   opencodeBackendMode?: 'server' | 'acp',
   opencodeServerBaseUrl?: string,
   opencodeServerBaseUrlExplicit?: true,
+  directTranscriptPendingV1?: true,
   directSessionV1?: DirectSessionMetadataV1,
   directSessionAttentionV1?: {
     v: 1,

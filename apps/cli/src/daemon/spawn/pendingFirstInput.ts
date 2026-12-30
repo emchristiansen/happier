@@ -1,10 +1,14 @@
 import { createHash } from 'node:crypto';
 import {
   PendingFirstInputV1Schema,
+  createFirstMessageTitleMetadataUpdater,
+  readFirstMessageTitle,
   type PendingFirstInputV1,
 } from '@happier-dev/protocol';
 
+import type { Metadata } from '@/api/types';
 import type { ApiSessionClient } from '@/api/session/sessionClient';
+import { readInitialSessionTitleFromEnv } from '@/agent/runtime/sessionAttach';
 import { resolveSessionUserMessageRequestedAction } from '@/session/services/resolveSessionUserMessageRequestedAction';
 
 export const HAPPIER_DAEMON_PENDING_FIRST_INPUT_ENV_KEY = 'HAPPIER_DAEMON_PENDING_FIRST_INPUT';
@@ -59,13 +63,19 @@ export function clearPendingFirstInputFromEnv(env: NodeJS.ProcessEnv = process.e
 
 export type PendingFirstInputCommitter = Readonly<{
   hasPendingInput: boolean;
-  commit(session: Pick<ApiSessionClient, 'enqueueSessionUserMessage'>): Promise<void>;
+  prepareNewSessionMetadata(metadata: Metadata): Metadata;
+  commit(session: Pick<ApiSessionClient, 'enqueueSessionUserMessage'>, signal?: AbortSignal): Promise<void>;
 }>;
 
-export function createPendingFirstInputCommitter(
+export async function createPendingFirstInputCommitter(
   env: NodeJS.ProcessEnv = process.env,
-): PendingFirstInputCommitter {
+  options?: Readonly<{ existingSession?: boolean }>,
+): Promise<PendingFirstInputCommitter> {
+  const initialTitle = await readInitialSessionTitleFromEnv(env);
   const pendingFirstInput = readPendingFirstInputFromEnv(env);
+  const directive = pendingFirstInput && !options?.existingSession ? readFirstMessageTitle(pendingFirstInput.text) : null;
+  const title = options?.existingSession ? null : initialTitle ?? directive?.title;
+  const applyInitialTitle = title ? createFirstMessageTitleMetadataUpdater(title) : null;
   let committed = pendingFirstInput === null;
   let inFlight: Promise<void> | null = null;
 
@@ -73,17 +83,21 @@ export function createPendingFirstInputCommitter(
     get hasPendingInput() {
       return !committed;
     },
-    commit: (session) => {
+    prepareNewSessionMetadata: (metadata) => applyInitialTitle ? applyInitialTitle(metadata) : metadata,
+    commit: (session, signal) => {
       if (committed || pendingFirstInput === null) return Promise.resolve();
       if (inFlight) return inFlight;
 
       const attempt = (async () => {
-        const result = await session.enqueueSessionUserMessage({
-          text: pendingFirstInput.text,
+        signal?.throwIfAborted();
+        const text = directive?.body ?? pendingFirstInput.text;
+        const result = text ? await session.enqueueSessionUserMessage({
+          text,
           localId: pendingFirstInput.localId,
           meta: { ...pendingFirstInput.meta, source: 'ui', sentFrom: 'cli' },
           requestedAction: resolveSessionUserMessageRequestedAction({ deliveryIntent: 'runtime_bootstrap' }),
-        });
+          firstInput: signal ? { signal } : {},
+        }) : undefined;
         if (result?.recoveryBlocked) {
           throw new Error(`Pending first input was blocked: ${result.recoveryBlocked.status}`);
         }

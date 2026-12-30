@@ -2,6 +2,10 @@ import * as React from 'react';
 import type { StyleProp, TextStyle } from 'react-native';
 import { Platform, View } from 'react-native';
 
+import { CopiedPill } from '@/components/ui/copy/CopiedPill';
+import { useTemporaryCopyFeedback } from '@/components/ui/copy/useTemporaryCopyFeedback';
+import { setClipboardStringSafe } from '@/utils/ui/clipboard';
+
 import type { Option, OptionLongPressHandler } from '../MarkdownBlockView';
 import type { MarkdownSelectionAction, MarkdownSourceRange, MarkdownSourceRangeAction, MarkdownSourceRangeLayoutObserver } from '../MarkdownView';
 import { usePreparedStreamingMarkdown, type MarkdownStreamingMode } from '../streaming/usePreparedStreamingMarkdown';
@@ -14,6 +18,7 @@ import {
     readMarkdownRenderSegmentsCache,
     writeMarkdownRenderSegmentsCache,
 } from './markdownRenderSegmentsCache';
+import { reuseUnchangedMarkdownRenderSegments } from './reuseUnchangedMarkdownRenderSegments';
 import { splitMarkdownRenderSegments } from './splitMarkdownRenderSegments';
 import { StaticMarkdownRenderPlaceholder } from './StaticMarkdownRenderPlaceholder';
 import { useDelayedStaticMarkdownRenderPlaceholder } from './useDelayedStaticMarkdownRenderPlaceholder';
@@ -46,7 +51,7 @@ function readStreamingSegmentCache(params: Readonly<{
     preparedMarkdown: string;
     streamingMode: MarkdownStreamingMode;
     splitEnrichedSourceRanges: boolean;
-}>): readonly MarkdownRenderSegment[] | null {
+}>): MarkdownRenderSegment[] | null {
     if (params.streamingMode !== 'streaming') return null;
     if (params.splitEnrichedSourceRanges) return null;
     const key = typeof params.parseCacheKey === 'string' && params.parseCacheKey.length > 0
@@ -83,6 +88,8 @@ export const MarkdownViewRenderer = React.memo((props: MarkdownViewRendererProps
         props.renderAfterSourceRange ||
         props.highlightSourceRange,
     );
+    // Last split for the same split options; reused per unchanged segment while a message grows.
+    const previousSplitRef = React.useRef<Readonly<{ options: string; segments: MarkdownRenderSegment[] }> | null>(null);
     const segments = React.useMemo(() => {
         const cached = readStreamingSegmentCache({
             parseCacheKey: props.streamingParseCacheKey,
@@ -90,14 +97,16 @@ export const MarkdownViewRenderer = React.memo((props: MarkdownViewRendererProps
             streamingMode: props.streamingMode,
             splitEnrichedSourceRanges: sourceRangeInteractionsActive,
         });
-        if (cached) return cached;
-
-        const nextSegments = splitMarkdownRenderSegments({
+        const splitOptions = `${props.streamingMode}:${sourceRangeInteractionsActive}`;
+        const previous = previousSplitRef.current?.options === splitOptions ? previousSplitRef.current.segments : null;
+        const nextSegments = reuseUnchangedMarkdownRenderSegments(previous, cached ?? splitMarkdownRenderSegments({
             markdown: preparedMarkdown,
             streamingMode: props.streamingMode,
             streamingRepair: 'prepared',
             splitEnrichedSourceRanges: sourceRangeInteractionsActive,
-        });
+        }));
+        previousSplitRef.current = { options: splitOptions, segments: nextSegments };
+        if (cached) return nextSegments;
         writeStreamingSegmentCache({
             parseCacheKey: props.streamingParseCacheKey,
             preparedMarkdown,
@@ -184,10 +193,49 @@ export const MarkdownViewRenderer = React.memo((props: MarkdownViewRendererProps
                     </MarkdownCodeBlockWrapKeyProvider>
                 ))}
             </View>
+            {Platform.OS === 'web' ? <MarkdownInlineCodeCopy contentRef={contentRef} /> : null}
             {staticRenderPlaceholder.visible ? <StaticMarkdownRenderPlaceholder /> : null}
         </View>
     );
 });
+
+function MarkdownInlineCodeCopy({ contentRef }: Readonly<{ contentRef: React.RefObject<View | null> }>) {
+    const { copiedKey, markCopied } = useTemporaryCopyFeedback();
+    const [copiedTop, setCopiedTop] = React.useState(0);
+
+    React.useEffect(() => {
+        const content = contentRef.current as unknown as HTMLElement | null;
+        if (!content?.addEventListener) return;
+
+        // RN Web's View does not forward an onDoubleClick prop.
+        const copyInlineCode = (event: MouseEvent) => {
+            if (!(event.target instanceof Element)) return;
+            const code = event.target.closest('code, [data-markdown-inline-code]');
+            if (!code || !content.contains(code) || code.closest('pre, a, button, [role="link"], [role="button"]')) return;
+            const text = code.textContent;
+            if (!text) return;
+
+            const top = code.getBoundingClientRect().top - content.getBoundingClientRect().top;
+            event.stopPropagation();
+            void setClipboardStringSafe(text).then((copied) => {
+                if (!copied || !content.isConnected) return;
+                setCopiedTop(top);
+                markCopied();
+            });
+        };
+
+        content.addEventListener('dblclick', copyInlineCode);
+        return () => content.removeEventListener('dblclick', copyInlineCode);
+    }, [contentRef, markCopied]);
+
+    return copiedKey === null ? null : (
+        <CopiedPill
+            visible
+            testID="markdown-inline-code-copied"
+            style={[styles.copyFeedback, { top: copiedTop }]}
+        />
+    );
+}
 
 const styles = {
     root: {
@@ -195,5 +243,9 @@ const styles = {
     },
     content: {
         width: '100%' as const,
+    },
+    copyFeedback: {
+        position: 'absolute' as const,
+        right: 0,
     },
 };

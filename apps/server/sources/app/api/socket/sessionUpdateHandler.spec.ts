@@ -22,6 +22,7 @@ const currentPublisher: Extract<CurrentPublisherResult, { status: "current" }> =
     status: "current" as const,
     runtimeActivityProjectionRead: { status: "invalid" as const, revision: null },
     committedFence: new Date(1_000),
+    publisherGeneration: 1n,
     sessionUpdatedAt: new Date(1_000),
 };
 // The database transaction is the system boundary mocked by this socket-owner test; the
@@ -237,7 +238,7 @@ describe("sessionUpdateHandler", () => {
                 accountId: "user-1",
                 machineId: "machine-1",
                 sessionId: "s-1",
-                committedFence: new Date(1_000),
+                publisherGeneration: currentPublisher.publisherGeneration,
             },
         }));
         expect(callback).toHaveBeenCalledWith(expect.objectContaining({
@@ -586,7 +587,7 @@ describe("sessionUpdateHandler", () => {
                 accountId: "user-1",
                 machineId: "machine-1",
                 sessionId: "s-1",
-                committedFence: new Date(1_000),
+                publisherGeneration: currentPublisher.publisherGeneration,
             },
             trustedSourceTimestamps: { createdAt: 1234, updatedAt: 1567 },
             trustedTranscriptObservationProvenance: { kind: "non_dependent", source: "history" },
@@ -711,7 +712,7 @@ describe("sessionUpdateHandler", () => {
                 accountId: "user-1",
                 machineId: "machine-1",
                 sessionId: "s-1",
-                committedFence: currentPublisher.committedFence,
+                publisherGeneration: currentPublisher.publisherGeneration,
             },
         });
         expect(callback).toHaveBeenCalledWith(expect.objectContaining({ ok: false, error: "invalid-params" }));
@@ -1479,7 +1480,7 @@ describe("sessionUpdateHandler", () => {
                 accountId: "user-1",
                 machineId: "machine-1",
                 sessionId: "s-provider",
-                committedFence: currentPublisher.committedFence,
+                publisherGeneration: currentPublisher.publisherGeneration,
             },
         });
 
@@ -1637,7 +1638,7 @@ describe("sessionUpdateHandler", () => {
                 accountId: "user-1",
                 machineId: "machine-1",
                 sessionId: "s-runtime-idle",
-                committedFence: currentPublisher.committedFence,
+                publisherGeneration: currentPublisher.publisherGeneration,
             },
         });
         expect(callback).toHaveBeenCalledWith({

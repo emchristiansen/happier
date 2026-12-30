@@ -49,6 +49,17 @@ describe('AGENT_LOCAL_CLI_CONFIG', () => {
     });
   });
 
+  it('offers device-code sign-in for providers whose login supports it', () => {
+    expect(getAgentLocalCliConfig('codex').authLaunches).toEqual([
+      { kind: 'primary', target: 'provider_cli', command: 'codex', args: ['login'] },
+      { kind: 'device_code', target: 'provider_cli', command: 'codex', args: ['login', '--device-auth'] },
+    ]);
+    expect(getAgentLocalCliConfig('copilot').authLaunches).toEqual([
+      { kind: 'primary', target: 'provider_cli', command: 'copilot', args: ['login'] },
+      { kind: 'device_code', target: 'provider_cli', command: 'copilot', args: ['login', '--device-code'] },
+    ]);
+  });
+
   it('uses the current Kimi Code login command', () => {
     expect(getAgentLocalCliConfig('kimi')).toMatchObject({
       authLaunches: [{ kind: 'primary', command: 'kimi', args: ['login'] }],
@@ -58,6 +69,14 @@ describe('AGENT_LOCAL_CLI_CONFIG', () => {
   it('keeps FX and Droid interactive terminal authentication separate from their ACP launch commands', () => {
     expect(getAgentLocalCliConfig('fx')).toMatchObject({ authLaunches: [{ command: 'fx', args: ['login'] }] });
     expect(getAgentLocalCliConfig('droid')).toMatchObject({ authLaunches: [{ command: 'droid', args: [] }] });
+  });
+
+  it('configures goose through its interactive provider setup', () => {
+    expect(getAgentLocalCliConfig('goose')).toMatchObject({
+      machineLoginKey: 'goose',
+      authSupport: 'login_terminal',
+      authLaunches: [{ kind: 'primary', command: 'goose', args: ['configure'] }],
+    });
   });
 
   it('signs CodeBuddy Code in through its interactive /login command', () => {
@@ -111,12 +130,13 @@ describe('AGENT_LOCAL_CLI_CONFIG', () => {
     });
   });
 
-  it('uses exactly one primary action for existing terminal-login providers', () => {
+  it('leads every terminal-login provider with one primary action and at most one device-code action', () => {
     for (const agentId of AGENT_IDS) {
       const config = getAgentLocalCliConfig(agentId);
-      if (agentId === 'grok' || config.authSupport !== 'login_terminal') continue;
-      expect(config.authLaunches).toHaveLength(1);
+      if (config.authSupport !== 'login_terminal') continue;
       expect(config.authLaunches[0]?.kind).toBe('primary');
+      expect(config.authLaunches.filter((launch) => launch.kind === 'primary')).toHaveLength(1);
+      expect(config.authLaunches.filter((launch) => launch.kind === 'device_code').length).toBeLessThanOrEqual(1);
     }
   });
 });

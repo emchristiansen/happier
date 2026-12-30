@@ -1,3 +1,4 @@
+import { SessionIdentityMismatchError } from '@/session/transport/http/sessionsHttp';
 import type { Credentials } from '@/persistence';
 import {
   SESSION_USAGE_LIMIT_RECOVERY_METADATA_KEY,
@@ -164,7 +165,11 @@ export async function getSessionStatus(params: Readonly<{
   const sessionTarget = await resolveSessionTransportContext({
     credentials: params.credentials,
     idOrPrefix: params.idOrPrefix,
+  }).catch((error: unknown) => {
+    if (error instanceof SessionIdentityMismatchError) return null;
+    throw error;
   });
+  if (!sessionTarget) return { ok: false, code: 'unsupported' };
   if (!sessionTarget.ok) {
     return {
       ok: false,

@@ -1,5 +1,6 @@
+import type { SessionProviderInputRejectedBeforeEffectReason } from '@/api/session/sessionClient';
 import type { EnhancedMode } from '../loop';
-import { hasClaudeQueuedUserTurns, readClaudeResultUserMessageUuids } from './resultTurnBoundary';
+import { hasClaudeQueuedUserTurns, isClaudeTaskNotificationResult, readClaudeResultUserMessageUuids } from './resultTurnBoundary';
 import { isReplaySdkMessage } from './runtimeActivityEvidence';
 import { randomUUID } from 'node:crypto';
 import { readPendingLocalId } from '@happier-dev/protocol';
@@ -19,6 +20,11 @@ export type ClaudeRemoteProviderAcceptedPrompt<Mode = EnhancedMode> = Readonly<{
     providerAcceptancePending?: boolean;
     pendingProviderAction?: PendingProviderAction;
     pendingRequestedAction?: import('@happier-dev/protocol').PendingRequestedActionV1;
+}>;
+
+/** A dequeued prompt still in launcher custody until the SDK admits its provider action. */
+export type ClaudeRemoteProviderInput = ClaudeRemoteProviderAcceptedPrompt & Readonly<{
+    prepareForProvider?: (signal: AbortSignal) => Promise<() => Promise<ClaudeRemoteProviderAcceptedPrompt | null>>;
 }>;
 
 export type ClaudeRemoteProviderPromptAttribution = Readonly<{
@@ -44,9 +50,10 @@ export type ClaudeRemoteProviderPromptAcceptedHandler =
     (accepted: ClaudeRemoteProviderPromptAcceptance) => void | Promise<void>;
 
 export type ClaudeRemoteProviderPromptTransportFailure =
-    ClaudeRemoteProviderPromptAcceptance & Readonly<{
-        kind: 'rejected_before_effect' | 'effect_may_have_occurred';
-    }>;
+    ClaudeRemoteProviderPromptAcceptance & (
+        | Readonly<{ kind: 'rejected_before_effect'; reason?: SessionProviderInputRejectedBeforeEffectReason }>
+        | Readonly<{ kind: 'effect_may_have_occurred' }>
+    );
 
 export type ClaudeRemoteProviderPromptTransportFailureHandler =
     (failure: ClaudeRemoteProviderPromptTransportFailure) => void | Promise<void>;
@@ -82,12 +89,14 @@ export function reportClaudeRemoteProviderPromptTransportFailure(
     handler: ClaudeRemoteProviderPromptTransportFailureHandler | null | undefined,
     prompt: ClaudeRemoteProviderAcceptedPrompt,
     kind: ClaudeRemoteProviderPromptTransportFailure['kind'],
+    reason?: SessionProviderInputRejectedBeforeEffectReason,
 ): void {
     if (!handler) return;
-    void Promise.resolve(handler({
-        kind,
-        ...readClaudeRemoteProviderPromptAcceptance(prompt),
-    })).catch(() => {});
+    const acceptance = readClaudeRemoteProviderPromptAcceptance(prompt);
+    const failure: ClaudeRemoteProviderPromptTransportFailure = kind === 'rejected_before_effect'
+        ? { ...acceptance, kind, ...(reason ? { reason } : {}) }
+        : { ...acceptance, kind };
+    void Promise.resolve(handler(failure)).catch(() => {});
 }
 
 /** Earlier submissions remembered to recognize a late result for them (native attribution keeps 64). */
@@ -119,6 +128,7 @@ export type ClaudeRemoteResultAdmission = Readonly<{
  * provider-evidence owner and deliberately does not use this tracker.
  */
 export function createClaudeRemotePromptSettlementTracker(options: Readonly<{
+    onHostPromptSubmitted?: ((uuid: string) => void) | null;
     onAccepted?: ClaudeRemoteProviderPromptAcceptedHandler | null;
     onTransportFailure?: ClaudeRemoteProviderPromptTransportFailureHandler | null;
 }>) {
@@ -137,6 +147,7 @@ export function createClaudeRemotePromptSettlementTracker(options: Readonly<{
         const hasQueuedUserTurns = hasClaudeQueuedUserTurns(message);
         const answeredUuids = readClaudeResultUserMessageUuids(message);
         if (answeredUuids.length === 0) {
+            if (awaitingResultUuids.size > 0 && isClaudeTaskNotificationResult(message)) return true;
             // Older native producers lack attribution. Preserve their existing queue boundary.
             if (!hasQueuedUserTurns) {
                 awaitingResultUuids.clear();
@@ -155,18 +166,51 @@ export function createClaudeRemotePromptSettlementTracker(options: Readonly<{
     };
 
     const remove = (prompt: ClaudeRemoteProviderAcceptedPrompt): boolean => unresolved.delete(prompt);
-    const rejectBeforeEffect = (prompt: ClaudeRemoteProviderAcceptedPrompt): void => {
+    const rejectBeforeEffect = (
+        prompt: ClaudeRemoteProviderAcceptedPrompt,
+        reason?: SessionProviderInputRejectedBeforeEffectReason,
+    ): void => {
         if (!remove(prompt)) return;
         reportClaudeRemoteProviderPromptTransportFailure(
             options.onTransportFailure,
             prompt,
             'rejected_before_effect',
+            reason,
         );
     };
+
+    function observeProviderMessage(message: unknown): boolean;
+    function observeProviderMessage(message: unknown, beforeAccept: (() => Promise<unknown>) | undefined): boolean | Promise<boolean>;
+    function observeProviderMessage(message: unknown, beforeAccept?: () => Promise<unknown>): boolean | Promise<boolean> {
+        if (!message || typeof message !== 'object') return false;
+        const record = message as Record<string, unknown>;
+        if ((record.type !== 'user' && record.type !== 'result') || record.isSynthetic === true || record.parent_tool_use_id != null) return false;
+        const acknowledgedUuids = record.type === 'user' && typeof record.uuid === 'string'
+            ? [record.uuid]
+            : readClaudeResultUserMessageUuids(message);
+        if (acknowledgedUuids.length === 0) return false;
+        const accepted: ClaudeRemoteProviderAcceptedPrompt[] = [];
+        for (const [prompt, uuid] of unresolved) {
+            if (uuid === null || !acknowledgedUuids.includes(uuid)) continue;
+            unresolved.delete(prompt);
+            accepted.push(prompt);
+        }
+        if (accepted.length === 0) return false;
+        const publishAcceptance = () => {
+            for (const prompt of accepted) confirmClaudeRemoteProviderPromptAccepted(options.onAccepted, prompt);
+            // Callers suppress acknowledged user echoes, but still publish result output.
+            return record.type === 'user';
+        };
+        return beforeAccept ? beforeAccept().then(publishAcceptance) : publishAcceptance();
+    }
 
     return {
         track(prompt: ClaudeRemoteProviderAcceptedPrompt): void {
             unresolved.set(prompt, null);
+        },
+        replaceUnsubmitted(prompt: ClaudeRemoteProviderAcceptedPrompt, next: ClaudeRemoteProviderAcceptedPrompt | null): void {
+            if (next === prompt) return;
+            if (remove(prompt) && next) unresolved.set(next, null);
         },
         submit(prompt: ClaudeRemoteProviderAcceptedPrompt): string {
             if (!unresolved.has(prompt)) throw new Error('Cannot submit an untracked Claude prompt');
@@ -174,28 +218,12 @@ export function createClaudeRemotePromptSettlementTracker(options: Readonly<{
             unresolved.set(prompt, uuid);
             awaitingResultUuids.add(uuid);
             latestSubmittedUuid = uuid;
+            if (readClaudeRemoteProviderPromptAcceptance(prompt).userMessageLocalIds.length > 0) options.onHostPromptSubmitted?.(uuid);
             submittedUuids.push(uuid);
             if (submittedUuids.length > SUBMITTED_PROMPT_UUID_MEMORY) submittedUuids.shift();
             return uuid;
         },
-        observeProviderMessage(message: unknown): boolean {
-            if (!message || typeof message !== 'object') return false;
-            const record = message as Record<string, unknown>;
-            if ((record.type !== 'user' && record.type !== 'result') || record.isSynthetic === true || record.parent_tool_use_id != null) return false;
-            const acknowledgedUuids = record.type === 'user' && typeof record.uuid === 'string'
-                ? [record.uuid]
-                : readClaudeResultUserMessageUuids(message);
-            if (acknowledgedUuids.length === 0) return false;
-            let accepted = false;
-            for (const [prompt, uuid] of unresolved) {
-                if (uuid === null || !acknowledgedUuids.includes(uuid)) continue;
-                unresolved.delete(prompt);
-                confirmClaudeRemoteProviderPromptAccepted(options.onAccepted, prompt);
-                accepted = true;
-            }
-            // Callers suppress acknowledged user echoes, but still publish result output.
-            return accepted && record.type === 'user';
-        },
+        observeProviderMessage,
         /**
          * Whether the result names (in its native attribution) the latest prompt this tracker
          * submitted: the only proof that it is that prompt's own result rather than an older or

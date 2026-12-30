@@ -22,6 +22,17 @@ describe('sessionModes', () => {
     })).toEqual({ ok: true });
   });
 
+  it('treats the default mode as a no-op for agents without session modes', () => {
+    expect(resolveAgentNativeSpawnDefinitiveRejection({
+      agentId: 'gemini',
+      selection: { acpSessionModeId: 'default' },
+    })).toEqual({ ok: true });
+    expect(resolveAgentNativeSpawnDefinitiveRejection({
+      agentId: 'gemini',
+      selection: { acpSessionModeId: 'plan' },
+    })).toEqual({ ok: false });
+  });
+
   it('does not suppress negotiated modes for built-in ACP transports that allow them', () => {
     for (const config of Object.values(BUILT_IN_ACP_CONFIG)) {
       if (config.supportsModes === 'no') continue;
@@ -62,7 +73,7 @@ describe('sessionModes', () => {
   });
 
   it('keeps flat compatibility shims aligned with the structured descriptor', () => {
-    expect(getAgentSessionModesKind('kimi')).toBe('none');
+    expect(getAgentSessionModesKind('kimi')).toBe('acpAgentModes');
     expect(getAgentSessionModesKind('claude')).toBe('staticAgentModes');
     expect(getAgentSessionModesKind('opencode')).toBe('acpAgentModes');
     expect(getAgentSessionModesKind('codex')).toBe('acpPolicyPresets');

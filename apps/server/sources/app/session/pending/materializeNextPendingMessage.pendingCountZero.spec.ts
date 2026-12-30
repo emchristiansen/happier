@@ -1,6 +1,6 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { createDbMocks, installDbModuleMock } from "../../api/testkit/dbMocks";
+import { createDbMocks, createDbTransactionMock, installDbModuleMock } from "../../api/testkit/dbMocks";
 
 const resolveSessionPendingOwnerAccess = vi.fn(async () => ({ ok: true as const }));
 vi.mock("@/app/session/pending/resolveSessionPendingAccess", () => ({
@@ -16,14 +16,14 @@ const dbMocks = createDbMocks({
     session: ["findUnique"],
     sessionPendingMessage: ["findFirst", "count"],
 } as const);
-installDbModuleMock({ db: dbMocks.db });
 
 const txSessionFindUnique = vi.fn();
 const txSessionFindUniqueOrThrow = vi.fn();
 const txSessionUpdate = vi.fn();
 const txSessionUpdateMany = vi.fn();
-const txSessionPendingMessageFindFirst = vi.fn();
 const txSessionPendingMessageFindMany = vi.fn();
+const txSessionPendingMessageFindFirst = vi.fn();
+const txSessionPendingMessageFindUniqueOrThrow = vi.fn();
 const txSessionPendingMessageCount = vi.fn();
 const txSessionPendingMessageUpdateMany = vi.fn();
 const txSessionMessageFindFirst = vi.fn();
@@ -37,6 +37,7 @@ const tx = {
     sessionPendingMessage: {
         findFirst: txSessionPendingMessageFindFirst,
         findMany: txSessionPendingMessageFindMany,
+        findUniqueOrThrow: txSessionPendingMessageFindUniqueOrThrow,
         count: txSessionPendingMessageCount,
         updateMany: txSessionPendingMessageUpdateMany,
     },
@@ -45,12 +46,8 @@ const tx = {
     },
 };
 
-const inTx = vi.fn(async (run: (txArg: typeof tx) => Promise<unknown>) => await run(tx));
-vi.mock("@/storage/inTx", () => ({
-    inTx,
-    isTransactionAcquisitionUnavailableError: () => false,
-    isTransactionDeadlineExceededError: () => false,
-}));
+const dbTransaction = createDbTransactionMock(() => tx);
+installDbModuleMock({ db: dbTransaction.wrapDb(dbMocks.db) });
 
 let materializeNextPendingMessage: typeof import("./materializeNextPendingMessage").materializeNextPendingMessage;
 
@@ -58,9 +55,10 @@ const trustedPublisherFence = {
     accountId: "u1",
     machineId: "machine-1",
     sessionId: "s1",
-    committedFence: new Date("2026-07-13T12:00:00.000Z"),
+    publisherGeneration: 1n,
 } as const;
 
+const lastActiveAt = new Date("2026-07-13T12:00:00.000Z");
 const sessionRow = (overrides: Record<string, unknown> = {}) => ({
     encryptionMode: "e2ee",
     pendingCount: 1,
@@ -68,7 +66,9 @@ const sessionRow = (overrides: Record<string, unknown> = {}) => ({
     pendingVersion: 9,
     active: true,
     archivedAt: null,
-    lastActiveAt: trustedPublisherFence.committedFence,
+    lastActiveAt,
+    publisherGeneration: trustedPublisherFence.publisherGeneration,
+    publisherGenerationLastActiveAt: lastActiveAt,
     runtimeActivityState: "idle",
     runtimeActivityActiveCount: 0,
     runtimeActivityObservedAt: 1_000n,
@@ -87,7 +87,9 @@ function installSessionFindUniqueResponses(): void {
                 accountId: trustedPublisherFence.accountId,
                 active: true,
                 archivedAt: null,
-                lastActiveAt: trustedPublisherFence.committedFence,
+                lastActiveAt,
+                publisherGeneration: trustedPublisherFence.publisherGeneration,
+                publisherGenerationLastActiveAt: lastActiveAt,
             }
     ));
 }
@@ -116,6 +118,22 @@ function setQueuedPendingRows(rows: ReturnType<typeof pendingRow>[]): void {
     });
 }
 
+function setQueueHead(kind: Parameters<typeof pendingRow>[0]): void {
+    const row = pendingRow(kind);
+    txSessionPendingMessageFindFirst.mockImplementation(async (query: { select?: { requestedAction?: boolean }; where?: { OR?: unknown } }) => (
+        query.select?.requestedAction && !query.where?.OR ? row : null
+    ));
+    txSessionPendingMessageFindUniqueOrThrow.mockImplementation(async (query: {
+        where: { sessionId_localId: { sessionId: string; localId: string } };
+    }) => {
+        const { sessionId, localId } = query.where.sessionId_localId;
+        if (sessionId !== trustedPublisherFence.sessionId || localId !== row.localId) {
+            throw new Error("Pending row not found");
+        }
+        return row;
+    });
+}
+
 describe("materializeNextPendingMessage current Pending owner", () => {
     beforeAll(async () => {
         ({ materializeNextPendingMessage } = await import("./materializeNextPendingMessage"));
@@ -129,7 +147,8 @@ describe("materializeNextPendingMessage current Pending owner", () => {
         txSessionUpdate.mockReset();
         txSessionUpdateMany.mockReset();
         txSessionPendingMessageFindFirst.mockReset();
-        txSessionPendingMessageFindMany.mockReset();
+        txSessionPendingMessageFindMany.mockReset().mockResolvedValue([]);
+        txSessionPendingMessageFindUniqueOrThrow.mockReset();
         txSessionPendingMessageCount.mockReset();
         txSessionPendingMessageUpdateMany.mockReset();
         txSessionMessageFindFirst.mockReset();
@@ -138,7 +157,6 @@ describe("materializeNextPendingMessage current Pending owner", () => {
         dbMocks.db.sessionPendingMessage.findFirst.mockResolvedValue(null);
         dbMocks.db.sessionPendingMessage.count.mockResolvedValue(0);
         txSessionPendingMessageFindFirst.mockResolvedValue(null);
-        txSessionPendingMessageFindMany.mockResolvedValue([]);
         txSessionPendingMessageCount.mockResolvedValue(0);
         txSessionPendingMessageUpdateMany.mockResolvedValue({ count: 0 });
         txSessionMessageFindFirst.mockResolvedValue(null);
@@ -154,7 +172,7 @@ describe("materializeNextPendingMessage current Pending owner", () => {
 
         expect(resolveSessionPendingOwnerAccess).not.toHaveBeenCalled();
         expect(txSessionPendingMessageFindFirst).toHaveBeenCalledTimes(2);
-        expect(inTx).toHaveBeenCalledTimes(1);
+        expect(dbTransaction.transaction).toHaveBeenCalledTimes(1);
         expect(result).toEqual({
             ok: true,
             didMaterialize: false,
@@ -237,14 +255,7 @@ describe("materializeNextPendingMessage current Pending owner", () => {
     });
 
     it("requires the exact idle revision for a current publisher before claiming ordinary work", async () => {
-        const committedFence = new Date("2026-07-13T12:00:00.000Z");
-        const idle = sessionRow({ lastActiveAt: committedFence });
-        const authority = {
-            accountId: "u1",
-            machineId: "machine-1",
-            sessionId: "s1",
-            committedFence,
-        };
+        const idle = sessionRow();
         selectedSessionRow = idle;
         txSessionPendingMessageFindFirst.mockResolvedValue(null);
         setQueuedPendingRows([pendingRow("enqueue")]);
@@ -258,7 +269,7 @@ describe("materializeNextPendingMessage current Pending owner", () => {
             sessionId: "s1",
             deliveryTiming: "after_runtime_idle",
             expectedRuntimeActivityRevision: 11,
-            trustedPublisherFence: authority,
+            trustedPublisherFence,
         });
         expect(stale).toMatchObject({
             ok: true,
@@ -271,7 +282,7 @@ describe("materializeNextPendingMessage current Pending owner", () => {
         txSessionFindUnique.mockReset();
         txSessionFindUniqueOrThrow.mockReset();
         txSessionPendingMessageFindFirst.mockReset();
-        txSessionPendingMessageFindMany.mockReset();
+        txSessionPendingMessageFindMany.mockReset().mockResolvedValue([]);
         txSessionPendingMessageUpdateMany.mockReset();
         resolveSessionPendingOwnerAccess.mockResolvedValue({ ok: true });
         hasCurrentSessionScopedMachineAccessInTx.mockResolvedValue(true);
@@ -290,7 +301,7 @@ describe("materializeNextPendingMessage current Pending owner", () => {
             sessionId: "s1",
             deliveryTiming: "after_runtime_idle",
             expectedRuntimeActivityRevision: 12,
-            trustedPublisherFence: authority,
+            trustedPublisherFence,
         });
 
         expect(exact).toMatchObject({ ok: true, didMaterialize: false });
@@ -299,17 +310,13 @@ describe("materializeNextPendingMessage current Pending owner", () => {
             expect.objectContaining({ where: expect.objectContaining({ localId: "pending-enqueue" }) }),
         );
         const transactionPreflightSelect = txSessionFindUnique.mock.calls.find((call) => call[0]?.select?.encryptionMode)?.[0]?.select as Record<string, unknown>;
-        const transactionSelect = txSessionFindUniqueOrThrow.mock.calls[0]?.[0]?.select as Record<string, unknown>;
         expect(transactionPreflightSelect).not.toHaveProperty("runtimeActivitySourceClass");
-        expect(transactionSelect).not.toHaveProperty("runtimeActivitySourceClass");
     });
 
     it("repairs stale positive pending counters without clobbering a newer version", async () => {
         selectedSessionRow = sessionRow({ pendingCount: 2 });
-        txSessionFindUniqueOrThrow
-            .mockResolvedValueOnce({ pendingCount: 2, pendingBlockedCount: 0, pendingVersion: 9 })
-            .mockResolvedValueOnce({ pendingCount: 3, pendingBlockedCount: 0, pendingVersion: 10 });
-        txSessionPendingMessageFindMany.mockResolvedValue([]);
+        txSessionFindUniqueOrThrow.mockResolvedValueOnce(selectedSessionRow);
+        txSessionFindUniqueOrThrow.mockResolvedValueOnce({ pendingCount: 3, pendingBlockedCount: 0, pendingVersion: 10 });
         txSessionUpdateMany.mockResolvedValue({ count: 0 });
 
         const result = await materializeNextPendingMessage({
@@ -333,7 +340,7 @@ describe("materializeNextPendingMessage current Pending owner", () => {
     });
 
     it("does not start a second materialization transaction after an unexpected transaction failure", async () => {
-        inTx.mockRejectedValueOnce({ code: "P2002" });
+        dbTransaction.transaction.mockRejectedValueOnce({ code: "P2002" });
 
         const result = await materializeNextPendingMessage({
             actorUserId: "u1",
@@ -341,7 +348,7 @@ describe("materializeNextPendingMessage current Pending owner", () => {
             trustedPublisherFence,
         });
 
-        expect(inTx).toHaveBeenCalledTimes(1);
+        expect(dbTransaction.transaction).toHaveBeenCalledTimes(1);
         expect(result).toEqual({
             ok: false,
             error: "internal",

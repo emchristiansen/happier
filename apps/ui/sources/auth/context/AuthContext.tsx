@@ -1,8 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import { TokenStorage, type AuthCredentials } from '@/auth/storage/tokenStorage';
-import { syncSwitchServer } from '@/sync/sync';
-import { localSettingsDefaults } from '@/sync/domains/settings/localSettings';
-import { clearPersistence, loadLocalSettings, saveLocalSettings } from '@/sync/domains/state/persistence';
+import { syncLogout, syncSwitchServer } from '@/sync/sync';
+import { clearPersistence, loadLocalSettings } from '@/sync/domains/state/persistence';
 import { useApplyLocalSettings } from '@/sync/store/settingsWriters';
 import { trackLogout } from '@/track';
 import { subscribeActiveServer } from '@/sync/domains/server/serverRuntime';
@@ -60,7 +59,7 @@ export function AuthProvider({ children, initialCredentials }: { children: React
         // screen reads it via useLocalSetting('hasCompletedAuthOnce') to swap to
         // the warmer "Good to have you back" copy on subsequent visits.
         if (!loadLocalSettings().hasCompletedAuthOnce) {
-            applyLocalSettings({ hasCompletedAuthOnce: true });
+            await applyLocalSettings({ hasCompletedAuthOnce: true });
         }
         setCredentials(newCredentials);
         setIsAuthenticated(true);
@@ -79,21 +78,11 @@ export function AuthProvider({ children, initialCredentials }: { children: React
     const logout = React.useCallback(async () => {
         trackLogout();
         storage.setState({ sessionArchiveOperations: {} });
-        // Preserve device-local flags across logout — the user is signing out of
-        // an account but the device itself has still seen the brand hero and
-        // still has prior auth experience. Clearing these would force returning
-        // users back into the first-time welcome copy after every logout.
-        const { brandHeroSeenAt, hasCompletedAuthOnce } = loadLocalSettings();
-        await clearPersistence();
-        if (brandHeroSeenAt != null || hasCompletedAuthOnce) {
-            saveLocalSettings({
-                ...localSettingsDefaults,
-                brandHeroSeenAt,
-                hasCompletedAuthOnce,
-            });
-        }
+        await clearPersistence({ retainDevicePreferences: true });
         await TokenStorage.removeCredentials();
-        await syncSwitchServer(null);
+        // Stopped first: a refresh landing after the retirement would write the old Account's rows back.
+        stopConcurrentSessionCacheSync();
+        await syncLogout();
         setCredentials(null);
         setIsAuthenticated(false);
     }, []);

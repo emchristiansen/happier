@@ -10,19 +10,20 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import psList from 'ps-list';
 
-import { HAPPIER_DAEMON_SPAWN_SELF_MIGRATE_CGROUP_ENV_KEY } from './platform/linux/daemonSpawnedSessionCgroupSelfMigration';
 import { createHttpStatusError } from '@/api/client/httpStatusError';
 import { ensureMachineRegistered } from '@/api/machine/ensureMachineRegistered';
 import {
   materializeNextPendingQueueV2MessageViaHttp,
   readPendingQueueV2ActivationEligibilityFromServer,
 } from '@/api/session/pendingQueueV2Transport';
+import { findTranscriptEncryptedMessageByLocalIdV2 } from '@/api/session/transcriptMessageLookup';
 import { resolveConnectedServiceSwitchContinuity } from '@/backends/catalog';
 import { SPAWN_SESSION_ERROR_CODES } from '@/rpc/handlers/registerSessionHandlers';
 import { fetchSessionByIdCompat, fetchSessionsPage } from '@/session/transport/http/sessionsHttp';
 import { callSessionRpc } from '@/session/transport/rpc/sessionRpc';
 import { resolveSessionTransportContext } from '@/session/services/resolveSessionTransportContext';
 import { createDeferred } from '@/testkit/async/deferred';
+import { fetchEncryptedTranscriptMessagesPage, MAX_TRANSCRIPT_MESSAGES_PAGE_SIZE } from '@/session/replay/fetchEncryptedTranscriptMessages';
 import { createSessionRecordFixture } from '@/testkit/backends/sessionFixtures';
 import {
   HAPPIER_SESSION_CONNECTED_SERVICES_BINDINGS_ENV_KEY,
@@ -32,7 +33,12 @@ import { waitForSessionWebhook } from './spawn/waitForSessionWebhook';
 import { readPendingFirstInputFromEnv } from './spawn/pendingFirstInput';
 import type { ConnectedServicesMaterializationDiagnostic } from './connectedServices/materialize/providerMaterializerTypes';
 import { ConnectedServiceSpawnAuthGroupAuthorityError } from './connectedServices/resolveConnectedServiceAuthForSpawn';
-import { accountSettingsParse, isConnectedServiceUxDiagnosticSpawnErrorDetail } from '@happier-dev/protocol';
+import {
+  accountSettingsParse,
+  buildSessionAgentTransitionDividerLocalId,
+  isConnectedServiceUxDiagnosticSpawnErrorDetail,
+  SESSION_AGENT_TRANSITION_DIVIDER_SIDECAR_KEY,
+} from '@happier-dev/protocol';
 import { UsageLimitRecoveryScheduler } from './connectedServices/usageLimitRecovery/UsageLimitRecoveryScheduler';
 import { RuntimeAuthRecoveryScheduler } from './connectedServices/runtimeAuth/RuntimeAuthRecoveryScheduler';
 import {
@@ -44,6 +50,7 @@ import { handleConnectedServiceRuntimeAuthFailure } from './connectedServices/ru
 import { buildRuntimeAuthRecoveryKey } from './connectedServices/runtimeAuth/recoveryKey/runtimeAuthRecoveryKey';
 import type { ConnectedServiceRuntimeFailureClassification } from './connectedServices/runtimeAuth/types';
 import { withHerdrApi } from '@/integrations/herdr/herdrApi.testkit';
+import { withHerdrCoreApi } from '@/integrations/herdrCore/herdrCoreApi.testkit';
 import { createProviderCliFixture } from '@/testkit/process/providerCliFixture';
 import { createEnvKeyScope } from '@/testkit/env/envScope';
 import { parseAndStripTerminalRuntimeFlags } from '@/terminal/runtime/terminalRuntimeFlags';
@@ -344,6 +351,25 @@ const zellijSpawnCapture = vi.hoisted(() => ({
   evaluateLiveness: vi.fn(async () => ({ paneAlive: true, panePid: 12346, observedAt: 1 })),
   dispose: vi.fn(async () => undefined),
 }));
+const agentManagerSpawnCapture = vi.hoisted(() => ({
+  createOrAttachHost: vi.fn(async (_opts: Readonly<{ spawnArgv: readonly string[]; spawnEnv: Readonly<Record<string, string>> }>) => ({
+    kind: 'agent_manager' as const,
+    sessionName: 'am_0123abcd',
+    paneId: '@7',
+    socketPath: '/tmp/tmux-501/agentmgr',
+    terminalId: '0123abcd',
+    attachMetadata: {
+      attachStrategy: 'terminal_host' as const,
+      topology: 'exclusive' as const,
+      locality: 'same_machine' as const,
+      maxClients: null,
+      requiresLocalAttachmentInfo: true,
+      liveProbe: 'required' as const,
+    },
+  })),
+  evaluateLiveness: vi.fn(async () => ({ paneAlive: true, panePid: 12347, observedAt: 1 })),
+  dispose: vi.fn(async () => undefined),
+}));
 const harness = vi.hoisted(() => {
   let resolveShutdown: ((value: { source: ShutdownSource; errorMessage?: string }) => void) | null = null;
   let requestShutdownRef: ((source: ShutdownSource, errorMessage?: string) => void) | null = null;
@@ -397,6 +423,7 @@ const harness = vi.hoisted(() => {
         }
       };
     }),
+    onProviderAccountUsageRefreshRequested: vi.fn(() => () => {}),
     onConnectedServicesProjectionChange: vi.fn(() => () => {}),
     onConnectionStateChange: vi.fn(() => () => {}),
     onMachineTransferEnvelope: vi.fn(() => () => {}),
@@ -602,7 +629,7 @@ function spawnHappyCliBoundary(argv: string[], _opts?: unknown) {
   spawnHappyCliCapture.children.push(child);
   return child;
 }
-const spawnHappyCLI = vi.fn(spawnHappyCliBoundary);
+const spawnHappyCLI = vi.hoisted(() => vi.fn((...args: Parameters<typeof spawnHappyCliBoundary>) => spawnHappyCliBoundary(...args)));
 const resolveHappyCliSubprocessRuntimeDecision = vi.hoisted(() =>
   vi.fn<() => HappyCliSubprocessRuntimeDecision | null>(() => null),
 );
@@ -626,7 +653,7 @@ const sessionRespawnManagerCapture = vi.hoisted(() => {
       handleUnexpectedExit: ReturnType<typeof vi.fn>;
       __params: {
         enabled: boolean;
-        spawnSession: (options: import('@/rpc/handlers/registerSessionHandlers').SpawnSessionOptions) => Promise<unknown>;
+        spawnSession: (options: import('@/rpc/handlers/registerSessionHandlers').SpawnSessionOptions, admission: import('./processSupervision/sessionRunnerRespawn').SessionRunnerRespawnAdmission) => Promise<unknown>;
         resolveRespawnOptions?: import('./processSupervision/sessionRunnerRespawn').SessionRunnerRespawnOptionsResolver;
         onRespawnSuccess?: (input: { sessionId: string; previousPid: number; result: unknown }) => void;
         onRespawnTerminal?: (input: {
@@ -639,7 +666,7 @@ const sessionRespawnManagerCapture = vi.hoisted(() => {
     }>,
     createSessionRunnerRespawnManager: vi.fn((params: {
       enabled: boolean;
-      spawnSession: (options: import('@/rpc/handlers/registerSessionHandlers').SpawnSessionOptions) => Promise<unknown>;
+      spawnSession: (options: import('@/rpc/handlers/registerSessionHandlers').SpawnSessionOptions, admission: import('./processSupervision/sessionRunnerRespawn').SessionRunnerRespawnAdmission) => Promise<unknown>;
       resolveRespawnOptions?: import('./processSupervision/sessionRunnerRespawn').SessionRunnerRespawnOptionsResolver;
       onRespawnSuccess?: (input: { sessionId: string; previousPid: number; result: unknown }) => void;
       onRespawnTerminal?: (input: {
@@ -649,9 +676,12 @@ const sessionRespawnManagerCapture = vi.hoisted(() => {
         detail?: string;
       }) => void;
     }) => {
+      const clearStopRequested = vi.fn();
       const manager = {
         markStopRequested: vi.fn(),
-        clearStopRequested: vi.fn(),
+        clearStopRequested,
+        prepareExplicitResumeAdmission: (sessionId: string) => () => clearStopRequested(sessionId),
+        transferReplacement: vi.fn(),
         handleUnexpectedExit: vi.fn(),
         __params: params,
       };
@@ -713,6 +743,12 @@ const buildCgroupSelfMigratingHappyCliLaunchSpec = vi.hoisted(() => vi.fn(async 
 })));
 
 const applySpawnedChildOomScoreAdjustmentMock = vi.hoisted(() => vi.fn(async () => false));
+
+// Synthetic Darwin launches must not run the host Keychain command through the runner spawn stub.
+vi.mock('@/backends/claude/connectedServices/nativeAuth/claudeCodeMacOsKeychain', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/backends/claude/connectedServices/nativeAuth/claudeCodeMacOsKeychain')>(),
+  deleteClaudeCodeMacOsKeychainCredential: vi.fn(async () => {}),
+}));
 
 vi.mock('@/utils/spawnHappyCLI', () => ({
   buildHappyCliSubprocessLaunchSpec: vi.fn<BuildHappyCliSubprocessLaunchSpec>(),
@@ -816,6 +852,7 @@ vi.mock('@/backends/catalog', async (importOriginal) => {
 
 vi.mock('@/persistence', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/persistence')>(),
+  readDaemonState: vi.fn(async () => null),
   writeDaemonState: vi.fn(),
   writeDaemonStateIfLockOwned: vi.fn(() => true),
   writeConnectedServiceBrokerState: vi.fn(),
@@ -837,12 +874,9 @@ vi.mock('./connectedServices/resolveConnectedServiceAuthForSpawn', async (import
   };
 });
 
-vi.mock('./controlClient', () => ({
-  cleanupDaemonState: vi.fn(async () => {}),
-  forceStopKnownDaemonPid: vi.fn(async () => {}),
-  isDaemonRunningCurrentlyInstalledHappyVersion: vi.fn(async () => false),
+vi.mock('./controlClient', async (importOriginal) => ({
+  ...await importOriginal<typeof import('./controlClient')>(),
   resolveDaemonSpawnSessionByNonce: vi.fn(async () => ({ status: 'not_found' as const })),
-  stopDaemon: vi.fn(async () => {}),
 }));
 
 vi.mock('@/daemon/ownership/evaluateCurrentDaemonOwner', () => ({
@@ -955,6 +989,14 @@ vi.mock('@/integrations/terminalHost/defaultRegistry', async importOriginal => (
       evaluateLiveness: zellijSpawnCapture.evaluateLiveness,
       dispose: zellijSpawnCapture.dispose,
     },
+    agent_manager: {
+      kind: 'agent_manager' as const,
+      createOrAttachHost: agentManagerSpawnCapture.createOrAttachHost,
+      injectUserPrompt: vi.fn(),
+      interruptTurn: vi.fn(),
+      evaluateLiveness: agentManagerSpawnCapture.evaluateLiveness,
+      dispose: agentManagerSpawnCapture.dispose,
+    },
     herdr: {
       kind: 'herdr' as const,
       createOrAttachHost: vi.fn(async (opts: Readonly<{
@@ -1029,6 +1071,16 @@ vi.mock('./sessionRunnerLock', async (importOriginal) => {
     readSessionRunnerLockStatus: sessionRunnerActivityBoundaryMocks.readSessionRunnerLockStatus,
   };
 });
+
+vi.mock('@/session/replay/fetchEncryptedTranscriptMessages', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/session/replay/fetchEncryptedTranscriptMessages')>(),
+  fetchEncryptedTranscriptMessagesPage: vi.fn(),
+}));
+
+vi.mock('@/api/session/transcriptMessageLookup', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/api/session/transcriptMessageLookup')>(),
+  findTranscriptEncryptedMessageByLocalIdV2: vi.fn(),
+}));
 
 vi.mock('@/api/session/pendingQueueV2Transport', () => ({
   readPendingQueueV2ActivationEligibilityFromServer: vi.fn(async () => 'missing'),
@@ -1126,7 +1178,7 @@ vi.mock('./startup/ensureSessionDirectory', () => ({
 
 vi.mock('./spawn/waitForSessionWebhook', async () => {
   const actual = await vi.importActual<typeof import('./spawn/waitForSessionWebhook')>('./spawn/waitForSessionWebhook');
-  return { waitForSessionWebhook: vi.fn((params: Parameters<typeof actual.waitForSessionWebhook>[0]) => {
+  return { ...actual, waitForSessionWebhook: vi.fn((params: Parameters<typeof actual.waitForSessionWebhook>[0]) => {
     // A canonical report delivered at the transport boundary, not a seeded-ID
     // success shortcut; timeout, cleanup and promotion use the real waiter owner.
     const completion = actual.waitForSessionWebhook(params);
@@ -1168,6 +1220,10 @@ vi.mock('@/session/transport/http/sessionsHttp', async (importOriginal) => ({
 }));
 
 vi.mock('./sessionAttachFile', () => ({
+  createInitialSessionTitleFile: vi.fn(async () => ({
+    filePath: '/tmp/initial-title.json',
+    cleanup: vi.fn(async () => {}),
+  })),
   createSessionAttachFile: vi.fn(async () => ({
     filePath: '/tmp/attach.json',
     cleanup: vi.fn(async () => {}),
@@ -1280,14 +1336,14 @@ describe('startDaemon spawn resume wiring (integration)', () => {
     zellijSpawnCapture.createOrAttachHost.mockClear();
     zellijSpawnCapture.evaluateLiveness.mockClear();
     zellijSpawnCapture.dispose.mockClear();
+    agentManagerSpawnCapture.createOrAttachHost.mockClear();
+    agentManagerSpawnCapture.evaluateLiveness.mockClear();
+    agentManagerSpawnCapture.dispose.mockClear();
     resolveHappyCliSubprocessRuntimeDecision.mockReset();
     resolveHappyCliSubprocessRuntimeDecision.mockReturnValue(null);
     spawnHappyCliCapture.children.length = 0;
     spawnChildProcess.mockClear();
-    buildCgroupSelfMigratingHappyCliLaunchSpec.mockClear();
     applySpawnedChildOomScoreAdjustmentMock.mockClear();
-    cgroupMigrationCapture.migrateTrackedSessionProcessesOutOfDaemonServiceCgroup.mockClear();
-    cgroupMigrationCapture.lastParams = null;
     sessionRespawnManagerCapture.createSessionRunnerRespawnManager.mockClear();
     sessionRespawnManagerCapture.instances.length = 0;
     sessionRegistryCapture.clearSessionMarkerConnectedServiceRestartIntent.mockClear();
@@ -1302,6 +1358,15 @@ describe('startDaemon spawn resume wiring (integration)', () => {
       version: (params.rawSession.metadataVersion ?? 0) + 1,
       metadata: params.updater({}),
     }));
+    vi.mocked(fetchEncryptedTranscriptMessagesPage).mockReset();
+    vi.mocked(fetchEncryptedTranscriptMessagesPage).mockResolvedValue({
+      messages: [],
+      hasMore: false,
+      nextAfterSeq: null,
+      nextBeforeSeq: null,
+    });
+    vi.mocked(findTranscriptEncryptedMessageByLocalIdV2).mockReset();
+    vi.mocked(findTranscriptEncryptedMessageByLocalIdV2).mockResolvedValue({ type: 'not_found' });
     vi.mocked(materializeNextPendingQueueV2MessageViaHttp).mockClear();
     vi.mocked(readPendingQueueV2ActivationEligibilityFromServer).mockReset();
     vi.mocked(readPendingQueueV2ActivationEligibilityFromServer).mockResolvedValue('missing');
@@ -1379,6 +1444,10 @@ describe('startDaemon spawn resume wiring (integration)', () => {
       let resolveBound!: () => void;
       const bound = new Promise<void>((resolve) => { resolveBound = resolve; });
       ensureSessionMachineAccessKeyBindingMock.mockImplementationOnce(async () => { resolveBound(); });
+      // Recovered sessions are reconciled from the machine socket's onConnect, as in production.
+      harness.apiMachine.connect.mockImplementationOnce((params?: { onConnect?: () => void | Promise<void> }) => {
+        void params?.onConnect?.();
+      });
       const { startDaemon } = await import('./startDaemon');
       run = startDaemon();
 
@@ -1644,7 +1713,75 @@ describe('startDaemon spawn resume wiring (integration)', () => {
     }
   });
 
-  it('settles an accepted nonce when the child exits before its webhook', async () => {
+  it('waits for an admitted automatic terminal launch before stopping its runner', async () => {
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+    const environment = createEnvKeyScope(['HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED']);
+    process.env.HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED = 'false';
+    const { buildHappyCliSubprocessLaunchSpec } = await import('@/utils/spawnHappyCLI');
+    vi.mocked(buildHappyCliSubprocessLaunchSpec).mockReturnValueOnce({
+      runtime: 'node', filePath: 'node', args: [],
+    });
+    const { logger } = await import('@/ui/logger');
+    const { resolveWindowsRemoteSessionConsoleMode } = await import('./platform/windows/windowsSessionConsoleMode');
+    const { startHappySessionInVisibleWindowsConsole } = await import('./platform/windows/spawnHappyCliVisibleConsole');
+    vi.mocked(resolveWindowsRemoteSessionConsoleMode).mockReturnValue('console');
+    vi.mocked(startHappySessionInVisibleWindowsConsole).mockClear();
+    vi.mocked(logger.infoFile).mockClear();
+    let observeLaunch!: () => void;
+    const launchObserved = new Promise<void>((resolve) => { observeLaunch = resolve; });
+    let releaseLaunch!: () => void;
+    const launchPending = new Promise<void>((resolve) => { releaseLaunch = resolve; });
+    vi.mocked(startHappySessionInVisibleWindowsConsole).mockImplementationOnce(async () => {
+      observeLaunch();
+      await launchPending;
+      return { ok: true, pid: 7777 };
+    });
+    let run: Promise<void> | null = null;
+    let spawn: Promise<unknown> | undefined;
+    let stop: Promise<StopSessionResult> | undefined;
+    try {
+      const { startDaemon } = await import('./startDaemon');
+      run = startDaemon();
+      await waitForSpawnSessionRegistration();
+      const manager = sessionRespawnManagerCapture.instances[0];
+      let current = true;
+      manager.markStopRequested.mockImplementation(() => { current = false; });
+      spawn = manager.__params.spawnSession({
+        directory: '/tmp', existingSessionId: 'sess_plain',
+        backendTarget: { kind: 'builtInAgent', agentId: 'codex' },
+        codexBackendMode: 'acp', windowsRemoteSessionConsole: 'visible',
+      }, { isCurrent: () => current, trackReplacement: () => {} });
+      await Promise.race([
+        launchObserved,
+        spawn.then((result) => { throw new Error(`Session spawn settled before adapter launch: ${JSON.stringify(result)}`); }),
+      ]);
+      stop = harness.getStopSession()!('sess_plain');
+      await vi.waitFor(() => expect(logger.infoFile).toHaveBeenCalledWith(
+        '[DAEMON STOP] Recovery cancellation completed', expect.objectContaining({ sessionId: 'sess_plain' }),
+      ));
+      expect(stopSessionMocks.stopSession).not.toHaveBeenCalled();
+      releaseLaunch();
+      await expect(spawn).resolves.toMatchObject({ type: 'success', sessionId: 'sess_plain' });
+      await expect(stop).resolves.toEqual({ status: 'stopped' });
+      expect(stopSessionMocks.stopSession).toHaveBeenCalledWith('sess_plain', expect.anything());
+      expect(manager.clearStopRequested).not.toHaveBeenCalled();
+    } finally {
+      releaseLaunch();
+      await Promise.allSettled([spawn, stop]);
+      if (run) {
+        harness.requestShutdown('happier-cli');
+        await run;
+      }
+      vi.mocked(resolveWindowsRemoteSessionConsoleMode).mockReturnValue('hidden');
+      environment.restore();
+      await restoreDaemonExitBoundary(exitSpy);
+    }
+  });
+
+  it.each(['child_exit', 'titled_report', 'legacy_report', 'title_file_failed'] as const)('settles a titled launch nonce for %s', async (outcome) => {
+    const resolver = await import('./sessions/resolveSpawnWebhookResult');
+    const actualResolver = await vi.importActual<typeof resolver>('./sessions/resolveSpawnWebhookResult');
+    vi.mocked(resolver.resolveSpawnWebhookResult).mockImplementationOnce(actualResolver.resolveSpawnWebhookResult);
     const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
     const refreshEnvOriginal = process.env.HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED;
     process.env.HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED = 'false';
@@ -1661,6 +1798,11 @@ describe('startDaemon spawn resume wiring (integration)', () => {
       return completion;
     });
     let run: Promise<void> | null = null;
+    const { createInitialSessionTitleFile } = await import('./sessionAttachFile');
+    const createTitleFile = vi.mocked(createInitialSessionTitleFile).mockClear();
+    if (outcome === 'title_file_failed') {
+      createTitleFile.mockRejectedValueOnce(Object.assign(new Error('Filesystem is full'), { code: 'ENOSPC' }));
+    }
     const featureDecisionModule = await import('@/features/featureDecisionService');
     const featureDecisionSpy = vi.spyOn(featureDecisionModule, 'resolveCliFeatureDecisionForServer')
       .mockImplementation(async ({ featureId, env }) => {
@@ -1685,7 +1827,8 @@ describe('startDaemon spawn resume wiring (integration)', () => {
         backendTarget: { kind: 'builtInAgent', agentId: 'codex' },
         token: 'token-daemon',
         codexBackendMode: 'acp',
-        spawnNonce: 'spawn-nonce-fast-ack',
+        spawnNonce: `spawn-nonce-fast-ack-${outcome}`,
+        initialTitle: 'A title before the first turn',
         pendingFirstInput: {
           text: 'Promote this first prompt once.',
           localId: 'spawn-first:fast-ack',
@@ -1707,12 +1850,14 @@ describe('startDaemon spawn resume wiring (integration)', () => {
       expect(result).toEqual({
         type: 'success',
         runnerAcceptance: 'newly_accepted',
-        spawnNonce: 'spawn-nonce-fast-ack',
+        spawnNonce: spawnOptions.spawnNonce,
         sessionIdStatus: 'pending',
       });
       expect(claimRunner).toHaveBeenCalledTimes(1);
-      expect(sessionRegistryCapture.writeSessionMarker).toHaveBeenCalledTimes(1);
-      expect(sessionRegistryCapture.writeSessionMarker).toHaveBeenCalledWith(expect.objectContaining({
+      const readAcceptanceMarkers = () => sessionRegistryCapture.writeSessionMarker.mock.calls
+        .map(([marker]) => marker)
+        .filter((marker) => marker.happySessionId === 'PID-12345' && marker.respawn?.spawnNonce === spawnOptions.spawnNonce);
+      expect(readAcceptanceMarkers()).toEqual([expect.objectContaining({
         pid: 12345,
         happySessionId: 'PID-12345',
         startedBy: 'daemon',
@@ -1720,11 +1865,11 @@ describe('startDaemon spawn resume wiring (integration)', () => {
         respawn: expect.objectContaining({
           version: 1,
           directory: '/tmp',
-          spawnNonce: 'spawn-nonce-fast-ack',
+          spawnNonce: spawnOptions.spawnNonce,
         }),
-      }));
-      expect(sessionRegistryCapture.writeSessionMarker.mock.calls[0]?.[0]?.respawn)
-        .not.toHaveProperty('pendingFirstInput');
+      })]);
+      expect(readAcceptanceMarkers()[0]?.respawn).not.toHaveProperty('pendingFirstInput');
+      expect(readAcceptanceMarkers()[0]?.respawn).not.toHaveProperty('initialTitle');
 
       const duplicateResult = await spawnSession(spawnOptions);
       expect(duplicateResult).toEqual({
@@ -1733,26 +1878,42 @@ describe('startDaemon spawn resume wiring (integration)', () => {
       });
       expect(spawnHappyCLI).toHaveBeenCalledTimes(1);
       expect(waitForSessionWebhookMock).toHaveBeenCalledTimes(1);
-      expect(sessionRegistryCapture.writeSessionMarker).toHaveBeenCalledTimes(1);
+      expect(readAcceptanceMarkers()).toHaveLength(1);
       const launchedChildEnv = (spawnHappyCLI.mock.calls[0]?.[1] as { env?: NodeJS.ProcessEnv } | undefined)?.env;
       expect(readPendingFirstInputFromEnv(launchedChildEnv)).toEqual(spawnOptions.pendingFirstInput);
+      expect(launchedChildEnv?.HAPPIER_DAEMON_INITIAL_TITLE_FILE).toBe(outcome === 'title_file_failed' ? undefined : '/tmp/initial-title.json');
+      expect(Object.values(launchedChildEnv ?? {})).not.toContain(JSON.stringify(spawnOptions.initialTitle));
+      expect(createTitleFile).toHaveBeenCalledExactlyOnceWith(spawnOptions.initialTitle);
 
       const childExitError = {
         type: 'error' as const,
         errorCode: 'CHILD_EXITED_BEFORE_WEBHOOK' as const,
         errorMessage: 'Child process exited before session webhook (pid=12345, code=1, signal=null)',
       };
-      webhookControl.resolve?.(childExitError);
-      await new Promise((resolve) => setTimeout(resolve, 0));
-
       const resolveSpawnSessionByNonce = harness.getResolveSpawnSessionByNonce();
-      expect(resolveSpawnSessionByNonce).not.toBeNull();
-      await expect(resolveSpawnSessionByNonce?.('spawn-nonce-fast-ack')).resolves.toEqual({
-        status: 'error',
-        errorCode: 'CHILD_EXITED_BEFORE_WEBHOOK',
-        errorMessage: childExitError.errorMessage,
-      });
-      await expect(spawnSession(spawnOptions)).resolves.toEqual(childExitError);
+      if (outcome === 'child_exit') {
+        webhookControl.resolve?.(childExitError);
+        await vi.waitFor(async () => expect(await resolveSpawnSessionByNonce?.(spawnOptions.spawnNonce)).toEqual({
+          status: 'error', errorCode: childExitError.errorCode, errorMessage: childExitError.errorMessage,
+        }));
+        await expect(spawnSession(spawnOptions)).resolves.toEqual(childExitError);
+      } else {
+        const { createOnHappySessionWebhook } = await import('./sessions/onHappySessionWebhook');
+        const report = vi.mocked(createOnHappySessionWebhook).mock.results.at(-1)?.value;
+        if (!report) throw new Error('Expected the daemon session report handler');
+        const sessionId = 'sess_titled_launch';
+        await report(sessionId, {
+          flavor: 'codex',
+          hostPid: 12345,
+          path: '/tmp', host: 'fixture-host', homeDir: '/tmp',
+          happyHomeDir: (await import('@/configuration')).configuration.happyHomeDir, happyLibDir: '/tmp/lib', happyToolsDir: '/tmp/tools',
+          startedBy: 'daemon',
+          ...(outcome === 'titled_report' ? { summary: { text: spawnOptions.initialTitle, updatedAt: 8 } } : {}),
+        });
+        await vi.waitFor(async () => expect(await resolveSpawnSessionByNonce?.(spawnOptions.spawnNonce)).toEqual({
+          status: 'success', sessionId, ...(outcome === 'titled_report' ? { initialTitleAccepted: true } : {}),
+        }));
+      }
       expect(spawnHappyCLI).toHaveBeenCalledTimes(1);
 
       harness.requestShutdown('happier-cli');
@@ -2761,7 +2922,7 @@ describe('startDaemon spawn resume wiring (integration)', () => {
       delegateToActual(vi.mocked(heartbeat.startDaemonHeartbeatLoop), actualHeartbeat.startDaemonHeartbeatLoop);
     }
     delegateToActual(vi.mocked(catalog.getVendorResumeSupport), actualCatalog.getVendorResumeSupport);
-    if (isNonceReplay || isCommittedBindingExit) {
+    if (isNonceReplay || isCommittedBindingExit || isHeartbeatExit) {
       const actualProcessState = await vi.importActual<typeof import('./processRunState')>('./processRunState');
       delegateToActual(sessionRunnerActivityBoundaryMocks.readProcessRunState, actualProcessState.readProcessRunState);
     }
@@ -3669,6 +3830,139 @@ describe('startDaemon spawn resume wiring (integration)', () => {
     }
   });
 
+  describe('agent-manager terminal host', () => {
+    type HostedAgent = 'claude' | 'codex';
+    type AgentManagerSpawnStep = Readonly<{ spawn: Readonly<Record<string, unknown>>; before?: () => void }>;
+    /** Runs the spawns in order against one daemon run. */
+    const runAgentManagerSpawns = async (params: Readonly<{
+      agent: HostedAgent;
+      claudeUnified?: boolean;
+      steps: readonly AgentManagerSpawnStep[];
+    }>) => {
+      const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+      const previousRefresh = process.env.HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED;
+      process.env.HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED = 'false';
+      let run: Promise<void> | null = null;
+      const catalog = await import('@/backends/catalog');
+      const { buildHappyCliSubprocessLaunchSpec } = await import('@/utils/spawnHappyCLI');
+      try {
+        const hooks = params.agent === 'claude'
+          ? (await import('@/backends/claude/daemon/spawnHooks')).claudeDaemonSpawnHooks
+          : (await import('@/backends/codex/daemon/spawnHooks')).codexDaemonSpawnHooks;
+        vi.mocked(buildHappyCliSubprocessLaunchSpec).mockImplementation((args) => ({
+          runtime: 'node', filePath: '/test/admitted-happier', args: [...args],
+        }));
+        vi.mocked(catalog.requireCatalogEntry).mockImplementation(() => ({
+          id: params.agent, cliSubcommand: params.agent, vendorResumeSupport: 'supported',
+          getDaemonSpawnHooks: async () => ({ ...hooks, validateSpawn: async () => ({ ok: true as const }) }),
+        }));
+        vi.mocked(catalog.resolveCatalogAgentId).mockReturnValue(params.agent);
+        vi.mocked(catalog.resolveAgentCliSubcommand).mockReturnValue(params.agent);
+        const { startDaemon } = await import('./startDaemon');
+        run = startDaemon();
+        const spawnSession = await waitForSpawnSessionRegistration();
+        setActiveAccountSettingsSnapshot({
+          source: 'network', settingsVersion: 1, loadedAtMs: Date.now(), settingsSecretsReadKeys: [],
+          settings: accountSettingsParse({ claudeUnifiedTerminalEnabled: params.claudeUnified === true }),
+        });
+        const results: Awaited<ReturnType<typeof spawnSession>>[] = [];
+        for (const step of params.steps) {
+          step.before?.();
+          results.push(await spawnSession({
+            directory: '/tmp',
+            backendTarget: { kind: 'builtInAgent', agentId: params.agent },
+            terminal: { mode: 'agent_manager' },
+            token: 't',
+            ...step.spawn,
+          } as Parameters<typeof spawnSession>[0]));
+        }
+        return results;
+      } finally {
+        if (run) {
+          harness.requestShutdown('happier-cli');
+          await run;
+        }
+        vi.mocked(catalog.requireCatalogEntry).mockImplementation(() => ({
+          id: 'codex', cliSubcommand: 'codex', vendorResumeSupport: 'supported',
+        }));
+        vi.mocked(catalog.resolveCatalogAgentId).mockReturnValue('codex');
+        vi.mocked(catalog.resolveAgentCliSubcommand).mockReturnValue('codex');
+        vi.mocked(buildHappyCliSubprocessLaunchSpec).mockReset();
+        if (previousRefresh === undefined) delete process.env.HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED;
+        else process.env.HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED = previousRefresh;
+        await restoreDaemonExitBoundary(exitSpy);
+      }
+    };
+    const runAgentManagerSpawn = async (params: Readonly<{
+      agent: HostedAgent;
+      claudeUnified?: boolean;
+      spawn: Readonly<Record<string, unknown>>;
+    }>) => (await runAgentManagerSpawns({ ...params, steps: [{ spawn: params.spawn }] }))[0]!;
+
+    it.each([
+      { agent: 'codex' as const, spawn: { codexBackendMode: 'appServer' }, startingMode: 'local' },
+      { agent: 'claude' as const, claudeUnified: true, spawn: {}, startingMode: 'remote' },
+    ])('starts a headless $agent controller that opens its own agent-manager row', async ({ agent, claudeUnified, spawn, startingMode }) => {
+      const result = await runAgentManagerSpawn({ agent, claudeUnified, spawn });
+
+      if (result.type !== 'success') throw new Error(JSON.stringify(result));
+      const [argv] = spawnHappyCLI.mock.calls[0];
+      expect(argv).toEqual(expect.arrayContaining([
+        agent, '--happy-starting-mode', startingMode,
+        '--happy-terminal-mode', 'plain', '--happy-terminal-requested', 'agent_manager',
+      ]));
+      expect(agentManagerSpawnCapture.createOrAttachHost).not.toHaveBeenCalled();
+    });
+
+    it('launches a remote Claude runner in its own agent-manager row, the Zellij way', async () => {
+      const result = await runAgentManagerSpawn({ agent: 'claude', spawn: {} });
+
+      if (result.type !== 'success') throw new Error(JSON.stringify(result));
+      expect(spawnHappyCLI).not.toHaveBeenCalled();
+      expect(agentManagerSpawnCapture.createOrAttachHost).toHaveBeenCalledTimes(1);
+      const [{ spawnArgv, spawnEnv }] = agentManagerSpawnCapture.createOrAttachHost.mock.calls[0];
+      expect(spawnArgv).toEqual(expect.arrayContaining([
+        'claude', '--happy-starting-mode', 'remote',
+        '--happy-terminal-mode', 'agent_manager', '--happy-terminal-requested', 'agent_manager',
+        '--happy-terminal-attachment-id',
+      ]));
+      expect(spawnEnv).toMatchObject({ HAPPIER_CLAUDE_UNIFIED_TERMINAL_PIN: '0' });
+    });
+
+    it('returns typed host setup recovery when agent-manager is absent, then admits it once installed without a daemon restart', async () => {
+      const previousBinary = process.env.AGENT_MANAGER_BIN_PATH;
+      const fixtureHome = await mkdtemp(join(tmpdir(), 'happier-agent-manager-unavailable-'));
+      process.env.AGENT_MANAGER_BIN_PATH = join(fixtureHome, 'absent-agent-manager');
+      const hosts = await import('@/integrations/terminalHost/defaultRegistry');
+      const registry = vi.mocked(hosts.createDefaultTerminalHostRegistry);
+      try {
+        // Keep registry/version admission real; the missing executable is the OS boundary.
+        const actual = await vi.importActual<typeof import('@/integrations/terminalHost/defaultRegistry')>('@/integrations/terminalHost/defaultRegistry');
+        registry.mockImplementation(() => actual.createDefaultTerminalHostRegistry({ zellijBinary: null }));
+
+        const [missing, installed] = await runAgentManagerSpawns({ agent: 'claude', steps: [
+          { spawn: {} },
+          // The user installs agent-manager and retries in the same daemon run; mockReset
+          // returns to the module fixture, whose registry includes agent-manager.
+          { spawn: {}, before: () => { registry.mockReset(); } },
+        ] });
+
+        expect(missing).toMatchObject({
+          type: 'error', errorCode: SPAWN_SESSION_ERROR_CODES.SPAWN_FAILED,
+          errorDetail: { kind: 'terminal_host_unavailable', host: 'agent_manager', reason: 'installation_unavailable' },
+        });
+        if (installed?.type !== 'success') throw new Error(JSON.stringify(installed));
+        expect(agentManagerSpawnCapture.createOrAttachHost).toHaveBeenCalledTimes(1);
+        expect(spawnHappyCLI).not.toHaveBeenCalled();
+      } finally {
+        registry.mockReset();
+        if (previousBinary === undefined) delete process.env.AGENT_MANAGER_BIN_PATH;
+        else process.env.AGENT_MANAGER_BIN_PATH = previousBinary;
+        await rm(fixtureHome, { recursive: true, force: true });
+      }
+    });
+  });
+
   it('launches app-created unified Claude in one daemon-owned Herdr pane', async () => {
     const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
     const previousRefresh = process.env.HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED;
@@ -3740,6 +4034,62 @@ describe('startDaemon spawn resume wiring (integration)', () => {
       vi.mocked(buildHappyCliSubprocessLaunchSpec).mockReset();
       if (previousRefresh === undefined) delete process.env.HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED;
       else process.env.HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED = previousRefresh;
+      await restoreDaemonExitBoundary(exitSpy);
+    }
+  });
+
+  it('admits the herdr-core the session runner will reach, not only the daemon\'s own', async () => {
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+    const envScope = createEnvKeyScope(['HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED', 'HC_SOCKET']);
+    let run: Promise<void> | null = null;
+    try {
+      await withHerdrCoreApi(async (core) => {
+        envScope.patch({ HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED: 'false', HC_SOCKET: core.socketPath });
+        const catalog = await import('@/backends/catalog');
+        const { claudeDaemonSpawnHooks } = await import('@/backends/claude/daemon/spawnHooks');
+        vi.mocked(catalog.requireCatalogEntry).mockImplementation(() => ({
+          id: 'claude',
+          cliSubcommand: 'claude',
+          vendorResumeSupport: 'supported',
+          getDaemonSpawnHooks: async () => ({ ...claudeDaemonSpawnHooks, validateSpawn: async () => ({ ok: true as const }) }),
+        }));
+        vi.mocked(catalog.resolveCatalogAgentId).mockReturnValue('claude');
+        vi.mocked(catalog.resolveAgentCliSubcommand).mockReturnValue('claude');
+        const { startDaemon } = await import('./startDaemon');
+        run = startDaemon();
+        const spawnSession = await waitForSpawnSessionRegistration();
+        setActiveAccountSettingsSnapshot({
+          source: 'network', settingsVersion: 1, loadedAtMs: Date.now(), settingsSecretsReadKeys: [],
+          settings: accountSettingsParse({ claudeUnifiedTerminalEnabled: true }),
+        });
+
+        // The session's own environment points its runner at a core that is not running.
+        const result = await spawnSession({
+          directory: '/tmp',
+          backendTarget: { kind: 'builtInAgent', agentId: 'claude' },
+          terminal: { mode: 'herdr_core' },
+          environmentVariables: { HC_SOCKET: join(dirname(core.socketPath), 'absent.sock') },
+          token: 't',
+        });
+
+        expect(result).toMatchObject({
+          type: 'error', errorCode: SPAWN_SESSION_ERROR_CODES.SPAWN_FAILED,
+          errorDetail: { kind: 'terminal_host_unavailable', host: 'herdr_core', reason: 'installation_unavailable' },
+        });
+        expect(spawnHappyCLI).not.toHaveBeenCalled();
+      });
+    } finally {
+      if (run) {
+        harness.requestShutdown('happier-cli');
+        await run;
+      }
+      const catalog = await import('@/backends/catalog');
+      vi.mocked(catalog.requireCatalogEntry).mockImplementation(() => ({
+        id: 'codex', cliSubcommand: 'codex', vendorResumeSupport: 'supported',
+      }));
+      vi.mocked(catalog.resolveCatalogAgentId).mockReturnValue('codex');
+      vi.mocked(catalog.resolveAgentCliSubcommand).mockReturnValue('codex');
+      envScope.restore();
       await restoreDaemonExitBoundary(exitSpy);
     }
   });
@@ -4182,6 +4532,69 @@ describe('startDaemon spawn resume wiring (integration)', () => {
     }
   });
 
+  it.each([
+    { start: 'new', profile: 'pair', result: 'profile' },
+    { start: 'continued', profile: 'pair', result: 'profile' },
+    { start: 'new', profile: 'saved-key', result: 'profile' },
+    { start: 'new', profile: 'address', result: 'account' },
+    { start: 'new', profile: 'deepseek', result: 'missing key' },
+  ] as const)('a $start Claude session with profile $profile and a connected account uses: $result', async ({ start, profile, result }) => {
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+    const env = createEnvKeyScope(['HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED', 'DEEPSEEK_AUTH_TOKEN']);
+    env.patch({ HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED: 'false', DEEPSEEK_AUTH_TOKEN: undefined });
+    const connectedServices = { v: 1 as const, bindingsByServiceId: {
+      'claude-subscription': { source: 'connected' as const, selection: 'profile' as const, profileId: 'work' },
+    } };
+    resolveConnectedServiceAuthForSpawnMock.mockClear();
+    vi.mocked(fetchSessionByIdCompat).mockResolvedValue(createSessionRecordFixture({
+      id: 'sess_plain', encryptionMode: 'plain', dataEncryptionKey: null,
+      metadata: JSON.stringify({ flavor: 'claude', claudeSessionId: 'vendor-profile', profileId: profile, path: '/tmp',
+        connectedServices, connectedServicesUpdatedAt: 300, connectedServiceMaterializationIdentityV1: { v: 1, id: 'csm_profile_test', createdAtMs: 1 } }),
+    }));
+    let run: Promise<void> | null = null;
+    try {
+      const { startDaemon } = await import('./startDaemon');
+      run = startDaemon();
+      const spawnSession = await waitForSpawnSessionRegistration();
+      const address = { name: 'ANTHROPIC_BASE_URL', value: 'https://provider.example/anthropic' };
+      const key = { name: 'ANTHROPIC_AUTH_TOKEN', value: 'test-profile-key' };
+      const base = { createdAt: 0, updatedAt: 0 };
+      setActiveAccountSettingsSnapshot({
+        source: 'network', settingsVersion: 1, loadedAtMs: Date.now(), settingsSecretsReadKeys: [],
+        settings: accountSettingsParse({ profiles: [
+          { ...base, id: 'pair', name: 'Pair', environmentVariables: [address, key] },
+          { ...base, id: 'address', name: 'Address', environmentVariables: [address] },
+          { ...base, id: 'saved-key', name: 'Saved key', environmentVariables: [address],
+            envVarRequirements: [{ name: 'ANTHROPIC_AUTH_TOKEN', kind: 'secret', required: true }] },
+        ] }),
+      });
+      const spawned = await spawnSession({
+        directory: '/tmp', backendTarget: { kind: 'builtInAgent', agentId: 'claude' },
+        ...(start === 'continued' ? { existingSessionId: 'sess_plain' } : { profileId: profile, connectedServices, connectedServicesUpdatedAt: 300 }),
+        ...(profile === 'saved-key' ? { environmentVariables: { ANTHROPIC_AUTH_TOKEN: 'test-profile-key' } } : {}),
+      });
+      expect(resolveConnectedServiceAuthForSpawnMock).toHaveBeenCalledTimes(result === 'account' ? 1 : 0);
+      if (result === 'missing key') {
+        expect(spawned).toMatchObject({ type: 'error', errorCode: SPAWN_SESSION_ERROR_CODES.SPAWN_VALIDATION_FAILED,
+          errorMessage: expect.stringContaining('DEEPSEEK_AUTH_TOKEN') });
+        expect(spawnHappyCLI).not.toHaveBeenCalled();
+      } else {
+        expect(spawned.type).toBe('success');
+        const childEnv = (spawnHappyCLI.mock.calls[0]?.[1] as { env: Record<string, string | undefined> }).env;
+        expect(childEnv.ANTHROPIC_BASE_URL).toBe(address.value);
+        expect(childEnv.ANTHROPIC_AUTH_TOKEN).toBe(result === 'profile' ? key.value : undefined);
+        // The App shows the account that the runner reports from this value.
+        expect(JSON.parse(childEnv.HAPPIER_SESSION_CONNECTED_SERVICES_BINDINGS_JSON ?? 'null')).toEqual(
+          result === 'account' ? connectedServices : { v: 1, bindingsByServiceId: {} });
+        if (result === 'profile') expect(Number(childEnv.HAPPIER_SESSION_CONNECTED_SERVICES_UPDATED_AT)).toBeGreaterThan(300);
+      }
+    } finally {
+      if (run) { harness.requestShutdown('happier-cli'); await run; }
+      env.restore();
+      await restoreDaemonExitBoundary(exitSpy);
+    }
+  });
+
   it('resolves persisted runtime state before spawning an existing session with stale incoming controls', async () => {
     const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
     const refreshEnvOriginal = process.env.HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED;
@@ -4309,14 +4722,16 @@ describe('startDaemon spawn resume wiring (integration)', () => {
     }
   });
 
-  it.each(['background-service', 'self-restart'] as const)('spawns regular linux %s runners through a pre-exec cgroup self-migration wrapper before provider children start', async (startupSource) => {
+  it.each(['background-service', 'self-restart'] as const)('launches Linux %s runners directly when the systemd user bus is unavailable', async (startupSource) => {
     if (!ORIGINAL_PLATFORM_DESCRIPTOR) {
       throw new Error('Expected process.platform to be configurable for this test');
     }
     Object.defineProperty(process, 'platform', { ...ORIGINAL_PLATFORM_DESCRIPTOR, value: 'linux' });
+    const busEnv = createEnvKeyScope(['DBUS_SESSION_BUS_ADDRESS', 'HAPPIER_DAEMON_SPAWN_SELF_MIGRATE_CGROUP']);
+    busEnv.patch({ DBUS_SESSION_BUS_ADDRESS: '', HAPPIER_DAEMON_SPAWN_SELF_MIGRATE_CGROUP: '1' });
     process.env.HAPPIER_DAEMON_STARTUP_SOURCE = startupSource;
     if (startupSource === 'self-restart') {
-      process.env.HAPPIER_DAEMON_SELF_RESTART_CORRELATION_ID = 'spawn-resume-cgroup-wrapper';
+      process.env.HAPPIER_DAEMON_SELF_RESTART_CORRELATION_ID = 'spawn-resume-direct-linux';
       process.env.HAPPIER_DAEMON_SELF_RESTART_DEADLINE_MS = String(Date.now() + 60_000);
     }
 
@@ -4332,7 +4747,7 @@ describe('startDaemon spawn resume wiring (integration)', () => {
 
       const spawnSession = await waitForSpawnSessionRegistration();
 
-      await spawnSession({
+      const result = await spawnSession({
         directory: '/tmp',
         backendTarget: { kind: 'builtInAgent', agentId: 'codex' },
         token: 't',
@@ -4356,127 +4771,21 @@ describe('startDaemon spawn resume wiring (integration)', () => {
       expect(spawnArgs?.join(' ')).toContain('happier-session-$$.scope');
       expect(spawnArgs?.join(' ')).toContain('exec "$@"');
       expect(spawnOptions?.env?.HAPPIER_DAEMON_SESSION_CGROUP_BASE_DIR).toContain('/sys/fs/cgroup/');
-      expect(spawnOptions?.env?.[HAPPIER_DAEMON_SPAWN_SELF_MIGRATE_CGROUP_ENV_KEY]).toBe('1');
+      expect(spawnOptions?.env?.HAPPIER_DAEMON_SPAWN_SELF_MIGRATE_CGROUP).toBeUndefined();
       expect(applySpawnedChildOomScoreAdjustmentMock).toHaveBeenCalledWith(expect.objectContaining({
         pid: 12345,
+        startupSource,
       }));
 
       harness.requestShutdown('happier-cli');
       await run;
       run = null;
     } finally {
+      busEnv.restore();
       if (run) {
         harness.requestShutdown('happier-cli');
         await run;
       }
-      if (refreshEnvOriginal === undefined) {
-        delete process.env.HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED;
-      } else {
-        process.env.HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED = refreshEnvOriginal;
-      }
-      await restoreDaemonExitBoundary(exitSpy);
-    }
-  });
-
-  it('wraps manual Linux daemon session spawns for cgroup self-migration and adjusts their OOM score', async () => {
-    if (!ORIGINAL_PLATFORM_DESCRIPTOR) {
-      throw new Error('Expected process.platform to be configurable for this test');
-    }
-    Object.defineProperty(process, 'platform', { ...ORIGINAL_PLATFORM_DESCRIPTOR, value: 'linux' });
-    process.env.HAPPIER_DAEMON_STARTUP_SOURCE = 'manual';
-
-    const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
-    const refreshEnvOriginal = process.env.HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED;
-    process.env.HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED = 'false';
-
-    try {
-      const { startDaemon } = await import('./startDaemon');
-
-      const run = startDaemon();
-      await new Promise((resolve) => setTimeout(resolve, 0));
-
-      const spawnSession = await waitForSpawnSessionRegistration();
-
-      await spawnSession({
-        directory: '/tmp',
-        backendTarget: { kind: 'builtInAgent', agentId: 'codex' },
-        token: 't',
-        codexBackendMode: 'acp',
-      });
-
-      expect(spawnHappyCLI).not.toHaveBeenCalled();
-      expect(buildCgroupSelfMigratingHappyCliLaunchSpec).toHaveBeenCalledTimes(1);
-      expect(spawnChildProcess).toHaveBeenCalledTimes(1);
-      expect(applySpawnedChildOomScoreAdjustmentMock).toHaveBeenCalledWith(expect.objectContaining({
-        pid: 12345,
-        startupSource: 'manual',
-      }));
-
-      harness.requestShutdown('happier-cli');
-      await run;
-    } finally {
-      if (refreshEnvOriginal === undefined) {
-        delete process.env.HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED;
-      } else {
-        process.env.HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED = refreshEnvOriginal;
-      }
-      await restoreDaemonExitBoundary(exitSpy);
-    }
-  });
-
-  it.each(['background-service', 'self-restart'] as const)('migrates reattached linux %s session runners out of the daemon service cgroup during startup', async (startupSource) => {
-    if (!ORIGINAL_PLATFORM_DESCRIPTOR) {
-      throw new Error('Expected process.platform to be configurable for this test');
-    }
-    Object.defineProperty(process, 'platform', { ...ORIGINAL_PLATFORM_DESCRIPTOR, value: 'linux' });
-    process.env.HAPPIER_DAEMON_STARTUP_SOURCE = startupSource;
-    if (startupSource === 'self-restart') {
-      process.env.HAPPIER_DAEMON_SELF_RESTART_CORRELATION_ID = 'spawn-resume-cgroup-reattach';
-      process.env.HAPPIER_DAEMON_SELF_RESTART_DEADLINE_MS = String(Date.now() + 60_000);
-    }
-
-    const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
-    const refreshEnvOriginal = process.env.HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED;
-    process.env.HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED = 'false';
-
-    try {
-      const reattachModule = await import('./sessions/reattachFromMarkers');
-      vi.mocked(reattachModule.reattachTrackedSessionsFromMarkers).mockImplementation(async ({ pidToTrackedSession }) => {
-        pidToTrackedSession.set(6480, {
-          pid: 6480,
-          startedBy: 'daemon',
-          happySessionId: 'sess-6480',
-          reattachedFromDiskMarker: true,
-        });
-        return { orphanedDeadDaemonSessions: [], connectedServiceRestartIntents: [] };
-      });
-
-      const { startDaemon } = await import('./startDaemon');
-
-      const run = startDaemon();
-
-      for (let attempt = 0; attempt < 20; attempt += 1) {
-        if (cgroupMigrationCapture.migrateTrackedSessionProcessesOutOfDaemonServiceCgroup.mock.calls.length > 0) break;
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      }
-
-      expect(cgroupMigrationCapture.migrateTrackedSessionProcessesOutOfDaemonServiceCgroup).toHaveBeenCalledTimes(1);
-      const migrationParams = cgroupMigrationCapture.lastParams;
-      if (!migrationParams) {
-        throw new Error('Expected cgroup migration helper to be called');
-      }
-      const trackedSessionsArg = Array.from(migrationParams.trackedSessions as Iterable<{ pid: number }>);
-      expect(trackedSessionsArg).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            pid: 6480,
-          }),
-        ]),
-      );
-
-      harness.requestShutdown('happier-cli');
-      await run;
-    } finally {
       if (refreshEnvOriginal === undefined) {
         delete process.env.HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED;
       } else {
@@ -4566,6 +4875,7 @@ describe('startDaemon spawn resume wiring (integration)', () => {
           params.onExitObserved?.(pid, exit);
           params.pidToTrackedSession.delete(pid);
         });
+        return true;
       });
     const persistence = await import('@/persistence');
     vi.mocked(persistence.readSettings).mockResolvedValue({
@@ -4996,6 +5306,7 @@ describe('startDaemon spawn resume wiring (integration)', () => {
         .mockImplementation(async (params: any) => {
           params.onExitObserved?.(6480, { reason: 'process-missing', code: null, signal: null });
           params.pidToTrackedSession.delete(6480);
+          return true;
         });
 
       const stopSessionModule = await import('./sessions/stopSession');
@@ -5431,7 +5742,9 @@ describe('startDaemon spawn resume wiring (integration)', () => {
         observedAt: 3,
       })).rejects.toThrow('terminal_attachment_unavailable_after_runner_exit');
 
-      const borrowedAttachmentId = 'attachment-terminal-borrowed';
+      const borrowedAttachmentId = 'attachment-terminal-borrowed' as NonNullable<
+        import('@/integrations/terminalHost/_types').TerminalHostHandle['attachmentId']
+      >;
       const terminalBorrowed = {
         ...terminalOwned,
         pid: 7514,
@@ -5464,6 +5777,37 @@ describe('startDaemon spawn resume wiring (integration)', () => {
         observedAt: 4,
       })).resolves.toBeUndefined();
       expect(updateSessionMetadataWithRetryMock).toHaveBeenCalledOnce();
+
+      const nativePid = 2_147_483_647;
+      const readRunState = sessionRunnerActivityBoundaryMocks.readProcessRunState.getMockImplementation();
+      sessionRunnerActivityBoundaryMocks.readProcessRunState.mockImplementation(async (pid) =>
+        pid === nativePid ? 'servable' : (await readRunState?.(pid) ?? 'dead'));
+      try {
+        const borrowedTerminal = terminalBorrowed.happySessionMetadataFromLocalWebhook.terminal;
+        const { buildTerminalHostHandleFromAttachmentMetadata } = await import('@/agent/runtime/terminal/attachmentMetadata');
+        const borrowedHandle = buildTerminalHostHandleFromAttachmentMetadata(borrowedTerminal)!;
+        claudeEndpointRecoveryBoundaryMocks.readTerminalAttachmentInfo.mockResolvedValueOnce({
+          version: 3,
+          lifecycle: 'borrowed',
+          attachmentId: borrowedAttachmentId,
+          sessionId: terminalBorrowed.happySessionId,
+          handle: { ...borrowedHandle, attachmentId: borrowedAttachmentId },
+          terminal: borrowedTerminal,
+          nativeClientProcess: { pid: nativePid, processInstanceFingerprint: 'unknown-instance' },
+          updatedAt: 1,
+        });
+        updateSessionMetadataWithRetryMock.mockClear();
+        await expect(onFinalTrackedSessionExitStaged({
+          pid: terminalBorrowed.pid,
+          trackedSession: terminalBorrowed,
+          exit,
+          observedAt: 5,
+        })).rejects.toThrow('borrowed_terminal_attachment_retirement_failed');
+        expect(updateSessionMetadataWithRetryMock).not.toHaveBeenCalled();
+      } finally {
+        sessionRunnerActivityBoundaryMocks.readProcessRunState.mockReset();
+        if (readRunState) sessionRunnerActivityBoundaryMocks.readProcessRunState.mockImplementation(readRunState);
+      }
 
       const replacementHome = await mkdtemp(join(tmpdir(), 'happier-borrowed-replacement-'));
       const attachments = await vi.importActual<typeof import('@/terminal/attachment/terminalAttachmentInfo')>(
@@ -5506,7 +5850,7 @@ describe('startDaemon spawn resume wiring (integration)', () => {
           pid: terminalBorrowed.pid,
           trackedSession: terminalBorrowed,
           exit,
-          observedAt: 5,
+          observedAt: 6,
         });
         expect(await attachments.readTerminalAttachmentInfo({
           happyHomeDir: replacementHome,
@@ -5954,6 +6298,14 @@ describe('startDaemon spawn resume wiring (integration)', () => {
   });
 
   it('refreshes persisted runtime state before status reads and already-running resume requests', async () => {
+    const childExitModule = await import('./sessions/onChildExited');
+    const createChildExit = vi.mocked(childExitModule.createOnChildExited);
+    const originalCreateChildExit = createChildExit.getMockImplementation();
+    let observeChildExit: ReturnType<typeof actualChildExitOwner.createOnChildExited> | undefined;
+    createChildExit.mockImplementation((params) => {
+      observeChildExit = actualChildExitOwner.createOnChildExited(params);
+      return observeChildExit;
+    });
     const explicitRecoveryCheckSpy = vi.spyOn(UsageLimitRecoveryScheduler.prototype, 'checkNow')
       .mockRejectedValueOnce(new Error('recovery check temporarily unavailable'));
     const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
@@ -6066,6 +6418,11 @@ describe('startDaemon spawn resume wiring (integration)', () => {
         settings: accountSettingsParse({ backendEnabledByTargetKey: { 'agent:codex': false } }),
       });
 
+      stopSessionMocks.stopSession.mockResolvedValueOnce({ status: 'incomplete', reason: 'tracked_runner_absent' });
+      await expect(harness.getStopSession()!('sess_already_running')).resolves.toMatchObject({ status: 'incomplete' });
+      const respawnManager = sessionRespawnManagerCapture.instances[0];
+      expect(respawnManager.markStopRequested).toHaveBeenCalledWith('sess_already_running', expect.anything());
+
       const result = await spawnSession({
         directory: '/tmp',
         backendTarget: { kind: 'builtInAgent', agentId: 'codex' },
@@ -6090,6 +6447,7 @@ describe('startDaemon spawn resume wiring (integration)', () => {
         sessionId: 'sess_already_running',
         runnerAcceptance: 'preexisting_or_adopted',
       });
+      expect(respawnManager.clearStopRequested).toHaveBeenCalledWith('sess_already_running');
       expect(await harness.getResolveSpawnSessionByNonce()!('adopt-ready-existing-runner'))
         .toEqual({ status: 'success', sessionId: 'sess_already_running' });
       expect(fetchSessionByIdCompat).toHaveBeenCalledWith(expect.objectContaining({
@@ -6144,6 +6502,82 @@ describe('startDaemon spawn resume wiring (integration)', () => {
       }));
       expect(materializeNextPendingQueueV2MessageViaHttp).not.toHaveBeenCalled();
 
+      const reportedDirectory = `${tmpdir()}/.`;
+      trackedSessionCapture.current.set(12345, {
+        pid: 12345,
+        startedBy: 'happy directly - likely by user from terminal',
+        happySessionId: 'sess_already_running',
+        happySessionMetadataFromLocalWebhook: {
+          path: reportedDirectory,
+          host: 'terminal-host',
+          homeDir: tmpdir(),
+          happyHomeDir: tmpdir(),
+          happyLibDir: tmpdir(),
+          happyToolsDir: tmpdir(),
+          flavor: 'codex',
+        },
+      });
+      const acceptExistingRunner = vi.fn(async () => {});
+      const beforeLaunch = vi.fn(async () => { throw new Error('an existing runner is already tracked'); });
+      const resumeOptions = (directory: string) => ({
+        directory,
+        backendTarget: { kind: 'builtInAgent', agentId: 'codex' },
+        existingSessionId: 'sess_already_running',
+        approvedNewDirectoryCreation: false,
+        attachMetadataIdentityPolicy: 'replace_with_runtime_identity',
+      } as const);
+      const resumeIn = (directory: string) => spawnSession(resumeOptions(directory), {
+        onBeforeRunnerLaunchAccepted: beforeLaunch,
+        onBeforeExistingRunnerAccepted: acceptExistingRunner,
+      });
+      await expect(resumeIn(process.cwd())).resolves.toMatchObject({
+        type: 'error',
+        errorCode: SPAWN_SESSION_ERROR_CODES.INVALID_REQUEST,
+      });
+      expect(acceptExistingRunner).not.toHaveBeenCalled();
+      // Older takeover callers send no nonce. Its history import must still run
+      // when an equivalent resume without an acceptance hook is already in flight.
+      const overlappingResumes = await Promise.all([spawnSession(resumeOptions(tmpdir())), resumeIn(tmpdir())]);
+      const adopted = {
+        type: 'success',
+        sessionId: 'sess_already_running',
+        runnerAcceptance: 'preexisting_or_adopted',
+      };
+      expect(overlappingResumes).toMatchObject([adopted, adopted]);
+      expect(acceptExistingRunner).toHaveBeenCalledOnce();
+      expect(beforeLaunch).not.toHaveBeenCalled();
+      expect(trackedSessionCapture.current.get(12345)?.spawnOptions?.directory).toBe(reportedDirectory);
+      const wrapper = trackedSessionCapture.current.get(12345);
+      if (!wrapper || !observeChildExit) throw new Error('Expected the tracked wrapper and daemon exit handler');
+      const runnerPid = 23456;
+      const kill = process.kill;
+      vi.spyOn(process, 'kill').mockImplementation((pid, signal) =>
+        pid === runnerPid && signal === 0 ? true : kill(pid, signal));
+      wrapper.sessionRunnerPid = runnerPid;
+      wrapper.spawnOptions = undefined;
+      wrapper.reportMarkerCustody = { pending: Promise.resolve(), retiring: false };
+      const exitWrapper = observeChildExit;
+      acceptExistingRunner.mockImplementationOnce(async () => {
+        await exitWrapper(wrapper.pid, { reason: 'process-exited', code: 0, signal: null });
+        expect(trackedSessionCapture.current?.has(wrapper.pid)).toBe(false);
+        expect(trackedSessionCapture.current?.get(runnerPid)?.happySessionId).toBe('sess_already_running');
+      });
+      await expect(resumeIn(tmpdir())).resolves.toMatchObject({
+        type: 'success',
+        sessionId: 'sess_already_running',
+        runnerAcceptance: 'preexisting_or_adopted',
+      });
+      expect(trackedSessionCapture.current.get(runnerPid)?.spawnOptions?.directory).toBe(reportedDirectory);
+      acceptExistingRunner.mockImplementationOnce(async () => {
+        sessionRunnerActivityBoundaryMocks.readProcessRunState.mockResolvedValue('dead');
+      });
+      await expect(resumeIn(tmpdir())).resolves.toMatchObject({
+        type: 'error',
+        errorCode: SPAWN_SESSION_ERROR_CODES.SPAWN_FAILED,
+      });
+      expect(acceptExistingRunner).toHaveBeenCalledTimes(3);
+      expect(spawnHappyCLI).not.toHaveBeenCalled();
+
       harness.requestShutdown('happier-cli');
       await run;
       run = null;
@@ -6154,6 +6588,7 @@ describe('startDaemon spawn resume wiring (integration)', () => {
       }
       const onHappySessionWebhookModule = await import('./sessions/onHappySessionWebhook');
       vi.mocked(onHappySessionWebhookModule.createOnHappySessionWebhook).mockImplementation(() => vi.fn());
+      if (originalCreateChildExit) createChildExit.mockImplementation(originalCreateChildExit);
       if (refreshEnvOriginal === undefined) {
         delete process.env.HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED;
       } else {
@@ -8010,7 +8445,7 @@ describe('startDaemon spawn resume wiring (integration)', () => {
         existingSessionId: 'sess_unresolved_terminal_topology',
         existingSessionAttachPayload: { v: 2, encryptionMode: 'plain' },
       })).resolves.toMatchObject({ type: 'success' });
-      expect(stopSessionMocks.stopSession).toHaveBeenCalledWith('sess_unresolved_terminal_topology');
+      expect(stopSessionMocks.stopSession).toHaveBeenCalledWith('sess_unresolved_terminal_topology', {});
       expect(spawnHappyCLI).toHaveBeenCalledTimes(1);
       const respawnManager = sessionRespawnManagerCapture.instances[0];
       expect(respawnManager?.markStopRequested).toHaveBeenCalledWith(
@@ -8889,6 +9324,161 @@ describe('startDaemon spawn resume wiring (integration)', () => {
       } else {
         process.env.HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED = refreshEnvOriginal;
       }
+      await restoreDaemonExitBoundary(exitSpy);
+    }
+  });
+
+  it.each([
+    { name: 'starts without history even when load is unsupported', supportsLoadSession: false, started: true },
+    { name: 'starts with a brief when load is declared', hasSeed: true, started: true },
+    { name: 'starts on a pending wake after an interrupted launch', pendingWake: true, started: true },
+    { name: 'refuses a replay seed on its own', hasSeed: true, hasDivider: false, started: false },
+    { name: 'recovers after an unrelated Pending row reaches the transcript', transcriptHead: 7, started: true },
+    { name: 'refuses a newer divider committed after the attach snapshot', newerDividerAfterAttach: true, started: false },
+    { name: 'refuses after a newer divider beyond the first page', transcriptHead: 7 + MAX_TRANSCRIPT_MESSAGES_PAGE_SIZE, superseded: true, started: false },
+    { name: 'refuses a divider for another backend', dividerBackendId: 'other', started: false },
+    { name: 'refuses when current metadata names another backend', currentBackendId: 'other', started: false },
+    { name: 'refuses when the input may already have reached the provider', eligibility: 'ineligible' as const, started: false },
+    { name: 'refuses when the first input is no longer pending', eligibility: 'missing' as const, started: false },
+    { name: 'reports a Pending read failure', pendingReadFails: true, started: false, errorCode: SPAWN_SESSION_ERROR_CODES.SPAWN_FAILED },
+  ])('admits a configured ACP first launch only for the current cutover: $name', async ({
+    supportsLoadSession = true,
+    hasSeed = false,
+    hasDivider = true,
+    transcriptHead = 6,
+    pendingWake = false,
+    newerDividerAfterAttach = false,
+    superseded = false,
+    dividerBackendId = 'custom-kiro',
+    currentBackendId = 'custom-kiro',
+    eligibility = 'eligible' as const,
+    pendingReadFails = false,
+    errorCode = SPAWN_SESSION_ERROR_CODES.RESUME_NOT_SUPPORTED,
+    started,
+  }) => {
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+    const refreshEnvOriginal = process.env.HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED;
+    process.env.HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED = 'false';
+    const localId = 'first-transition-input';
+    const dividerLocalId = buildSessionAgentTransitionDividerLocalId(localId);
+    if (newerDividerAfterAttach) {
+      vi.mocked(fetchEncryptedTranscriptMessagesPage).mockResolvedValueOnce({
+        messages: [{ localId: buildSessionAgentTransitionDividerLocalId('later-transition'), seq: transcriptHead + 1 }],
+        hasMore: false,
+        nextAfterSeq: null,
+        nextBeforeSeq: null,
+      });
+    }
+    if (superseded) {
+      vi.mocked(fetchEncryptedTranscriptMessagesPage).mockResolvedValueOnce({
+        messages: Array.from({ length: MAX_TRANSCRIPT_MESSAGES_PAGE_SIZE }, (_, index) => ({
+          localId: `informational-event-${index}`,
+          seq: 7 + index,
+        })),
+        hasMore: true,
+        nextAfterSeq: transcriptHead - 1,
+        nextBeforeSeq: null,
+      }).mockResolvedValueOnce({
+        messages: [{ localId: buildSessionAgentTransitionDividerLocalId('later-transition'), seq: transcriptHead }],
+        hasMore: false,
+        nextAfterSeq: null,
+        nextBeforeSeq: null,
+      });
+    }
+    if (hasDivider) {
+      vi.mocked(findTranscriptEncryptedMessageByLocalIdV2).mockResolvedValueOnce({
+        type: 'found',
+        message: {
+          id: 'transition-divider',
+          localId: dividerLocalId,
+          seq: 6,
+          sidechainId: null,
+          createdAt: 1,
+          updatedAt: 1,
+          content: {
+            t: 'plain',
+            v: {
+              role: 'agent',
+              content: {
+                type: 'event',
+                id: dividerLocalId,
+                data: {
+                  type: 'message',
+                  message: 'Session continued with another agent',
+                  [SESSION_AGENT_TRANSITION_DIVIDER_SIDECAR_KEY]: {
+                    v: 1,
+                    fromAgentId: 'claude',
+                    toAgentId: 'customAcp',
+                    toBackendTarget: { kind: 'configuredAcpBackend', backendId: dividerBackendId },
+                    sourceCutoffSeqInclusive: 5,
+                  },
+                },
+              },
+            },
+          },
+        },
+      });
+    }
+    if (pendingReadFails) {
+      vi.mocked(readPendingQueueV2ActivationEligibilityFromServer).mockRejectedValueOnce(new Error('Pending unavailable'));
+    } else {
+      vi.mocked(readPendingQueueV2ActivationEligibilityFromServer).mockResolvedValue(eligibility);
+    }
+    vi.mocked(fetchSessionByIdCompat).mockResolvedValueOnce(createSessionRecordFixture({
+      id: 'sess_plain',
+      seq: transcriptHead,
+      encryptionMode: 'plain',
+      metadata: JSON.stringify({
+        flavor: `acp:${currentBackendId}`,
+        acpConfiguredBackendV1: { v: 1, updatedAt: 1, backendId: currentBackendId, title: 'Custom Kiro' },
+        ...(hasSeed ? { replaySeedV1: {
+          v: 1,
+          seedText: 'Earlier conversation',
+          sourceSessionId: 'sess_plain',
+          sourceCutoffSeqInclusive: 5,
+          createdAtMs: 1,
+        } } : {}),
+        path: '/tmp',
+      }),
+      dataEncryptionKey: null,
+    }));
+
+    const { startDaemon } = await import('./startDaemon');
+    const run = startDaemon();
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const spawnSession = await waitForSpawnSessionRegistration();
+      setConfiguredAcpCatalogForTest(supportsLoadSession);
+
+      const result = await spawnSession({
+        directory: '/tmp',
+        backendTarget: { kind: 'configuredAcpBackend', backendId: 'custom-kiro' },
+        existingSessionId: 'sess_plain',
+        token: 't',
+        executionAuthorization: {
+          provenance: 'user_request',
+          requestId: localId,
+          ...(pendingWake ? { requestedAt: 2 } : {}),
+        },
+      });
+
+      if (started) {
+        expect(result).toMatchObject({ type: 'success', sessionId: 'sess_plain' });
+        const argv = spawnHappyCLI.mock.calls[0]?.[0];
+        expect(argv).toEqual(expect.arrayContaining([
+          'acp-catalog', '--backend', 'custom-kiro', '--existing-session', 'sess_plain',
+        ]));
+        expect(argv).not.toContain('--resume');
+      } else {
+        expect(result).toMatchObject({ type: 'error', errorCode });
+        expect(spawnHappyCLI).not.toHaveBeenCalled();
+      }
+    } finally {
+      harness.requestShutdown('happier-cli');
+      await run;
+      spawnHappyCLI.mockClear();
+      if (refreshEnvOriginal === undefined) delete process.env.HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED;
+      else process.env.HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED = refreshEnvOriginal;
       await restoreDaemonExitBoundary(exitSpy);
     }
   });

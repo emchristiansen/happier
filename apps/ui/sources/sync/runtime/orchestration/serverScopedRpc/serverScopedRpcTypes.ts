@@ -1,3 +1,5 @@
+import type { ServerAccountScope } from '@/sync/domains/scope/serverAccountScope';
+import type { SessionEncryption } from '@/sync/encryption/sessionEncryption';
 import type { SocketRpcAuthorizationContext } from '@happier-dev/protocol/rpc';
 
 export const DEFAULT_SERVER_SCOPED_RPC_TIMEOUT_MS = 30_000;
@@ -17,7 +19,7 @@ export type ServerScopedMachineRpcParams<A> = Readonly<{
     preferScoped?: boolean;
     authorization?: SocketRpcAuthorizationContext;
     /** Called immediately before a fully prepared transport emission. */
-    onIssued?: () => void;
+    onIssued?: (scope?: ServerAccountScope | null) => void;
 }>;
 
 export type ActiveServerRpcContext = Readonly<{
@@ -55,10 +57,7 @@ export type ScopedMachineEncryption = Readonly<{
     decodeRpcResult: (payload: unknown) => Promise<unknown>;
 }>;
 
-export type ScopedSessionEncryption = Readonly<{
-    encryptRaw: (payload: unknown) => Promise<string>;
-    decryptRaw: (payload: string) => Promise<unknown>;
-}>;
+export type ScopedSessionEncryption = Pick<SessionEncryption, 'encryptRaw' | 'decryptRaw' | 'encryptMetadata' | 'decryptMetadata'>;
 
 export type ScopedSocketConnectParams = Readonly<{
     serverUrl: string;

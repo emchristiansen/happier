@@ -24,12 +24,12 @@ type CreateConfiguredAcpRuntimeParams = Readonly<{
   getPermissionMode?: () => PermissionMode | null | undefined;
   onSessionIdChange?: (nextSessionId: string | null) => void;
   memoryRecallGuidance?: Parameters<typeof createAcpRuntime>[0]['memoryRecallGuidance'];
-  pendingQueueDrainMaxPopPerWake?: number;
   providerInputConsumer: SessionProviderInputConsumer<unknown, unknown>;
 }>;
 
 export function createConfiguredAcpRuntime(params: CreateConfiguredAcpRuntimeParams) {
   let activeBackend: AcpBackend | null = null;
+  const supportsInFlightSteer = params.backend.capabilities.supportsInFlightSteer === true;
 
   return createAcpRuntime({
     provider: `acp:${params.backend.backendId}`,
@@ -56,10 +56,11 @@ export function createConfiguredAcpRuntime(params: CreateConfiguredAcpRuntimePar
           kind: 'runtime-only',
           reason: 'vendor-resume-unsupported',
         },
+    inFlightSteer: { enabled: supportsInFlightSteer },
     memoryRecallGuidance: params.memoryRecallGuidance,
     pendingQueue: {
       drainAfterStartOrLoad: true,
-      maxPopPerWake: params.pendingQueueDrainMaxPopPerWake,
+      drainDuringTurn: supportsInFlightSteer,
       inputConsumer: params.providerInputConsumer,
     },
     ensureBackend: async () => {
@@ -72,6 +73,7 @@ export function createConfiguredAcpRuntime(params: CreateConfiguredAcpRuntimePar
         happierSessionId: params.session.sessionId,
         mcpServers: params.mcpServers,
         permissionHandler: params.permissionHandler,
+        formElicitation: true,
         ...(permissionMode ? { permissionMode } : {}),
       });
       activeBackend = backend;

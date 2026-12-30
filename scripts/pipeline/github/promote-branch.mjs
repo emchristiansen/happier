@@ -99,15 +99,6 @@ function normalizeExecError(err) {
 
 /**
  * @param {unknown} err
- * @returns {boolean}
- */
-function isGhNotFoundError(err) {
-  const { stderr, message } = normalizeExecError(err);
-  return stderr.includes('(HTTP 404)') || message.includes('(HTTP 404)');
-}
-
-/**
- * @param {unknown} err
  * @returns {string}
  */
 function formatExecError(err) {
@@ -182,6 +173,9 @@ async function main() {
   if (authorizedSourceSha && !FULL_GIT_SHA.test(authorizedSourceSha)) {
     fail('--source-sha must be a full 40-character commit SHA when provided.');
   }
+  if (FULL_GIT_SHA.test(source) && source !== authorizedSourceSha) {
+    fail('Exact source must equal --source-sha.');
+  }
   if (!dryRun && !authorizedSourceSha) {
     fail('--source-sha is required unless --dry-run is used.');
   }
@@ -225,11 +219,11 @@ async function main() {
   const assertSourceStillAuthorized = () => resolveAuthorizedReleaseSource({
     repoRoot: process.cwd(),
     remoteUrl: 'origin',
-    sourceRef: `refs/heads/${source}`,
+    sourceRef: FULL_GIT_SHA.test(source) ? source : `refs/heads/${source}`,
     authorizedSha: authorizedSourceSha,
     allowSourceAncestor: true,
   });
-  const sourceSha = dryRun
+  const sourceSha = FULL_GIT_SHA.test(source) ? source : dryRun
     ? run('gh', ['api', sourceRefApi, '--jq', '.object.sha'], { env: ghEnv, dryRun }).trim().toLowerCase()
     : (await assertSourceStillAuthorized()).sha;
   const mutationSourceSha = authorizedSourceSha || sourceSha;
@@ -303,16 +297,7 @@ async function main() {
     await assertSourceStillAuthorized();
     run('gh', ['api', '-X', 'PATCH', updateApi, '-F', `sha=${mutationSourceSha}`, '-F', `force=${force}`], { env: ghEnv });
   } catch (err) {
-    if (!isGhNotFoundError(err)) {
-      fail(`Failed to update refs/heads/${target}.\n${formatExecError(err)}`);
-    }
-
-    // If ref doesn't exist yet, create it.
-    const createApi = `repos/${repo}/git/refs`;
-    await assertSourceStillAuthorized();
-    run('gh', ['api', '-X', 'POST', createApi, '-f', `ref=refs/heads/${target}`, '-f', `sha=${mutationSourceSha}`], {
-      env: ghEnv,
-    });
+    fail(`Failed to update refs/heads/${target}.\n${formatExecError(err)}`);
   }
 }
 

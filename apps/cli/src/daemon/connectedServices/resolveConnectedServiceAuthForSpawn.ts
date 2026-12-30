@@ -1,3 +1,4 @@
+import { isConnectedServiceAuthGroupQuotaSnapshotExhausted } from './accountGroups/quotas/quotaUsability';
 import {
   ConnectedServiceCredentialRevisionV1Schema,
   type AccountSettings,
@@ -33,6 +34,7 @@ import {
 import { createConnectedServiceGroupMutationCurrentnessValidator } from './credentials/createConnectedServiceGroupMutationCurrentnessValidator';
 import {
   collectBlockingConnectedServicesMaterializationDiagnostics,
+  isAuthoritativeGroupTargetSupersededMaterializationDiagnostic,
   type ConnectedServicesMaterializationDiagnostic,
   type ConnectedServicesMaterializeResult,
 } from './materialize/providerMaterializerTypes';
@@ -45,7 +47,7 @@ import {
 import type { ConnectedServiceCredentialRefreshResult } from './refresh/ConnectedServiceRefreshCoordinator';
 import { ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore } from './accountGroups/quotas/ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore';
 import type { RuntimeAccountIdentitySelectionInput } from './quotas/identity/runtimeAccountIdentityTypes';
-import { selectConnectedServiceAuthGroupCandidate } from './accountGroups/selection/selectConnectedServiceAuthGroupCandidate';
+import { reconcileMemberRuntimeStateWithFreshQuotaEvidence, selectConnectedServiceAuthGroupCandidate } from './accountGroups/selection/selectConnectedServiceAuthGroupCandidate';
 import { resolveConnectedServiceAuthGroupPreTurnQuotaProbeProfileIds } from './accountGroups/selection/resolveConnectedServiceAuthGroupPreTurnQuotaProbeProfileIds';
 import { buildPerSessionGroupSwitchState } from './accountGroups/perSession/buildPerSessionGroupSwitchState';
 import {
@@ -394,7 +396,7 @@ async function resolveSpawnRefreshOutcome(params: Readonly<{
 }>): Promise<SpawnCredential> {
   const { binding, result, current, clock } = params;
   const record = current.record;
-  if (result.status === 'refreshed' && result.credential) {
+  if ((result.status === 'refreshed' || result.status === 'not_needed') && result.credential) {
     const revision = ConnectedServiceCredentialRevisionV1Schema.safeParse(result.credentialRevision);
     const refreshed: SpawnCredential = {
       record: result.credential,
@@ -459,7 +461,7 @@ async function resolveSpawnRefreshOutcome(params: Readonly<{
       diagnostic: result.diagnostic,
     });
   }
-  if (result.status === 'credential_missing') {
+  if (result.status === 'credential_missing' || result.status === 'blocked_by_credential_health') {
     throw new ConnectedServiceSpawnCredentialRefreshError({
       kind: 'reconnect_required',
       diagnostic: result.diagnostic,
@@ -552,13 +554,23 @@ function isFullAuthGroup(value: ConnectedServiceAuthGroupResponse): value is Con
 function isActiveGroupProfileUsageExhausted(
   state: ConnectedServiceAuthGroupSwitchState,
   nowMs: number,
+  quotaFreshnessMs: number,
 ): boolean {
-  const activeState = state.activeProfileId
+  const rememberedState = state.activeProfileId
     ? state.memberStatesByProfileId.get(state.activeProfileId) ?? null
     : null;
-  const activeRemaining = activeState?.quotaSnapshot?.effectiveRemainingPercent;
-  return activeState?.quotaSnapshot?.exhausted === true
-    || (typeof activeRemaining === 'number' && Number.isFinite(activeRemaining) && activeRemaining <= 0)
+  // A fresh snapshot newer than a remembered limiter failure that shows headroom (for example after
+  // a plan upgrade) clears that cooldown through the same evidence owner candidate selection uses.
+  const activeState = reconcileMemberRuntimeStateWithFreshQuotaEvidence({
+    state: rememberedState,
+    quotaSnapshot: rememberedState?.quotaSnapshot ?? null,
+    quotaFreshnessMs,
+    policy: state.policy,
+    nowMs,
+  });
+  // Quota evidence goes through the canonical usability owner, so an account still served by
+  // provider credits is not treated as a hard limit; recorded provider limit failures stay authoritative.
+  return (activeState?.quotaSnapshot ? isConnectedServiceAuthGroupQuotaSnapshotExhausted(activeState.quotaSnapshot) : false)
     || (typeof activeState?.quotaExhaustedUntilMs === 'number' && activeState.quotaExhaustedUntilMs > nowMs)
     || (typeof activeState?.rateLimitedUntilMs === 'number' && activeState.rateLimitedUntilMs > nowMs);
 }
@@ -598,9 +610,21 @@ async function resolveAuthoritativeGroupAfterSpawnSwitchResult(params: Readonly<
   api: ConnectedServiceAuthGroupApi;
   result: ConnectedServiceAuthGroupPreTurnSwitchResult;
   switchReason: string;
+  userChoice?: SpawnUserChoice | null;
 }>): Promise<ConnectedServiceAuthGroupResponse | null> {
   if (params.result.status === 'quota_proof_unavailable') {
     if (params.switchReason === 'soft_threshold') return params.group;
+    if (params.userChoice) {
+      // A user-initiated launch or the user's own pool selection proceeds on the current member;
+      // automatic launches keep requiring proof below.
+      logger.info('[ConnectedServices] Launching on the current pool member without quota proof by user choice', {
+        serviceId: params.serviceId,
+        groupId: params.groupId,
+        profileId: readProfileId(params.group.activeProfileId),
+        userChoice: params.userChoice,
+      });
+      return params.group;
+    }
     // A new spawn has no interrupted-turn recovery to schedule. Preserve its retryable launch
     // rejection; existing sessions consume this same switch result through the durable scheduler.
     throw new ConnectedServiceSpawnAuthGroupAuthorityError({
@@ -647,7 +671,10 @@ async function resolveAuthoritativeGroupAfterSpawnSwitchResult(params: Readonly<
   return currentGroup;
 }
 
+type SpawnUserChoice = 'manual_selection' | 'user_request';
+
 async function maybeSelectGroupActiveProfileForSpawn(params: Readonly<{
+  userInitiated: boolean;
   group: ConnectedServiceAuthGroupResponse;
   serviceId: ConnectedServiceId;
   groupId: string;
@@ -682,7 +709,21 @@ async function maybeSelectGroupActiveProfileForSpawn(params: Readonly<{
   // lands only on an eligible member, and the decision trace names the hold.
   const activeHeld = state.activeProfileId !== null
     && resolveConnectedServiceMemberHoldExclusion(state.memberHolds, state.activeProfileId, params.nowMs) !== null;
-  const activeUsageExhausted = activeHeld || isActiveGroupProfileUsageExhausted(state, params.nowMs);
+  const userSelectedActiveProfile = state.userSelectedActiveProfile?.profileId === readProfileId(state.activeProfileId)
+    ? state.userSelectedActiveProfile
+    : null;
+  if (userSelectedActiveProfile?.overriddenRetryAtMs != null && userSelectedActiveProfile.overriddenRetryAtMs > params.nowMs) {
+    logger.info('[ConnectedServices] User-selected pool member overrides its remembered cooldown', {
+      serviceId: params.serviceId,
+      groupId: params.groupId,
+      profileId: userSelectedActiveProfile.profileId,
+      overriddenRetryAtMs: userSelectedActiveProfile.overriddenRetryAtMs,
+    });
+  }
+  const userChoice: SpawnUserChoice | null = params.userInitiated
+    ? 'user_request'
+    : userSelectedActiveProfile ? 'manual_selection' : null;
+  const activeUsageExhausted = activeHeld || isActiveGroupProfileUsageExhausted(state, params.nowMs, params.quotaFreshnessMs);
   const switchReason = activeUsageExhausted ? 'usage_limit' : 'soft_threshold';
   if (switchReason === 'soft_threshold' && !params.accountUsageStore) return params.group;
   const predictivePolicy = evaluatePredictiveSoftSwitchPolicy({
@@ -720,6 +761,7 @@ async function maybeSelectGroupActiveProfileForSpawn(params: Readonly<{
       api: params.api,
       result: switched,
       switchReason,
+      userChoice: activeHeld ? null : userChoice,
     });
     if (authoritative) return authoritative;
     if (switched.status === 'no_eligible_member') {
@@ -758,6 +800,7 @@ async function maybeSelectGroupActiveProfileForSpawn(params: Readonly<{
     api: params.api,
     result: switched,
     switchReason,
+    userChoice: activeHeld ? null : userChoice,
   });
   if (authoritative) return authoritative;
   if (switched.status === 'no_eligible_member') {
@@ -809,6 +852,7 @@ async function maybeResolveAuthoritativeGroupForPreTurnUnavailableSwitch(params:
 }
 
 async function resolveCredentialBindings(params: Readonly<{
+  userInitiated: boolean;
   api: ApiClient;
   selections: ReadonlyArray<ConnectedServiceBindingSelection>;
   accountUsageStore: AccountUsageStoreForAuthGroupSwitchState | null;
@@ -950,6 +994,7 @@ async function resolveCredentialBindings(params: Readonly<{
         `initialProfileId applies only to per_session_softmax groups (${selection.serviceId}/${selection.groupId})`);
     }
     const selectedGroup = await maybeSelectGroupActiveProfileForSpawn({
+      userInitiated: params.userInitiated,
       group,
       serviceId: selection.serviceId,
       groupId: selection.groupId,
@@ -1388,7 +1433,7 @@ async function materializeAndVerifyConnectedServiceAuthForSpawn(params: Readonly
   activeServerDir: string;
   baseDir: string;
   sessionDirectory: string | null;
-  recordsByServiceId: ReadonlyMap<ConnectedServiceId, ConnectedServiceCredentialRecordV1>;
+  recordsByServiceId: Map<ConnectedServiceId, ConnectedServiceCredentialRecordV1>;
   credentialRevisionsByServiceId: Map<ConnectedServiceId, ConnectedServiceCredentialRevisionV1 | null>;
   selectionsByServiceId: ReadonlyMap<ConnectedServiceId, ConnectedServiceResolvedSelection>;
   accountSettings: AccountSettings | Readonly<Record<string, unknown>> | null;
@@ -1442,13 +1487,9 @@ async function materializeAndVerifyConnectedServiceAuthForSpawn(params: Readonly
             clock: params.clock,
             readServerCurrentCredential: params.readServerCurrentCredential,
           });
-          // Other results keep their previous handling here: they report the result's own revision.
-          const resultRevision = ConnectedServiceCredentialRevisionV1Schema.safeParse(result.credentialRevision);
-          const credentialRevision = result.status === 'refreshed'
-            ? outcome.credentialRevision
-            : resultRevision.success ? resultRevision.data : null;
-          params.credentialRevisionsByServiceId.set(serviceId, credentialRevision);
-          return { record: outcome.record, credentialRevision };
+          params.recordsByServiceId.set(serviceId, outcome.record);
+          params.credentialRevisionsByServiceId.set(serviceId, outcome.credentialRevision);
+          return outcome;
         }
       : null,
     accountSettings: params.accountSettings,
@@ -1469,6 +1510,7 @@ async function materializeAndVerifyConnectedServiceAuthForSpawn(params: Readonly
       await assertSpawnResumeReachable({
         agentId: params.agentId,
         materializedEnv: env,
+        processEnv: params.processEnv,
         vendorResumeId: params.vendorResumeId,
         cwd: params.sessionDirectory,
         // Existing-state handoff verifies the final composed launch environment for both native
@@ -1482,7 +1524,149 @@ async function materializeAndVerifyConnectedServiceAuthForSpawn(params: Readonly
   return materialized;
 }
 
+type ConnectedServiceSpawnAdmissionInput = Readonly<{
+  agentId: CatalogAgentId;
+  connectedServicesBindingsRaw: unknown;
+  credentials: Credentials;
+  api: ApiClient;
+  accountUsageStore?: AccountUsageStoreForAuthGroupSwitchState | null;
+  runtimeQuotaSnapshots?: ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore | null;
+  quotaFreshnessMs?: number;
+  nowMs?: () => number;
+  sessionId?: string;
+  authGroupSwitchCoordinator?: ConnectedServiceAuthGroupPreTurnSwitchCoordinator | null;
+  quotaProbeDeadlineAtMs?: number;
+  credentialRefreshService?: ConnectedServiceSpawnCredentialRefreshService | null;
+  /**
+   * The launch was requested by the user (a `user_request` execution authorization). When no
+   * quota proof is available it proceeds on the current pool member instead of failing.
+   */
+  userInitiated?: boolean;
+  readMemberHolds?: (serviceId: ConnectedServiceId) => Promise<ConnectedServiceMemberHoldView>;
+  signal?: AbortSignal;
+}>;
+
+function assertSpawnCredentialHasNotExpired(record: ConnectedServiceCredentialRecordV1, nowMs: number): void {
+  const { expiresAt, serviceId, profileId } = record;
+  if (record.kind !== 'oauth' || typeof expiresAt !== 'number' || !Number.isFinite(expiresAt) || expiresAt > nowMs) return;
+  throw new ConnectedServiceSpawnCredentialRefreshError({
+    kind: 'reconnect_required',
+    diagnostic: {
+      serviceId, profileId, reason: 'spawn_preflight', status: 'refresh_failed',
+      category: 'provider_401', expiresAt, expiryAgeMs: nowMs - expiresAt, refreshWindowMs: 0,
+    },
+  });
+}
+
+export async function admitConnectedServiceAuthForSpawn(params: ConnectedServiceSpawnAdmissionInput) {
+  params.signal?.throwIfAborted();
+  const selections = parseConnectedServiceBindingSelections(params.connectedServicesBindingsRaw);
+  if (selections.length === 0) return null;
+  const clock = params.nowMs ?? (() => Date.now());
+  const nowMs = clock();
+  const credentialLifecycleDescriptor = await resolveConnectedServiceCredentialLifecycleDescriptor(params.agentId);
+  const forceSpawnPreflightOauthRefresh =
+    credentialLifecycleDescriptor.spawnPreflightOauthRefresh.mode === 'force';
+
+  const resolvedBindings = await resolveCredentialBindings({
+    userInitiated: params.userInitiated === true,
+    api: params.api,
+    selections,
+    accountUsageStore: params.accountUsageStore ?? null,
+    runtimeQuotaSnapshots: params.runtimeQuotaSnapshots ?? null,
+    quotaFreshnessMs: params.quotaFreshnessMs ?? 5 * 60_000,
+    nowMs,
+    ...(params.sessionId ? { sessionId: params.sessionId } : {}),
+    authGroupSwitchCoordinator: params.authGroupSwitchCoordinator ?? null,
+    predictiveSoftSwitchMode: credentialLifecycleDescriptor.predictiveSoftSwitch.mode,
+    quotaProbeDeadlineAtMs: params.quotaProbeDeadlineAtMs,
+    perSessionAssignment: null,
+    // A new spawn has no session id yet; its stable per-session materialization identity keys the decision.
+    perSessionSubjectId: params.sessionId,
+    clock,
+    // The caller's existing spawn deadline; otherwise the existing switch-lease timeout.
+    perSessionDeadlineAtMs: params.quotaProbeDeadlineAtMs ?? nowMs + DEFAULT_SWITCH_LEASE_TIMEOUT_MS,
+    perSessionRequiredModelIds: [],
+    readMemberHolds: params.readMemberHolds ?? readConfiguredConnectedServiceMemberHolds,
+  });
+  return preflightSpawn(params, { selections, clock, resolvedBindings, forceSpawnPreflightOauthRefresh });
+}
+
+async function preflightSpawn(params: ConnectedServiceSpawnAdmissionInput, input: Readonly<{
+  selections: ReturnType<typeof parseConnectedServiceBindingSelections>;
+  clock: () => number;
+  resolvedBindings: Awaited<ReturnType<typeof resolveCredentialBindings>>;
+  forceSpawnPreflightOauthRefresh: boolean;
+}>) {
+  const { selections, clock, resolvedBindings, forceSpawnPreflightOauthRefresh } = input;
+  params.signal?.throwIfAborted();
+  const resolvedCredentials = await resolveConnectedServiceCredentialsWithRevisions({
+      credentials: params.credentials,
+      api: params.api,
+      bindings: resolvedBindings.credentialBindings,
+    });
+  params.signal?.throwIfAborted();
+  const recordsByServiceId = new Map(Array.from(
+    resolvedCredentials,
+    ([serviceId, resolved]) => [serviceId, resolved.record],
+  ));
+  const credentialRevisionsByServiceId = new Map(Array.from(
+    resolvedCredentials,
+    ([serviceId, resolved]) => [serviceId, resolved.credentialRevision],
+  ));
+  const readServerCurrentCredential: ReadServerCurrentSpawnCredential = async (binding) => {
+    const resolved = (await resolveConnectedServiceCredentialsWithRevisions({
+      credentials: params.credentials,
+      api: params.api,
+      bindings: [binding],
+    })).get(binding.serviceId);
+    if (!resolved) throw new ConnectedServiceCredentialResolutionError(binding, 'unknown');
+    return { record: resolved.record, credentialRevision: resolved.credentialRevision };
+  };
+  const groupSelections = new Map(resolvedBindings.groupSelections);
+  const maxPreflightAttempts = resolveMaxSpawnMaterializationAttempts(groupSelections);
+  for (let attempt = 0; attempt < maxPreflightAttempts; attempt += 1) {
+    const credentialBindings = buildCurrentSpawnCredentialBindings({ selections, groupSelections });
+    try {
+      await assertCredentialHealthAllowsSpawn({
+        api: params.api,
+        credentialBindings,
+      });
+      params.signal?.throwIfAborted();
+      await applySpawnPreflightRefresh({
+        recordsByServiceId,
+        credentialRevisionsByServiceId,
+        credentialBindings,
+        refreshService: params.credentialRefreshService ?? null,
+        clock,
+        readServerCurrentCredential,
+        forceOauthRefresh: forceSpawnPreflightOauthRefresh,
+      });
+      break;
+    } catch (error) {
+      if (!(error instanceof ConnectedServiceSpawnCredentialRefreshError)) throw error;
+      if (attempt >= maxPreflightAttempts - 1) throw error;
+      const switched = await maybeSwitchGroupAfterSpawnPreflightRefreshFailure({
+        error,
+        groupSelections,
+        recordsByServiceId,
+        credentialRevisionsByServiceId,
+        credentials: params.credentials,
+        api: params.api,
+        ...(params.sessionId ? { sessionId: params.sessionId } : {}),
+        authGroupSwitchCoordinator: params.authGroupSwitchCoordinator ?? null,
+      });
+      if (!switched) throw error;
+    }
+  }
+  return { selections, recordsByServiceId, credentialRevisionsByServiceId, groupSelections, forceSpawnPreflightOauthRefresh, resolvedBindings, readServerCurrentCredential };
+}
+
+export type ConnectedServiceSpawnAdmission = Awaited<ReturnType<typeof preflightSpawn>>;
+
 export async function resolveConnectedServiceAuthForSpawn(params: Readonly<{
+  admittedAuth?: ConnectedServiceSpawnAdmission;
+  userInitiated?: boolean;
   agentId: CatalogAgentId;
   materializationPurpose?: 'probe';
   sessionDirectory?: string | null;
@@ -1575,7 +1759,8 @@ export async function resolveConnectedServiceAuthForSpawn(params: Readonly<{
   const forceSpawnPreflightOauthRefresh =
     credentialLifecycleDescriptor.spawnPreflightOauthRefresh.mode === 'force';
 
-  const resolvedBindings = await resolveCredentialBindings({
+  const resolvedBindings = params.admittedAuth?.resolvedBindings ?? await resolveCredentialBindings({
+    userInitiated: params.userInitiated === true,
     api: params.api,
     selections,
     accountUsageStore: params.accountUsageStore ?? null,
@@ -1638,65 +1823,17 @@ async function resolveConnectedServiceAuthForSpawnWithBindings(
   const { selections, clock, nowMs, resolvedBindings, forceSpawnPreflightOauthRefresh } = resolvedInput;
   params.signal?.throwIfAborted();
 
-  const resolvedCredentials = await resolveConnectedServiceCredentialsWithRevisions({
-      credentials: params.credentials,
-      api: params.api,
-      bindings: resolvedBindings.credentialBindings,
-    });
-  params.signal?.throwIfAborted();
-  const recordsByServiceId = new Map(Array.from(
-    resolvedCredentials,
-    ([serviceId, resolved]) => [serviceId, resolved.record],
-  ));
-  const credentialRevisionsByServiceId = new Map(Array.from(
-    resolvedCredentials,
-    ([serviceId, resolved]) => [serviceId, resolved.credentialRevision],
-  ));
-  const readServerCurrentCredential: ReadServerCurrentSpawnCredential = async (binding) => {
-    const resolved = (await resolveConnectedServiceCredentialsWithRevisions({
-      credentials: params.credentials,
-      api: params.api,
-      bindings: [binding],
-    })).get(binding.serviceId);
-    if (!resolved) throw new ConnectedServiceCredentialResolutionError(binding);
-    return { record: resolved.record, credentialRevision: resolved.credentialRevision };
-  };
-  const groupSelections = new Map(resolvedBindings.groupSelections);
-  const maxPreflightAttempts = resolveMaxSpawnMaterializationAttempts(groupSelections);
-  for (let attempt = 0; attempt < maxPreflightAttempts; attempt += 1) {
-    const credentialBindings = buildCurrentSpawnCredentialBindings({ selections, groupSelections });
-    try {
-      await assertCredentialHealthAllowsSpawn({
-        api: params.api,
-        credentialBindings,
-      });
-      params.signal?.throwIfAborted();
-      await applySpawnPreflightRefresh({
-        recordsByServiceId,
-        credentialRevisionsByServiceId,
-        credentialBindings,
-        refreshService: params.credentialRefreshService ?? null,
-        clock,
-        readServerCurrentCredential,
-        forceOauthRefresh: forceSpawnPreflightOauthRefresh,
-      });
-      break;
-    } catch (error) {
-      if (!(error instanceof ConnectedServiceSpawnCredentialRefreshError)) throw error;
-      if (attempt >= maxPreflightAttempts - 1) throw error;
-      const switched = await maybeSwitchGroupAfterSpawnPreflightRefreshFailure({
-        error,
-        groupSelections,
-        recordsByServiceId,
-        credentialRevisionsByServiceId,
-        credentials: params.credentials,
-        api: params.api,
-        ...(params.sessionId ? { sessionId: params.sessionId } : {}),
-        authGroupSwitchCoordinator: params.authGroupSwitchCoordinator ?? null,
-      });
-      if (!switched) throw error;
-    }
+  const admitted = params.admittedAuth ?? await preflightSpawn(params, resolvedInput);
+  const { recordsByServiceId, credentialRevisionsByServiceId, groupSelections, readServerCurrentCredential } = admitted;
+  if (params.admittedAuth) {
+    for (const record of recordsByServiceId.values()) assertSpawnCredentialHasNotExpired(record, clock());
   }
+  const validateGroupMutationCurrentness = createConnectedServiceGroupMutationCurrentnessValidator({
+    api: params.api,
+    credentials: params.credentials,
+  });
+  // A changed selection may be retried once without spending a member-fallback attempt.
+  let retriedSupersededSelection = false;
   const maxMaterializationAttempts = resolveMaxSpawnMaterializationAttempts(groupSelections);
   for (let attempt = 0; attempt < maxMaterializationAttempts; attempt += 1) {
     const selectionsByServiceId = buildSelectionsByServiceIdForSpawn({
@@ -1710,6 +1847,8 @@ async function resolveConnectedServiceAuthForSpawnWithBindings(
       groupSelections,
     });
 
+    type CurrentnessRefusal = Extract<Awaited<ReturnType<typeof validateGroupMutationCurrentness>>, { current: false }>;
+    const currentnessRefusals = new Map<ConnectedServiceId, CurrentnessRefusal>();
     try {
       const materialized = await materializeAndVerifyConnectedServiceAuthForSpawn({
         agentId: params.agentId,
@@ -1737,10 +1876,11 @@ async function resolveConnectedServiceAuthForSpawnWithBindings(
         sessionStateMode: params.sessionStateMode,
         signal: params.signal,
         onCleanup: params.onCleanup,
-        validateGroupMutationCurrentness: createConnectedServiceGroupMutationCurrentnessValidator({
-          api: params.api,
-          credentials: params.credentials,
-        }),
+        validateGroupMutationCurrentness: async input => {
+          const result = await validateGroupMutationCurrentness(input);
+          if (!result.current) currentnessRefusals.set(input.serviceId, result);
+          return result;
+        },
       });
       if (materialized === null) {
         if (params.sessionStateMode === 'existing') {
@@ -1751,13 +1891,40 @@ async function resolveConnectedServiceAuthForSpawnWithBindings(
       return {
         ...materialized,
         connectedServicesBindings,
-        runtimeAccountIdentitySelections: buildRuntimeAccountIdentitySelectionsForSpawn(selectionsByServiceId, groupSelections),
+        runtimeAccountIdentitySelections: buildRuntimeAccountIdentitySelectionsForSpawn(
+          buildSelectionsByServiceIdForSpawn({ selections, recordsByServiceId, credentialRevisionsByServiceId, groupSelections }),
+          groupSelections,
+        ),
       };
     } catch (error) {
-      if (!(error instanceof ConnectedServiceSpawnMaterializationError)) throw error;
+      if (error instanceof ConnectedServiceSpawnMaterializationError) {
+        const superseded = error.diagnostics.find(isAuthoritativeGroupTargetSupersededMaterializationDiagnostic);
+        if (superseded?.serviceId) {
+          const serviceId = superseded.serviceId;
+          const refusal = currentnessRefusals.get(serviceId);
+          const group = groupSelections.get(serviceId);
+          if (!retriedSupersededSelection && group && refusal?.authoritativeTarget && 'resolvedCredential' in refusal) {
+            const target = refusal.authoritativeTarget;
+            if (target.profileId !== group.activeProfileId) {
+              await assertCredentialHealthAllowsSpawn({ api: params.api, credentialBindings: [{ serviceId, profileId: target.profileId }] });
+            }
+            groupSelections.set(serviceId, { ...group, activeProfileId: target.profileId, generation: target.generation });
+            recordsByServiceId.set(serviceId, refusal.resolvedCredential.record);
+            credentialRevisionsByServiceId.set(serviceId, target.credentialRevision);
+            retriedSupersededSelection = true;
+            attempt -= 1;
+            continue;
+          }
+          throw new ConnectedServiceSpawnMaterializationError({
+            agentId: error.agentId,
+            diagnostics: error.diagnostics.map(diagnostic => diagnostic === superseded && refusal
+              ? { ...diagnostic, reason: refusal.reason }
+              : diagnostic),
+          });
+        }
+      }
       if (attempt >= maxMaterializationAttempts - 1) throw error;
-      const switched = await maybeSwitchGroupAfterSpawnMaterializationFailure({
-        error,
+      const switchContext = {
         groupSelections,
         recordsByServiceId,
         credentialRevisionsByServiceId,
@@ -1765,8 +1932,15 @@ async function resolveConnectedServiceAuthForSpawnWithBindings(
         api: params.api,
         ...(params.sessionId ? { sessionId: params.sessionId } : {}),
         authGroupSwitchCoordinator: params.authGroupSwitchCoordinator ?? null,
-        nowMs,
-      });
+      };
+      let switched: boolean;
+      if (error instanceof ConnectedServiceSpawnCredentialRefreshError) {
+        switched = await maybeSwitchGroupAfterSpawnPreflightRefreshFailure({ ...switchContext, error });
+      } else if (error instanceof ConnectedServiceSpawnMaterializationError) {
+        switched = await maybeSwitchGroupAfterSpawnMaterializationFailure({ ...switchContext, error, nowMs });
+      } else {
+        throw error;
+      }
       if (!switched) throw error;
       // The switch reselected the group's member and reloaded its credential. Group authority and the
       // current generation are not health permission: the newly current binding must pass the same
@@ -1801,6 +1975,7 @@ async function resolveConnectedServiceAuthForSpawnWithBindings(
 async function assertSpawnResumeReachable(params: Readonly<{
   agentId: CatalogAgentId;
   materializedEnv: Readonly<Record<string, string>>;
+  processEnv?: NodeJS.ProcessEnv;
   vendorResumeId: string | null;
   cwd: string | null;
   resumeReachabilityRequired: boolean;
@@ -1831,6 +2006,7 @@ async function assertSpawnResumeReachable(params: Readonly<{
   }
 
   const reachability = await verifySpawnResumeReachability({
+    processEnv: params.processEnv,
     agentId: params.agentId,
     vendorResumeId,
     cwd,

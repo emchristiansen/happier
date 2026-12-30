@@ -20,9 +20,23 @@ export type ProcessTreeTerminationResult = Readonly<{
  */
 export type ProcessTreeTerminationOptions = Readonly<{ graceMs?: number; processGroup?: 'owned' }>;
 
+type ChildProcessRoot = Readonly<{ pid?: number; exitCode?: number | null; signalCode?: NodeJS.Signals | null }>;
+type RetainedProcessRoot = Readonly<{ pid: number; processInstanceFingerprint: string }>;
+export type RetainedProcessDescendant =
+  | (RetainedProcessRoot & Readonly<{ ancestryUnverified?: true }>)
+  | Readonly<{ pid: number; processInstanceFingerprint: null; ancestryUnverified?: never }>;
+export type ProcessTreeRoot = ChildProcessRoot | RetainedProcessRoot;
+export type ProcessTreeOptions = Readonly<{
+  graceMs?: number;
+  readProcessInstanceFingerprint?: (pid: number) => string | null;
+  retainedDescendants?: readonly RetainedProcessDescendant[];
+  /** Store observed identities before signaling or returning failure. */
+  retainDescendants?: (descendants: readonly RetainedProcessDescendant[]) => Promise<boolean>;
+}>;
+
 export function killProcessTree(
-  proc: Readonly<{ pid?: number; exitCode?: number | null; signalCode?: NodeJS.Signals | null }>,
-  opts?: ProcessTreeTerminationOptions,
+  proc: ProcessTreeRoot,
+  opts?: ProcessTreeTerminationOptions & ProcessTreeOptions,
   enumerate?: () => Promise<ReadonlyArray<Readonly<{ pid: number; ppid: number }>>>,
 ): Promise<ProcessTreeTerminationResult>;
 

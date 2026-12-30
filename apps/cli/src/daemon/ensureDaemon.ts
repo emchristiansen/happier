@@ -1,5 +1,5 @@
 import { logger } from '@/ui/logger';
-import { readStartedByArg } from '@/cli/readStartedByArg';
+import type { StartedByArg } from '@/cli/readStartedByArg';
 
 import { isDaemonRunningCurrentlyInstalledHappyVersion } from '@/daemon/controlClient';
 import { evaluateCurrentDaemonOwner } from '@/daemon/ownership/evaluateCurrentDaemonOwner';
@@ -17,32 +17,6 @@ import {
   readDaemonStartWaitTimeoutMs,
 } from '@/daemon/startupWaitDefaults';
 
-export function shouldEnsureDaemonForInvocation(params: Readonly<{ args: string[] }>): boolean {
-  const args = Array.isArray(params.args) ? params.args : [];
-  if (args.includes('-h') || args.includes('--help')) return false;
-  if (args.includes('-v') || args.includes('--version')) return false;
-
-  const subcommand = args[0];
-  const nonSession = new Set([
-    'auth',
-    'doctor',
-    'daemon',
-    'notify',
-    'connect',
-    'logout',
-    'attach',
-    'capabilities',
-    'self',
-    'server',
-    'session',
-    'sessions',
-  ]);
-  if (subcommand && nonSession.has(subcommand)) return false;
-
-  // Default invocation (no explicit subcommand) starts a session.
-  return true;
-}
-
 export function shouldAutoStartDaemonAfterAuth(
   params: Readonly<{
     env: NodeJS.ProcessEnv;
@@ -58,20 +32,19 @@ export function shouldAutoStartDaemonAfterAuth(
   return raw === '1' || raw === 'true' || raw === 'yes' || raw === 'y';
 }
 
-export function applyDaemonAutostartEnvForInvocation(params: Readonly<{
-  args: string[];
+export function applyDaemonAutostartEnvForSession(params: Readonly<{
+  startedBy: StartedByArg;
   env: NodeJS.ProcessEnv;
   autostartInInteractiveTerminal?: boolean;
 }>): void {
-  const startedBy = readStartedByArg(params.args);
+  const { startedBy } = params;
   const current = (params.env.HAPPIER_SESSION_AUTOSTART_DAEMON ?? '').toString().trim();
   if (!current && params.autostartInInteractiveTerminal === false
     && startedBy.value !== 'daemon' && !(startedBy.present && startedBy.value === null)
     && process.stdin.isTTY && process.stdout.isTTY) {
     params.env.HAPPIER_SESSION_AUTOSTART_DAEMON = '0';
   }
-  if (!shouldEnsureDaemonForInvocation({ args: params.args })) return;
-  if (readStartedByArg(params.args).value === 'daemon') return;
+  if (startedBy.value === 'daemon') return;
   if ((params.env.HAPPIER_SESSION_AUTOSTART_DAEMON ?? '').toString().trim().length > 0) return;
   params.env.HAPPIER_SESSION_AUTOSTART_DAEMON = '1';
 }
@@ -86,9 +59,9 @@ export async function ensureDaemonRunningForSessionCommand(): Promise<void> {
       intent: 'session-autostart',
       owner: ownership.owner,
     });
-    console.log(message.title);
+    logger.commandWarning(message.title);
     for (const line of message.lines) {
-      console.log(`  ${line}`);
+      logger.commandWarning(`  ${line}`);
     }
     return;
   }
@@ -109,9 +82,9 @@ export async function ensureDaemonRunningForSessionCommand(): Promise<void> {
         action: 'session-autostart',
         services: startupServiceConflict.services,
       });
-      console.log(message.title);
+      logger.commandWarning(message.title);
       for (const line of message.lines) {
-        console.log(line.startsWith('  ') ? line : `  ${line}`);
+        logger.commandWarning(line.startsWith('  ') ? line : `  ${line}`);
       }
       return;
     }

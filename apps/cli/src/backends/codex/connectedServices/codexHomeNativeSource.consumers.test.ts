@@ -27,7 +27,10 @@ const transport = vi.hoisted(() => ({ launches: [] as NodeJS.ProcessEnv[] }));
 vi.mock('../appServer/client/withCodexAppServerClient', () => ({
   withCodexAppServerClient: async (params: { processEnv: NodeJS.ProcessEnv; run: (client: unknown) => Promise<unknown> }) => {
     transport.launches.push(params.processEnv);
-    return await params.run({ request: async () => ({ data: [], nextCursor: null }) });
+    return await params.run({
+      request: async () => ({ data: [], nextCursor: null }),
+      readRuntimeSqliteHome: async () => params.processEnv.CODEX_SQLITE_HOME ?? params.processEnv.CODEX_HOME,
+    });
   },
 }));
 
@@ -134,8 +137,9 @@ describe('Codex connected-service home consumers keep the producer-chosen SQLite
     });
 
     for (const stateMode of ['shared', 'isolated', 'shared'] as const) {
-      transport.launches.length = 0;
       const produced = await f.produce(source, settings(stateMode));
+      // Producer-side native config discovery may launch its own app server.
+      transport.launches.length = 0;
       const expectedSqlite = stateMode === 'shared' ? source.CODEX_SQLITE_HOME : f.home;
       expect(produced?.env.CODEX_SQLITE_HOME).toBe(expectedSqlite);
       expect(await readConnectedServiceStateSharingManifest(f.home)).toMatchObject({

@@ -3,6 +3,7 @@ import { connect, type Socket } from 'node:net';
 import { once } from 'node:events';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
 
 import { describe, expect, it } from 'vitest';
 
@@ -28,6 +29,28 @@ function closeServer(server: ReturnType<typeof createServer>): Promise<void> {
 }
 
 describe('startConnectedServiceRecoveryProxy', () => {
+  it('forwards a compressed answer as one well-formed response', async () => {
+    const body = JSON.stringify({ groups: 'x'.repeat(4_000) });
+    const target = createServer((_req, res) => {
+      const bytes = gzipSync(body);
+      res.writeHead(200, { 'content-type': 'application/json', 'content-encoding': 'gzip', 'content-length': bytes.length });
+      res.end(bytes);
+    });
+    await listen(target);
+    const address = target.address();
+    if (!address || typeof address !== 'object') throw new Error('target server did not bind');
+    const proxy = await startConnectedServiceRecoveryProxy({
+      targetBaseUrl: `http://127.0.0.1:${address.port}`, serviceId: 'openai-codex', groupId: 'group',
+    });
+    try {
+      const response = await fetch(`${proxy.baseUrl}/v2/account/settings`);
+      expect(await response.text()).toBe(body);
+    } finally {
+      await proxy.stop();
+      await closeServer(target);
+    }
+  });
+
   it('stops and closes both sides of upgraded proxy sockets', async () => {
     const targetSockets = new Set<Socket>();
     const target = createServer((_req, res) => {

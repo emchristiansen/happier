@@ -103,11 +103,9 @@ function createSessionFixture(): Readonly<{
       sessionId: 'happy-session-id',
       getMetadataSnapshot: () => metadata,
       sendClaudeSessionMessage: vi.fn(),
-      sendClaudeSessionMessageCommittedExact: vi.fn(async () => {}),
-      sendClaudeSessionMessageCommitted: vi.fn(async () => ({
-        persisted: true,
-        delivered: true,
-      })),
+      enqueueClaudeTranscriptMessages: vi.fn(async () => {}),
+      enqueueSessionEvent: vi.fn(async () => {}),
+      sendRecoveredClaudeTranscriptMessages: vi.fn(async () => true),
       sendSessionEvent: vi.fn((event: unknown, id?: string) => {
         sessionEventCalls.push({ event, id });
       }),
@@ -172,7 +170,7 @@ describe('createClaudeSessionTranscriptProjector compaction events', () => {
     expect(fixture.getSessionEventCalls()).toEqual([]);
   });
 
-  it('derives replayed compact_boundary lifecycle identity from the raw boundary evidence', async () => {
+  it('admits live compaction notices with the same boundary identity after a restart', async () => {
     const firstBoundary = {
       type: 'system',
       subtype: 'compact_boundary',
@@ -203,22 +201,24 @@ describe('createClaudeSessionTranscriptProjector compaction events', () => {
     });
     await replayProjector.observe(replayedBoundary);
 
-    const firstEvents = (firstFixture.session.client.sendSessionEvent as unknown as ReturnType<typeof vi.fn>)
+    const firstEvents = vi.mocked(firstFixture.session.client.enqueueSessionEvent!)
       .mock.calls.map((call) => call[0]);
-    const replayEvents = (replayFixture.session.client.sendSessionEvent as unknown as ReturnType<typeof vi.fn>)
+    const replayEvents = vi.mocked(replayFixture.session.client.enqueueSessionEvent!)
       .mock.calls.map((call) => call[0]);
 
+    expect(firstFixture.getSessionEventCalls()).toEqual([]);
     expect(firstEvents).toHaveLength(2);
     expect(replayEvents).toHaveLength(1);
+    const boundaryId = 'claude:context-compaction:boundary:session:sess_replayed_compaction:uuid:e11e1611-a694-4a9d-9ebc-8e7d882fff91:timestamp:2026-07-07T14%3A56%3A33.493Z';
     expect(firstEvents[1]).toMatchObject({
       type: 'context-compaction',
       phase: 'completed',
-      providerEventId: 'claude:context-compaction:boundary:session:sess_replayed_compaction:uuid:e11e1611-a694-4a9d-9ebc-8e7d882fff91:timestamp:2026-07-07T14%3A56%3A33.493Z',
-      lifecycleId: 'claude:context-compaction:boundary:session:sess_replayed_compaction:uuid:e11e1611-a694-4a9d-9ebc-8e7d882fff91:timestamp:2026-07-07T14%3A56%3A33.493Z',
+      providerEventId: boundaryId,
+      lifecycleId: boundaryId,
     });
     expect(replayEvents[0]).toMatchObject({
-      providerEventId: firstEvents[1]?.providerEventId,
-      lifecycleId: firstEvents[1]?.lifecycleId,
+      providerEventId: boundaryId,
+      lifecycleId: boundaryId,
     });
   });
 });
@@ -230,7 +230,7 @@ describe('createClaudeSessionTranscriptProjector model adoption', () => {
     const acknowledgement = new Promise<void>((resolve) => {
       acknowledge = resolve;
     });
-    vi.mocked(fixture.session.client.sendClaudeSessionMessageCommittedExact!).mockReturnValueOnce(acknowledgement);
+    vi.mocked(fixture.session.client.enqueueClaudeTranscriptMessages!).mockReturnValueOnce(acknowledgement);
     const projector = createClaudeSessionTranscriptProjector({
       session: fixture.session,
       logPrefix: '[test]',
@@ -245,7 +245,7 @@ describe('createClaudeSessionTranscriptProjector model adoption', () => {
     });
 
     await Promise.resolve();
-    expect(fixture.session.client.sendClaudeSessionMessageCommittedExact).toHaveBeenCalledTimes(1);
+    expect(fixture.session.client.enqueueClaudeTranscriptMessages).toHaveBeenCalledTimes(1);
     expect(fixture.session.client.sendClaudeSessionMessage).not.toHaveBeenCalled();
     expect(settled).toBe(false);
 
@@ -260,7 +260,7 @@ describe('createClaudeSessionTranscriptProjector model adoption', () => {
     const firstAcknowledgement = new Promise<void>((resolve) => {
       acknowledgeFirst = resolve;
     });
-    vi.mocked(fixture.session.client.sendClaudeSessionMessageCommittedExact!)
+    vi.mocked(fixture.session.client.enqueueClaudeTranscriptMessages!)
       .mockReturnValueOnce(firstAcknowledgement);
     const projector = createClaudeSessionTranscriptProjector({
       session: fixture.session,
@@ -277,11 +277,11 @@ describe('createClaudeSessionTranscriptProjector model adoption', () => {
     }));
 
     await Promise.resolve();
-    expect(fixture.session.client.sendClaudeSessionMessageCommittedExact).toHaveBeenCalledTimes(1);
+    expect(fixture.session.client.enqueueClaudeTranscriptMessages).toHaveBeenCalledTimes(1);
 
     acknowledgeFirst();
     await Promise.all([first, second]);
-    expect(fixture.session.client.sendClaudeSessionMessageCommittedExact).toHaveBeenCalledTimes(2);
+    expect(fixture.session.client.enqueueClaudeTranscriptMessages).toHaveBeenCalledTimes(2);
   });
 
   it('durably projects historical rows without adopting stale live runtime state', async () => {
@@ -298,16 +298,11 @@ describe('createClaudeSessionTranscriptProjector model adoption', () => {
       timestamp,
     });
 
-    await projector.observeCommitted(historicalRow);
+    await projector.prepareCommitted([historicalRow])();
 
-    expect(fixture.session.client.sendClaudeSessionMessageCommitted).toHaveBeenCalledWith(
-      historicalRow,
-      {
-        createdAt: Date.parse(timestamp),
-        updatedAt: Date.parse(timestamp),
-        provenance: { kind: 'non_dependent', source: 'history' },
-      },
-    );
+    expect(fixture.session.client.sendRecoveredClaudeTranscriptMessages).toHaveBeenCalledWith([
+      { message: historicalRow, observedAt: Date.parse(timestamp) },
+    ]);
     expect(fixture.getMetadata().sessionModelsV1).toBeUndefined();
     expect(fixture.getUpdateMetadataCallCount()).toBe(0);
     expect(fixture.getSessionEventCalls()).toEqual([]);
@@ -320,12 +315,12 @@ describe('createClaudeSessionTranscriptProjector model adoption', () => {
       logPrefix: '[test]',
     });
 
-    await projector.observeCommitted(buildAssistantRow({
+    await projector.prepareCommitted([buildAssistantRow({
       uuid: 'historical-assistant-without-timestamp',
       model: 'claude-stale-model',
-    }));
+    })])();
 
-    expect(fixture.session.client.sendClaudeSessionMessageCommitted).not.toHaveBeenCalled();
+    expect(fixture.session.client.sendRecoveredClaudeTranscriptMessages).not.toHaveBeenCalled();
   });
 
   it('does not fabricate a durable identity for historical rows without a provider id', async () => {
@@ -335,30 +330,30 @@ describe('createClaudeSessionTranscriptProjector model adoption', () => {
       logPrefix: '[test]',
     });
 
-    await projector.observeCommitted({
+    await projector.prepareCommitted([{
       type: 'progress',
       timestamp: '2026-08-04T10:11:12.345Z',
       status: 'running',
-    } as RawJSONLines);
+    } as RawJSONLines])();
 
-    expect(fixture.session.client.sendClaudeSessionMessageCommitted).not.toHaveBeenCalled();
+    expect(fixture.session.client.sendRecoveredClaudeTranscriptMessages).not.toHaveBeenCalled();
   });
 
-  it('releases file replay after durable local custody even when server delivery is still pending', async () => {
+  it('retries the prepared batch when local custody is unavailable', async () => {
     const fixture = createSessionFixture();
-    vi.mocked(fixture.session.client.sendClaudeSessionMessageCommitted!).mockResolvedValueOnce({
-      persisted: true,
-      delivered: false,
-    });
+    const admit = vi.mocked(fixture.session.client.sendRecoveredClaudeTranscriptMessages!);
+    admit.mockResolvedValueOnce(false);
     const projector = createClaudeSessionTranscriptProjector({
       session: fixture.session,
       logPrefix: '[test]',
     });
-
-    await expect(projector.observeCommitted(buildAssistantRow({
+    const admission = projector.prepareCommitted([buildAssistantRow({
       uuid: 'historical-assistant-awaiting-delivery',
       timestamp: '2026-08-04T10:11:12.345Z',
-    }))).resolves.toBeUndefined();
+    })]);
+    await expect(admission()).rejects.toThrow('durable custody');
+    await expect(admission()).resolves.toBeUndefined();
+    expect(admit.mock.calls[0]).toEqual(admit.mock.calls[1]);
   });
 
   it('adopts the effective model from non-sidechain assistant transcript rows into session models metadata', async () => {

@@ -36,6 +36,7 @@ import type {
 import type { EphemeralSendResult } from './ephemeralSendOutcome';
 import type { RuntimeActivitySnapshotTail } from './mutations/createSessionMutationOutbox';
 import type { SessionPermissionRpcRouter } from '@/agent/permissions/sessionPermissionRpcRouter';
+import type { StreamedTranscriptWriterSession } from './streamedTranscriptWriter';
 
 export type MaterializeNextPendingResult =
   | {
@@ -99,6 +100,9 @@ export type BoundCodexSteerDelivery = Readonly<{
   isCurrentRegistration: () => boolean;
 }>;
 
+export type RecoveredClaudeTranscriptMessage = Readonly<{ message: RawJSONLines; observedAt: number }>;
+export type ClaudeTranscriptObservation = Readonly<{ message: RawJSONLines; meta?: Record<string, unknown> }>;
+
 export interface SessionClientPort {
   sessionId: string;
   updateAgentStateRequestSettlement(updater: (state: AgentState) => AgentState): Promise<void>;
@@ -111,21 +115,16 @@ export interface SessionClientPort {
   hasRuntimeTerminationStarted?(): boolean;
 
   sendSessionEvent(event: SessionEventMessage, id?: string): void;
+  /** Admits a transcript notice in observation order. The journal owns relay delivery. */
+  enqueueSessionEvent?(event: SessionEventMessage, id?: string): Promise<void>;
+  /** Commits on the same lane as transcript rows and settles once the relay acknowledges it. */
+  sendSessionEventCommitted?(event: SessionEventMessage, opts: { localId: string }): Promise<unknown>;
   sendClaudeSessionMessage(message: RawJSONLines, meta?: Record<string, unknown>): void;
-  sendClaudeSessionMessageCommittedExact?(
-    message: RawJSONLines,
-    meta?: Record<string, unknown>,
-  ): Promise<void>;
-  sendClaudeSessionMessageCommitted?(
-    message: RawJSONLines,
-    opts: Readonly<{
-      createdAt: number;
-      updatedAt?: number;
-      provenance: SessionTranscriptObservationProvenanceV1;
-      meta?: Record<string, unknown>;
-    }>,
-  ): Promise<Readonly<{ persisted: boolean; delivered: boolean }>>;
-  recordClaudeJsonlMessageConsumed?(message: RawJSONLines, meta?: Record<string, unknown>): void;
+  /** Admits a ready group in observation order. Relay delivery can continue after this resolves. */
+  enqueueClaudeTranscriptMessages?(observations: readonly ClaudeTranscriptObservation[]): Promise<void>;
+  /** Waits for durable local admission. Delivery can continue after this resolves. */
+  sendRecoveredClaudeTranscriptMessages?(messages: readonly RecoveredClaudeTranscriptMessage[]): Promise<boolean>;
+  recordClaudeJsonlMessageConsumed?(identity: import('@/backends/claude/utils/claudeJsonlMessageKey').ClaudeJsonlMessageIdentity, meta?: Record<string, unknown>): void;
   setSessionRuntimeControls?(controls: SessionRuntimeControls | null): void;
   registerSessionRuntimeControls?(controls: Partial<SessionRuntimeControls> | null): () => void;
   wakePendingMaterialization?(): void;
@@ -136,6 +135,7 @@ export interface SessionClientPort {
   fetchCommittedTranscriptIdentitySnapshot?(): Promise<import('./transcriptQueries').CommittedTranscriptIdentitySnapshot>;
   sendAgentMessage(provider: ACPProvider, body: ACPMessageData, opts?: { localId?: string; meta?: Record<string, unknown> }): void;
   sendAgentMessageCommitted(provider: ACPProvider, body: ACPMessageData, opts: { localId: string; meta?: Record<string, unknown>; provenance?: SessionTranscriptObservationProvenanceV1 }): Promise<void>;
+  enqueueAgentMessageCommitted?: StreamedTranscriptWriterSession['enqueueAgentMessageCommitted'];
   sendAgentMessageEphemeral?(
     provider: ACPProvider,
     body: ACPMessageData,
@@ -152,7 +152,7 @@ export interface SessionClientPort {
   updateAgentState(updater: (state: AgentState) => AgentState, options?: AgentStateWriteOptions): void | Promise<void>;
   /** Phase-5 transport seam; absent until a client owns a real journal-backed snapshot handle. */
   getRuntimeActivitySnapshotPublisher?(): SessionRuntimeActivitySnapshotPublisher | null;
-  readRuntimeActivitySnapshotTail?(): RuntimeActivitySnapshotTail;
+  readRuntimeActivitySnapshotTail?(): RuntimeActivitySnapshotTail | undefined;
   waitForRuntimeActivitySnapshotTailChange?(sequence: number, signal?: AbortSignal): Promise<boolean>;
   upsertSessionSystemRecord?(request: SessionSystemRecordUpsertRequest): Promise<void>;
   fetchSessionSystemRecord?(params: Readonly<{

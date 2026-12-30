@@ -228,7 +228,7 @@ describe("session publisher presence on SQLite", () => {
         await expect(materializeNextPendingMessageForCurrentPublisher({
             actorUserId: seeded.binding.accountId,
             sessionId: seeded.binding.sessionId,
-            trustedPublisherFence: { ...seeded.binding, committedFence: registered.committedFence },
+            trustedPublisherFence: { ...seeded.binding, publisherGeneration: registered.publisherGeneration },
             deliveryTiming: "after_foreground_ready",
             foregroundState: "ready",
         })).resolves.toMatchObject({ ok: true, didMaterialize: true, message: { localId: rows[2].localId, providerAction: "send" } });

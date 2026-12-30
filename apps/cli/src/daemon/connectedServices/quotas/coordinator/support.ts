@@ -1,5 +1,4 @@
 import {
-  ConnectedServiceIdSchema,
   isConnectedServiceCredentialHealthStatusUsable,
   type ConnectedServiceAuthGroupRuntimeStatePatchRequestV1,
   type ConnectedServiceAuthGroupV1,
@@ -14,19 +13,20 @@ import {
   type ConnectedServiceCredentialRevisionV1,
   type ConnectedServiceId,
   type ConnectedServiceUsageSourceV1,
-  type ProviderAccountUsageRecordKeyV1,
   type ProviderAccountUsageSnapshotV1,
   type ConnectedServiceQuotaRecoveryCreditConsumeReceiptV1,
   type ConnectedServiceQuotaSnapshotV1,
 } from '@happier-dev/protocol';
 
 import type { Credentials } from '@/persistence';
+import type { ApiClient } from '@/api/api';
 import { readConnectedServiceCredentialOrganizationId } from '../../descriptors/connectedAccountDescriptors';
 import {
   invalidateConnectedServiceAccountMode,
   resolveConnectedServiceAccountMode,
   type ConnectedServiceAccountMode,
 } from '@/cloud/connectedServices/resolveConnectedServiceAccountMode';
+import type { ProviderAccountUsageApi } from '../../accountUsage/persistence';
 import {
   createKeyedBackoffTracker,
 } from '@/api/connection/scheduling';
@@ -38,10 +38,6 @@ import {
   type DaemonServerWorkScheduler,
 } from '@/daemon/serverWork';
 
-import {
-  readConnectedServiceChildSelectionsFromEnv,
-  type ConnectedServiceChildSelection,
-} from '../../connectedServiceChildEnvironment';
 import { ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore } from '../../accountGroups/quotas/ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore';
 import {
   normalizeConnectedServiceAuthGroupPolicy,
@@ -104,6 +100,7 @@ import { evaluateConnectedServiceSwitchApplyPolicy } from '../../accountGroups/s
 import {
   ConnectedServiceRuntimeRegistry,
   type ConnectedServiceRuntimeQuotaTarget,
+  type ConnectedServiceRuntimeTarget,
 } from '../../runtimeRegistry/registry';
 import type { ProviderAccountUsageStore } from '../../accountUsage/store';
 import type { ProviderAccountUsagePersistenceScheduler } from '../../accountUsage/persistence';
@@ -129,7 +126,7 @@ export type ConnectedServicesBindingsV1Like = Readonly<{
   bindingsByServiceId?: Record<string, unknown>;
 }>;
 
-export type QuotaApi = Readonly<{
+export type QuotaApi = Partial<Pick<ApiClient, 'listProviderAccountUsageRefreshRequests'>> & Readonly<{
   getAccountEncryptionMode?: () => Promise<ConnectedServiceAccountMode>;
   getAccountEncryptionModeUncached?: (options?: Readonly<{ signal?: AbortSignal }>) => Promise<ConnectedServiceAccountMode>;
   getConnectedServiceQuotaSnapshotSealed: (args: Readonly<{ serviceId: ConnectedServiceId; profileId: string; signal?: AbortSignal }>) => Promise<
@@ -173,7 +170,7 @@ export type QuotaApi = Readonly<{
         content: Readonly<{ t: 'plain'; v: ConnectedServiceCredentialRecordV1 }>;
       }>
   >;
-  listConnectedServiceProfiles?: (args: Readonly<{ serviceId: ConnectedServiceId }>) => Promise<
+  listConnectedServiceProfiles?: (args: Readonly<Parameters<ApiClient['listConnectedServiceProfiles']>[0]>) => Promise<
     Readonly<{
       serviceId: ConnectedServiceId;
       profiles: ReadonlyArray<
@@ -184,19 +181,8 @@ export type QuotaApi = Readonly<{
       >;
     }>
   >;
-  registerProviderAccountUsageSnapshotSealed?: (args: Readonly<{
-    recordId: string;
-    recordKey: ProviderAccountUsageRecordKeyV1;
-    source?: ConnectedServiceUsageSourceV1;
-    sealed: Readonly<{ format: 'account_scoped_v1'; ciphertext: string }>;
-    metadata: Readonly<{ fetchedAt: number; staleAfterMs: number; status: 'ok' | 'unavailable' | 'estimated' | 'error'; materialFingerprint?: string; refreshErrorAt?: number }>;
-  }>) => Promise<void>;
-  registerProviderAccountUsageSnapshotPlain?: (args: Readonly<{
-    recordId: string;
-    source?: ConnectedServiceUsageSourceV1;
-    content: Readonly<{ t: 'plain'; v: ProviderAccountUsageSnapshotV1 }>;
-    metadata: Readonly<{ fetchedAt: number; staleAfterMs: number; status: 'ok' | 'unavailable' | 'estimated' | 'error'; materialFingerprint?: string }>;
-  }>) => Promise<void>;
+  registerProviderAccountUsageSnapshotSealed?: ProviderAccountUsageApi['registerProviderAccountUsageSnapshotSealed'];
+  registerProviderAccountUsageSnapshotPlain?: ProviderAccountUsageApi['registerProviderAccountUsageSnapshotPlain'];
   acquireConnectedServiceRefreshLease?: (args: Readonly<{
     serviceId: ConnectedServiceId;
     profileId: string;
@@ -210,12 +196,14 @@ export type QuotaApi = Readonly<{
     profileId: string;
     health: ConnectedServiceCredentialHealthV1;
     expectedCredentialRevision?: string;
+    signal?: AbortSignal;
   }>) => Promise<unknown>;
   getConnectedServiceAuthGroup?: (args: Readonly<{
     serviceId: ConnectedServiceId;
     groupId: string;
     signal?: AbortSignal;
   }>) => Promise<ConnectedServiceAuthGroupV1 | null>;
+  listConnectedServiceAuthGroups?: (args: Readonly<{ serviceId: ConnectedServiceId }>) => Promise<readonly ConnectedServiceAuthGroupV1[]>;
   updateConnectedServiceAuthGroupRuntimeState?: (args: Readonly<{
     serviceId: ConnectedServiceId;
     groupId: string;
@@ -234,11 +222,15 @@ export type ResolvedQuotaCredential = Readonly<{
   storageMode: ResolvedQuotaStorageMode;
   record: ConnectedServiceCredentialRecordV1 | null;
   credentialRevision: ConnectedServiceCredentialRevisionV1 | null;
+  reauthRequired?: boolean;
+  reauthCredentialRevision?: ConnectedServiceCredentialRevisionV1 | null;
+  reauthFallbackRecord?: ConnectedServiceCredentialRecordV1 | null;
 }>;
 export type ResolvedExistingQuotaSnapshot = Readonly<{
   storageMode: ResolvedQuotaStorageMode;
   existing: ExistingQuotaSnapshotResponse;
   credential?: ResolvedQuotaCredential;
+  manualRefreshRequestedAt?: number;
   preopenedSnapshot?: ConnectedServiceQuotaSnapshotV1;
   verifiedCredentialFingerprint?: string | null;
 }>;
@@ -389,6 +381,7 @@ export type ConnectedServiceQuotaCoordinatorDiagnostic = Readonly<{
   selectedRemainingPercent?: number | null;
   targetCount?: number;
   completedTargetCount?: number;
+  successfulTargetCount?: number;
   incompleteProfileIds?: ReadonlyArray<string>;
   allowedTargetCount?: number;
   durationMs?: number;
@@ -493,64 +486,17 @@ export type ConnectedServiceQuotaSoftSwitchPolicyGuard = (
   }>,
 ) => SoftSwitchPolicyGuardResult | Promise<SoftSwitchPolicyGuardResult>;
 
-export function buildResolvedSelectionProfilesByServiceId(
-  env: Pick<NodeJS.ProcessEnv, string> | undefined,
-): ReadonlyMap<ConnectedServiceId, ConnectedServiceChildSelection> {
-  const selections = env ? readConnectedServiceChildSelectionsFromEnv(env) : [];
-  return new Map(selections.map((selection) => [selection.serviceId, selection]));
-}
-
-export function resolveProfileIdFromSelection(input: Readonly<{
-  binding: Record<string, unknown>;
-  serviceId: ConnectedServiceId;
-  selectionsByServiceId: ReadonlyMap<ConnectedServiceId, ConnectedServiceChildSelection>;
-}>): string {
-  const selection = input.selectionsByServiceId.get(input.serviceId);
-  const explicitProfileId = typeof input.binding.profileId === 'string' ? String(input.binding.profileId).trim() : '';
-  const groupId = typeof input.binding.groupId === 'string' ? String(input.binding.groupId).trim() : '';
-  if (groupId) {
-    if (!selection || selection.kind !== 'group') return explicitProfileId;
-    if (selection.groupId !== groupId) return explicitProfileId;
-    return selection.activeProfileId;
-  }
-
-  if (explicitProfileId) return explicitProfileId;
-  if (!selection || selection.kind !== 'profile') return '';
-  return selection.profileId;
-}
-
 export function extractActiveBindings(
-  raw: ConnectedServicesBindingsV1Like,
-  connectedServiceSelectionsEnv?: Pick<NodeJS.ProcessEnv, string>,
+  target: Pick<ConnectedServiceRuntimeTarget, 'activeBindings'>,
 ): ActiveConnectedServiceBinding[] {
-  const out: ActiveConnectedServiceBinding[] = [];
-  const selectionsByServiceId = buildResolvedSelectionProfilesByServiceId(connectedServiceSelectionsEnv);
-  const bindings = raw?.bindingsByServiceId ?? {};
-  for (const [serviceId, binding] of Object.entries(bindings)) {
-    const parsedServiceId = ConnectedServiceIdSchema.safeParse(serviceId);
-    if (!parsedServiceId.success) continue;
-    const bindingObj = binding && typeof binding === 'object' ? (binding as Record<string, unknown>) : null;
-    const source = typeof bindingObj?.source === 'string' ? String(bindingObj.source) : '';
-    if (source !== 'connected') continue;
-    if (!bindingObj) continue;
-    const profileId = resolveProfileIdFromSelection({
-      binding: bindingObj,
-      serviceId: parsedServiceId.data,
-      selectionsByServiceId,
-    });
-    if (!profileId.trim()) continue;
-    const selection = selectionsByServiceId.get(parsedServiceId.data);
-    const groupId = selection?.kind === 'group' && selection.activeProfileId === profileId
-      ? selection.groupId.trim()
-      : '';
-    out.push({
-      serviceId: parsedServiceId.data,
-      profileId,
-      ...(groupId ? { groupId } : {}),
-      ...(selection?.kind === 'group' && groupId ? { groupGeneration: selection.generation } : {}),
-    });
-  }
-  return out;
+  // The registry owns effective bindings, including provider observations that invalidate
+  // a previously applied generation. Re-parsing launch selections would resurrect it.
+  return target.activeBindings.map((binding) => ({
+    serviceId: binding.serviceId,
+    profileId: binding.profileId,
+    ...(binding.groupId ? { groupId: binding.groupId } : {}),
+    groupGeneration: binding.generation,
+  }));
 }
 
 export function activeBindingMatchesRuntimeIdentity(
@@ -637,7 +583,10 @@ export function deriveQuotaSnapshotStatus(snapshot: ConnectedServiceQuotaSnapsho
 export type FailureState = Readonly<{
   consecutiveFailures: number;
   nextAllowedAt: number;
+  /** Background polling stopped at the backoff cap; resumes on the account's next use or a forced refresh. */
+  suspended?: true;
   inconclusiveRefreshProbeCount?: number;
+  awaitingQuotaAfterCredentialRefresh?: true;
 }>;
 
 export type CredentialRefreshReason = 'near_expiry' | 'auth_failure' | 'provider_context';
@@ -646,12 +595,14 @@ export type RefreshConnectedServiceCredentialForQuota = (input: Readonly<{
   profileId: string;
   force: boolean;
   reason: CredentialRefreshReason;
+  bypassRetryBackoff?: boolean;
+  expectedCredentialRevision?: ConnectedServiceCredentialRevisionV1;
 }>) => Promise<ConnectedServiceQuotaCredentialRefreshOutcome | null>;
 
 export type AccountUsageStoreForQuotaPolicy = Pick<
   ProviderAccountUsageStore,
   'recordSnapshot' | 'resolveRecordId' | 'retainSourcesForProfile'
-> & AccountUsageStoreForAuthGroupSwitchState;
+> & Partial<Pick<ProviderAccountUsageStore, 'listSnapshots'>> & AccountUsageStoreForAuthGroupSwitchState;
 
 export const QUOTA_AUTH_FAILURE_REAUTH_CONSECUTIVE_FAILURES = 5;
 /**
@@ -706,13 +657,14 @@ export function isTerminalQuotaAuthFailure(error: unknown): boolean {
 
 export function shouldProbeCredentialRefreshForQuotaFailure(
   error: unknown,
-  options: Readonly<{ consecutiveFailures: number }>,
+  options: Readonly<{ consecutiveFailures: number; credentialExpired?: boolean }>,
 ): boolean {
   const record = isRecord(error) ? error : null;
   if (!record) return false;
   if (record.reconnectRequired === true) return true;
   if (record.status === 403) return true;
   if (record.status === 401 || record.quotaFetchErrorCode === 'auth_failure') {
+    if (options.credentialExpired === true) return true;
     return options.consecutiveFailures >= QUOTA_AUTH_FAILURE_REAUTH_CONSECUTIVE_FAILURES;
   }
   return false;

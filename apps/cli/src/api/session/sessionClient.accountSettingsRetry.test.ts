@@ -300,7 +300,8 @@ describe('ApiSessionClient account settings retry', () => {
       await vi.advanceTimersByTimeAsync(119_999);
       expect(settingsRequests).toHaveBeenCalledTimes(1);
       await vi.advanceTimersByTimeAsync(1);
-      await vi.waitFor(() => expect(settingsRequests).toHaveBeenCalledTimes(3));
+      // The HTTP retry clock and real credential reads both advance before convergence.
+      await vi.waitFor(() => expect(settingsRequests).toHaveBeenCalledTimes(3), { timeout: 60_000 });
       await expect(wait).resolves.toBe(true);
       expect(settingsRequests).toHaveBeenCalledTimes(3);
       expect(snapshots.getActiveAccountSettingsSnapshot()?.settingsVersion).toBe(9);

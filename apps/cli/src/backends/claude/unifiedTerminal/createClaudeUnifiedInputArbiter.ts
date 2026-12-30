@@ -1,4 +1,4 @@
-import { resolveTerminalInjectionReadiness } from '@/agent/runtime/terminal/injection/arbiter';
+import { resolveTerminalInjectionReadiness, TERMINAL_INPUT_BUSY_TURN_FALLBACK_WAKE_MS } from '@/agent/runtime/terminal/injection/arbiter';
 import type { TerminalInputInjectionResult, TerminalLifecycleObservation, TerminalTurnState } from '@/agent/runtime/terminal/_types';
 import { isNonSteerablePromptPayload, parseSpecialCommand } from '@/cli/parsers/specialCommands';
 import { logger } from '@/ui/logger';
@@ -29,13 +29,14 @@ type PendingProviderAcceptance<Mode> = Readonly<{
   acceptance: ClaudeUnifiedPromptAcceptance;
 }>;
 
+const PENDING_DELIVERY_NOTICE_MS = 120_000;
 const DEFAULT_INJECTION_RETRY_LIMIT = 3;
 const DEFAULT_INJECTION_RETRY_BASE_DELAY_MS = 250;
 // A pending-queue prompt deferred while the turn is running is normally redrained
 // by the turn-end lifecycle hook. This bounded fallback wake re-evaluates the
 // deferral even if that hook never arrives, so the prompt cannot starve forever.
 // It re-defers (no mid-turn injection) while the turn is still running.
-const DEFAULT_BUSY_TURN_FALLBACK_WAKE_MS = 15_000;
+const DEFAULT_BUSY_TURN_FALLBACK_WAKE_MS = TERMINAL_INPUT_BUSY_TURN_FALLBACK_WAKE_MS;
 // A 'running' turn state can be STALE: after a respawn, replayed transcript rows mark the
 // turn running but no live provider turn exists, so turn-end evidence never arrives and a
 // deferred ui_pending prompt starves forever (incident cmq7pyqkj, L1). When NO provider
@@ -80,6 +81,7 @@ export function createClaudeUnifiedInputArbiter<Mode = unknown>(opts: Readonly<{
   onProviderAcceptancePending?: ClaudeUnifiedPromptProviderAcceptancePendingHandler<Mode> | undefined;
   onPromptInjected?: ClaudeUnifiedPromptInjectedHandler<Mode> | undefined;
   onPromptAccepted?: ClaudeUnifiedPromptAcceptedHandler<Mode> | undefined;
+  onPendingDeliveryDelayed?: ((batch: ClaudeUnifiedPromptBatch<Mode>) => void) | undefined;
   nowMs?: (() => number) | undefined;
   quietPeriodMs?: number | undefined;
   maxWaitMs?: number | undefined;
@@ -120,12 +122,8 @@ export function createClaudeUnifiedInputArbiter<Mode = unknown>(opts: Readonly<{
    * absent or vetoing, the prompt keeps the existing bounded defer-until-idle behavior.
    */
   evaluateInFlightSteer?: ClaudeUnifiedInFlightSteerEvaluator<Mode> | undefined;
-  /**
-   * Provider-adapter interrupt owner for an authenticated `interrupt_and_send`. The returned
-   * promise confirms the interrupt request completed; injection remains fenced until the
-   * lifecycle owner subsequently observes the old turn as idle.
-   */
-  interruptActiveTurn?: (() => Promise<void>) | undefined;
+  /** Uses the same verified native queue control as the explicit custody-row action. */
+  interruptQueuedPrompt?: ((localId: string) => Promise<void>) | undefined;
   /**
    * Fired once per steered prompt when turn-end evidence arms its provider-acceptance expectation.
    * This is a wake signal; only the consumed transcript echo proves acceptance for a queued steer.
@@ -165,6 +163,7 @@ export function createClaudeUnifiedInputArbiter<Mode = unknown>(opts: Readonly<{
   let headInputState: HeadInputState = null;
   let draining: Promise<void> | null = null;
   let retryDrainTimer: ReturnType<typeof setTimeout> | null = null;
+  let pendingDeliveryNoticeTimer: ReturnType<typeof setTimeout> | undefined;
   let retryAttempt = 0;
   let pendingProviderAcceptance: PendingProviderAcceptance<Mode> | null = null;
   // Claude's TUI accepts more than one in-flight steer before consuming any of them. Keep each
@@ -779,6 +778,10 @@ export function createClaudeUnifiedInputArbiter<Mode = unknown>(opts: Readonly<{
     if (queue.length > 0) {
       scheduleRetryDrain(0);
     }
+    const localId = batch.userMessageLocalIds?.[0];
+    if (batch.pendingProviderAction === 'interrupt_and_send' && localId) {
+      await opts.interruptQueuedPrompt?.(localId);
+    }
     return true;
   }
 
@@ -870,36 +873,25 @@ export function createClaudeUnifiedInputArbiter<Mode = unknown>(opts: Readonly<{
         return;
       }
       const next = queue[0];
+      // Claude can consume queued steers as plain user rows with only provider-generated IDs.
+      // Keep that evidence attributable when multiple Pending rows normalize to the same text.
+      if (terminalCustody.length > 0 || submittedSteerAcceptances.length > 0) {
+        const promptText = normalizePromptText(next.message);
+        const matches = ({ batch }: PendingProviderAcceptance<Mode>) => normalizePromptText(batch.message) === promptText;
+        if (promptText && (terminalCustody.some(matches) || submittedSteerAcceptances.some(matches))) {
+          lastDeferredReason = 'matching_prompt_awaiting_provider_acceptance';
+          clearCurrentHeadBlocker();
+          headInputState = 'waiting_for_readiness';
+          return;
+        }
+      }
+      const interruptAfterCustody = next.pendingProviderAction === 'interrupt_and_send' && turnState === 'running';
       const isSteerDelivery = next.pendingProviderAction === 'steer'
         || next.pendingRequestedAction?.kind === 'steer_now';
       const isConditionalSteer = isConditionalPendingSteerClaim({
         requestedAction: next.pendingRequestedAction,
         providerAction: next.pendingProviderAction,
       });
-      if (next.pendingProviderAction === 'interrupt_and_send' && turnState === 'running') {
-        if (!opts.interruptActiveTurn) {
-          if (await failExactDelivery(next) === 'dropped') continue;
-          return;
-        }
-        if (!interruptRequestedBatches.has(next)) {
-          interruptRequestedBatches.add(next);
-          try {
-            await opts.interruptActiveTurn();
-          } catch {
-            if (await failExactDelivery(next) === 'dropped') continue;
-            return;
-          }
-        }
-        if (disposed || queue[0] !== next) continue;
-        if (turnState === 'running') {
-          lastDeferredReason = 'terminal_busy';
-          currentHeadBlocker = { kind: 'terminal_busy', source: 'readiness' };
-          headInputState = 'waiting_for_readiness';
-          scheduleRetryDrain(busyTurnFallbackWakeMs);
-          return;
-        }
-        continue;
-      }
       const bypassQuietWindowForRunningSteer = next.origin.kind === 'ui_pending'
         && (turnState === 'running' || isSteerDelivery);
       const readiness = resolveTerminalInjectionReadiness({
@@ -938,7 +930,7 @@ export function createClaudeUnifiedInputArbiter<Mode = unknown>(opts: Readonly<{
         let steerTurnLikelyEnded = false;
         let canonicalTurnInactive = false;
         if (
-          (isSteerDelivery || next.pendingProviderAction === undefined)
+          ((interruptAfterCustody && opts.interruptQueuedPrompt) || isSteerDelivery || next.pendingProviderAction === undefined)
           && opts.evaluateInFlightSteer
           && !isNonSteerablePrompt(next)
         ) {
@@ -966,7 +958,8 @@ export function createClaudeUnifiedInputArbiter<Mode = unknown>(opts: Readonly<{
           // possible for this prompt (slash command / no evaluator) — drain the prompt normally
           // as a new turn instead of deferring forever. A veto without turn-end screen evidence
           // keeps the bounded deferred path (fail-closed).
-          const screenAllowsStaleRecovery = !steerEvaluationAttempted || steerTurnLikelyEnded || canonicalTurnInactive;
+          const screenAllowsStaleRecovery = (!interruptAfterCustody && !steerEvaluationAttempted)
+            || steerTurnLikelyEnded || canonicalTurnInactive;
           const lastProviderEvidenceMs = lastOutputAtMs ?? firstObservedAtMs;
           if (screenAllowsStaleRecovery && nowMs() - lastProviderEvidenceMs >= staleTurnRecoveryMs) {
             turnState = 'unknown';
@@ -997,6 +990,22 @@ export function createClaudeUnifiedInputArbiter<Mode = unknown>(opts: Readonly<{
       providerAcceptanceByBatch.set(next, acceptance);
       headInputState = 'injecting';
       injectingProviderAcceptance = injectionAcceptance;
+      clearTimeout(pendingDeliveryNoticeTimer);
+      if (opts.onPendingDeliveryDelayed && isPendingQueueBatch(next) && acceptance.acceptedAs === 'new_turn') {
+        // The terminal write itself may be waiting for a redraw. A notice must never
+        // convert that wait into permission to submit or replay uncertain input.
+        pendingDeliveryNoticeTimer = setTimeout(() => {
+          if (queue[0] !== next || providerAcceptanceObservedDuringInjection === injectionAcceptance) return;
+          if (injectingProviderAcceptance !== injectionAcceptance && pendingProviderAcceptance !== injectionAcceptance) return;
+          const deliveryState = readPromptDeliveryState(next);
+          // The physical paste can still hold the queue after the Pending row is dismissed.
+          if (deliveryState === 'pending'
+            || (deliveryState === 'retired' && injectingProviderAcceptance === injectionAcceptance)) {
+            opts.onPendingDeliveryDelayed?.(next);
+          }
+        }, PENDING_DELIVERY_NOTICE_MS);
+        pendingDeliveryNoticeTimer.unref?.();
+      }
       let result: TerminalInputInjectionResult;
       try {
         result = await opts.injectPrompt(
@@ -1237,10 +1246,14 @@ export function createClaudeUnifiedInputArbiter<Mode = unknown>(opts: Readonly<{
     },
     async confirmPromptAcceptedByProviderIf(matcher, evidence = 'transcript') {
       try {
-        return await confirmPromptAcceptedByProviderMatching(matcher, {
+        const confirmed = await confirmPromptAcceptedByProviderMatching(matcher, {
           includeTerminalCustody: true,
           evidence,
         });
+        if (confirmed && lastDeferredReason === 'matching_prompt_awaiting_provider_acceptance') {
+          scheduleRetryDrain(0);
+        }
+        return confirmed;
       } finally {
         notifyPendingQueuePumpStateChangedIfNeeded();
         publishPendingInputInterruptAndRunLocalId();
@@ -1264,6 +1277,7 @@ export function createClaudeUnifiedInputArbiter<Mode = unknown>(opts: Readonly<{
     snapshot,
     dispose() {
       disposed = true;
+      clearTimeout(pendingDeliveryNoticeTimer);
       publishPendingInputInterruptAndRunLocalId();
       notifyPendingQueuePumpStateChanged();
       clearRetryDrainTimer();

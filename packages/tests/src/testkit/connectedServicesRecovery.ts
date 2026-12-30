@@ -19,7 +19,7 @@
 
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { connect } from 'node:net';
@@ -152,10 +152,24 @@ function readRequestBody(req: IncomingMessage): Promise<Buffer> {
   });
 }
 
+/** The Server changes a group's runtime state only for a caller that names the revision it read. */
+export async function readAuthGroupRuntimeStateRevision(groupUrl: string, token: string): Promise<number> {
+  const response = await fetchJson<{ group?: { runtimeStateRevision?: unknown } }>(groupUrl, {
+    headers: { Authorization: `Bearer ${token}` },
+    timeoutMs: 20_000,
+  });
+  const revision = response.data?.group?.runtimeStateRevision;
+  if (response.status !== 200 || typeof revision !== 'number') {
+    throw new Error(`Failed to read the auth group runtime state revision (status=${response.status})`);
+  }
+  return revision;
+}
+
 function writeProxyResponse(res: ServerResponse, response: Response, body: Buffer): void {
   res.statusCode = response.status;
   response.headers.forEach((value, key) => {
-    if (key.toLowerCase() === 'transfer-encoding') return;
+    // fetch has already decoded the body, so its encoding and length no longer describe these bytes.
+    if (['transfer-encoding', 'content-encoding', 'content-length'].includes(key.toLowerCase())) return;
     res.setHeader(key, value);
   });
   res.end(body);
@@ -456,8 +470,10 @@ export async function patchConnectedServiceAuthGroupMemberExhaustion(params: Rea
   memberProfileId: string;
   quotaExhaustedUntilMs: number | null;
 }>): Promise<UnknownRecord> {
+  const groupUrl = `${params.fixture.serverBaseUrl}/v3/connect/${params.serviceId}/groups/${params.groupId}`;
+  const expectedRuntimeStateRevision = await readAuthGroupRuntimeStateRevision(groupUrl, params.fixture.auth.token);
   const response = await fetchJson<{ group?: unknown }>(
-    `${params.fixture.serverBaseUrl}/v3/connect/${params.serviceId}/groups/${params.groupId}/runtime-state`,
+    `${groupUrl}/runtime-state`,
     {
       method: 'PATCH',
       headers: {
@@ -466,6 +482,7 @@ export async function patchConnectedServiceAuthGroupMemberExhaustion(params: Rea
       },
       body: JSON.stringify({
         expectedGeneration: params.expectedGeneration,
+        expectedRuntimeStateRevision,
         state: {
           status: params.quotaExhaustedUntilMs === null ? 'ready' : 'exhausted',
           ...(params.quotaExhaustedUntilMs === null ? {} : { lastSwitchReason: 'usage_limit' }),
@@ -877,6 +894,8 @@ export async function postConnectedServiceQuotaSnapshot(params: Readonly<{
   sessionId: string;
   serviceId: ConnectedServiceId;
   snapshot: ConnectedServiceQuotaSnapshotV1;
+  /** The login the runner measured. Account switching only trusts a snapshot that proves it. */
+  measuredLogin?: Readonly<{ groupId: string; providerAccountId: string; accessToken: string }>;
 }>): Promise<{ status: number; data: { ok?: boolean; result?: unknown } }> {
   return await daemonControlPostJson<{ ok?: boolean; result?: unknown }>({
     port: params.fixture.daemonPort,
@@ -886,6 +905,11 @@ export async function postConnectedServiceQuotaSnapshot(params: Readonly<{
       sessionId: params.sessionId,
       serviceId: params.serviceId,
       snapshot: params.snapshot,
+      ...(params.measuredLogin ? {
+        groupId: params.measuredLogin.groupId,
+        sourceProviderAccountId: params.measuredLogin.providerAccountId,
+        credentialFingerprint: `sha256:${createHash('sha256').update(params.measuredLogin.accessToken).digest('hex').slice(0, 8)}`,
+      } : {}),
     },
     timeoutMs: 20_000,
   });

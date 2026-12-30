@@ -45,7 +45,7 @@ const committed = (didResolve = true, localId = 'accepted-original') => ({
 
 async function createAcceptedClient(responses: Array<unknown | (() => unknown)>) {
   vi.resetModules();
-  vi.useFakeTimers();
+
   const sent: unknown[] = [];
   sessionSocketStub = createApiSessionSocketStub({
     connected: true,
@@ -60,6 +60,10 @@ async function createAcceptedClient(responses: Array<unknown | (() => unknown)>)
   userSocketStub = createApiSessionSocketStub({ connected: true, emitWithAckResult: { ok: true } });
   const { ApiSessionClient } = await import('./sessionClient');
   const client = new ApiSessionClient('tok', createPlainSessionFixture({ id: 's1' }));
+  // Let journal recovery complete before advancing the retry clock.
+  const outbox = (client as unknown as { sessionMutationOutbox: { awaitReady(): Promise<void> } }).sessionMutationOutbox;
+  await outbox.awaitReady();
+  vi.useFakeTimers();
   // Seed the previously materialized claim. Acceptance still enters through the
   // production producer, and settlement uses the real transport, schemas and retry loop.
   const state = client as unknown as {

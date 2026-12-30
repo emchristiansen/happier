@@ -379,6 +379,8 @@ export type SwitchSessionConnectedServiceAuthInput = Readonly<{
     candidatePersistedSessionFile?: string | null;
     metadata?: Record<string, unknown> | null;
   }> | null>;
+  /** Join resume attempts that read the previous binding before the inactive switch persisted. */
+  settleRacingSessionSpawns?(input: Readonly<{ sessionId: string }>): Promise<void>;
   api: ConnectedServiceProfilesApi;
   resolveContinuity(input: Readonly<{
     tracked: TrackedSession | null;
@@ -2233,6 +2235,11 @@ export async function switchSessionConnectedServiceAuth(
           });
         } catch {
 	          return failureResult('metadata_update_failed', { failurePhase: 'metadata', diagnosticSource });
+        }
+
+        await input.settleRacingSessionSpawns?.({ sessionId: input.request.sessionId });
+        if (findTrackedSession(input.getChildren(), input.request.sessionId)) {
+          return await execute(authoritativeGroupTargetRetriesRemaining);
         }
 
         emitManualSwitchEvents({

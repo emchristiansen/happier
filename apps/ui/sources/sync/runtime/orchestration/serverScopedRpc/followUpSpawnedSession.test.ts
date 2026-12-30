@@ -37,6 +37,31 @@ describe('followUpSpawnedSessionWithServerScope', () => {
         });
     });
 
+    it('hydrates a fresh session before assigning its explicit title and admits only the message body', async () => {
+        let session: Session | null = null;
+        const baseMetadata = { path: '/repo', host: 'runner' };
+        const patchSessionMetadata = vi.fn(async (_id: string, update: (metadata: typeof baseMetadata) => unknown) => {
+            if (!session) throw new Error('Session is not yet visible');
+            session.metadata = update(baseMetadata) as Session['metadata'];
+        });
+        const sendSessionMessageWithServerScope = vi.fn(async () => ({ ok: true as const }));
+        const { followUpSpawnedSessionWithServerScope } = createFollowUpSpawnedSessionWithServerScope({
+            resolveContext: async () => ({ scope: 'active', accountScope: null, isCurrent: () => true, timeoutMs: 5_000 }),
+            activeSync: { refreshSessions: async () => {}, patchSessionMetadata },
+            getStoredSession: () => session,
+            ensureSessionVisibleForMessageRoute: async () => { session = { id: 'new-session' } as Session; },
+            sendSessionMessageWithServerScope,
+        });
+
+        await followUpSpawnedSessionWithServerScope({
+            sessionId: 'new-session', targetServerId: 'home', initialMessageText: 'TITLE: My session\nDo work',
+        });
+        expect((session as Session | null)?.metadata).toEqual({
+            ...baseMetadata, summary: { text: 'My session', updatedAt: expect.any(Number) },
+        });
+        expect(sendSessionMessageWithServerScope).toHaveBeenCalledWith(expect.objectContaining({ message: 'Do work' }));
+    });
+
     it('owns one local route-readiness hydration attempt for a fork child', async () => {
         const stored = {} as Session;
         const ensureSessionVisibleForMessageRoute = vi.fn(async () => ({ kind: 'available' }));
@@ -105,6 +130,7 @@ describe('followUpSpawnedSessionWithServerScope', () => {
         const { followUpSpawnedSessionWithServerScope } = createFollowUpSpawnedSessionWithServerScope({
             resolveContext: async () => ({
                 scope: 'active',
+                accountScope: null, isCurrent: () => true,
                 timeoutMs: 5_000,
             }),
             activeSync: {
@@ -183,6 +209,7 @@ describe('followUpSpawnedSessionWithServerScope', () => {
         const { followUpSpawnedSessionWithServerScope } = createFollowUpSpawnedSessionWithServerScope({
             resolveContext: async () => ({
                 scope: 'active',
+                accountScope: null, isCurrent: () => true,
                 timeoutMs: 5_000,
             }),
             activeSync: {
@@ -229,6 +256,7 @@ describe('followUpSpawnedSessionWithServerScope', () => {
                 targetAccountId: 'account-b',
                 targetServerUrl: 'https://server-b.example.test',
                 token: 'token-b',
+                credentialScopeKey: 'test-credential-scope-b',
                 encryption: {
                     decryptEncryptionKey: async () => null,
                     initializeSessions: async () => {},
@@ -253,7 +281,7 @@ describe('followUpSpawnedSessionWithServerScope', () => {
                     presence: 'online',
                     share: null,
                 } as unknown as Session;
-                applySessions([session]);
+                applySessions?.([session]);
                 return { ok: true, session: null };
             },
         });
@@ -303,6 +331,7 @@ describe('followUpSpawnedSessionWithServerScope', () => {
                 targetAccountId: 'account-b',
                 targetServerUrl: 'https://server-b.example.test',
                 token: 'token-b',
+                credentialScopeKey: 'test-credential-scope-b',
                 encryption: {
                     decryptEncryptionKey: async () => null,
                     initializeSessions: async () => {},
@@ -310,7 +339,7 @@ describe('followUpSpawnedSessionWithServerScope', () => {
                 },
             }),
             fetchSessionById: async ({ applySessions }) => {
-                applySessions([fetchedSession]);
+                applySessions?.([fetchedSession]);
                 return {
                     ok: true,
                     session: {
@@ -406,6 +435,7 @@ describe('followUpSpawnedSessionWithServerScope', () => {
                 targetAccountId: 'account-b',
                 targetServerUrl: 'https://server-b.example.test',
                 token: 'token-b',
+                credentialScopeKey: 'test-credential-scope-b',
                 encryption: {
                     decryptEncryptionKey: async () => null,
                     initializeSessions: async () => {},
@@ -413,7 +443,7 @@ describe('followUpSpawnedSessionWithServerScope', () => {
                 },
             }),
             fetchSessionById: async ({ applySessions }) => {
-                applySessions([fetchedSession]);
+                applySessions?.([fetchedSession]);
                 return { ok: true, session: { id: 'sess_target' } as any };
             },
             sendSessionMessageWithServerScope,
@@ -459,6 +489,7 @@ describe('followUpSpawnedSessionWithServerScope', () => {
                 targetAccountId: 'account-b',
                 targetServerUrl: 'https://server-b.example.test',
                 token: 'token-b',
+                credentialScopeKey: 'test-credential-scope-b',
                 encryption: {
                     decryptEncryptionKey: async () => null,
                     initializeSessions: async () => {},
@@ -501,6 +532,7 @@ describe('followUpSpawnedSessionWithServerScope', () => {
                 targetAccountId: 'account-b',
                 targetServerUrl: 'https://server-b.example.test',
                 token: 'token-b',
+                credentialScopeKey: 'test-credential-scope-b',
                 encryption: {
                     decryptEncryptionKey: async () => null,
                     initializeSessions: async () => {},
@@ -556,6 +588,7 @@ describe('followUpSpawnedSessionWithServerScope', () => {
         const { followUpSpawnedSessionWithServerScope } = createFollowUpSpawnedSessionWithServerScope({
             resolveContext: async () => ({
                 scope: 'active',
+                accountScope: null, isCurrent: () => true,
                 timeoutMs: 5_000,
             }),
             activeSync: {
@@ -601,6 +634,7 @@ describe('followUpSpawnedSessionWithServerScope', () => {
         const { followUpSpawnedSessionWithServerScope } = createFollowUpSpawnedSessionWithServerScope({
             resolveContext: async () => ({
                 scope: 'active',
+                accountScope: null, isCurrent: () => true,
                 timeoutMs: 500,
             }),
             activeSync: {
@@ -666,6 +700,7 @@ describe('followUpSpawnedSessionWithServerScope', () => {
         const factoryDeps = {
             resolveContext: async () => ({
                 scope: 'active' as const,
+                accountScope: null, isCurrent: () => true,
                 timeoutMs: 5_000,
             }),
             activeSync: {
@@ -722,6 +757,7 @@ describe('followUpSpawnedSessionWithServerScope', () => {
         const { followUpSpawnedSessionWithServerScope } = createFollowUpSpawnedSessionWithServerScope({
             resolveContext: async () => ({
                 scope: 'active',
+                accountScope: null, isCurrent: () => true,
                 timeoutMs: 5_000,
             }),
             activeSync: {
@@ -774,6 +810,7 @@ describe('followUpSpawnedSessionWithServerScope', () => {
         const { followUpSpawnedSessionWithServerScope } = createFollowUpSpawnedSessionWithServerScope({
             resolveContext: async () => ({
                 scope: 'active',
+                accountScope: null, isCurrent: () => true,
                 timeoutMs: 5_000,
             }),
             ensureSessionVisibleForMessageRoute: async (sessionId: string, options?: Readonly<{ forceRefresh?: boolean }>) => {

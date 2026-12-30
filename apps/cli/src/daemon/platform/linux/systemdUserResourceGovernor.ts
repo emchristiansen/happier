@@ -5,6 +5,8 @@ import { sessionLaunchScopeUnitName, type SessionLaunchId } from './sessionLaunc
 
 // systemd places a dashed slice under its prefix slice: happier-jobs.slice lives in happier.slice.
 export const HAPPIER_SLICE_NAME = 'happier.slice';
+import { DBUS_SESSION_BUS_ADDRESS_ENV_KEY } from '@/utils/env/linuxUserSessionEnv';
+
 export const HAPPIER_JOBS_SLICE_NAME = 'happier-jobs.slice';
 export const HAPPIER_CRITICAL_SLICE_NAME = 'happier-critical.slice';
 export const HAPPIER_CRITICAL_SLICE_MEMORY_LOW_BYTES = 4 * 1024 * 1024 * 1024;
@@ -25,15 +27,6 @@ export type SystemdUserScopedLaunchSpec = Readonly<{
   args: string[];
   env?: Record<string, string>;
 }>;
-
-export function shouldUseSystemdUserSessionResourceGovernor(params: Readonly<{
-  platform: NodeJS.Platform;
-  startupSource: string | undefined;
-}>): boolean {
-  // Startup source describes lifecycle ownership, not resource policy. Stack/TUI-managed
-  // Linux daemons are intentionally labelled "manual" and need the same session isolation.
-  return params.platform === 'linux';
-}
 
 export type SystemdUserResourceGovernorExecFile = (
   command: string,
@@ -60,7 +53,7 @@ const defaultExecFile: SystemdUserResourceGovernorExecFile = (command, args, opt
 });
 
 function hasSystemdUserBus(environment: NodeJS.ProcessEnv): boolean {
-  return String(environment.DBUS_SESSION_BUS_ADDRESS ?? '').trim().length > 0;
+  return String(environment[DBUS_SESSION_BUS_ADDRESS_ENV_KEY] ?? '').trim().length > 0;
 }
 
 function parseSystemdProperties(raw: string): ReadonlyMap<string, string> {
@@ -227,6 +220,7 @@ export function buildSystemdUserScopedLaunchSpec(params: Readonly<{
   const niceValue = Math.max(10, getPriority());
   return buildSystemdUserScopedLaunchSpecForSlice(params, HAPPIER_JOBS_SLICE_NAME, [
     `--unit=${sessionLaunchScopeUnitName(params.launchId)}`,
+    '--property=OOMPolicy=continue',
     `--nice=${niceValue}`,
   ]);
 }
@@ -252,4 +246,17 @@ export function buildSystemdUserCriticalScopedLaunchSpec(params: Readonly<{
   launchSpec: SystemdUserScopedLaunchSpec;
 }>): SystemdUserScopedLaunchSpec {
   return buildSystemdUserScopedLaunchSpecForSlice(params, HAPPIER_CRITICAL_SLICE_NAME, []);
+}
+
+export function shouldUseSystemdUserSessionResourceGovernor(params: Readonly<{
+  platform: NodeJS.Platform;
+  startupSource: string | undefined;
+}>): boolean {
+  // Startup source describes lifecycle ownership, not resource policy. Stack/TUI-managed
+  // Linux daemons are intentionally labelled "manual" and need the same session isolation.
+  return params.platform === 'linux';
+}
+
+export async function isSystemdUserResourceGovernorReady(params: Parameters<typeof probeSystemdUserResourceGovernor>[0] = {}): Promise<boolean> {
+  return (await probeSystemdUserResourceGovernor(params)).kind === "ready";
 }

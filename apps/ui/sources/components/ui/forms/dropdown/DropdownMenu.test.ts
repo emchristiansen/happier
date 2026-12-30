@@ -107,6 +107,32 @@ describe('DropdownMenu', () => {
         vi.unstubAllGlobals();
     });
 
+    it('draws a shortcut hint only where a hardware keyboard can press it', async () => {
+        const { DropdownMenu } = await import('./DropdownMenu');
+        const { KeyHint } = await import('@/components/ui/keyboard/KeyHint');
+        const readHintRow = () => useSelectableMenuSpy.mock.lastCall?.[0].items[0].right;
+        const render = () => renderScreen(React.createElement(DropdownMenu, {
+            open: true,
+            onOpenChange: () => {},
+            items: [{ id: 'queue', title: 'Queue', shortcut: 'Cmd+Enter' }],
+            onSelect: () => {},
+            trigger: () => null,
+        }));
+
+        const listeners = { addEventListener: () => {}, removeEventListener: () => {} };
+        vi.stubGlobal('window', { ...listeners, matchMedia: () => ({ matches: false }) });
+        const touch = await render();
+        expect(readHintRow()).toBeNull();
+        await touch.unmount();
+
+        vi.stubGlobal('window', { ...listeners, matchMedia: () => ({ matches: true }) });
+        vi.stubGlobal('navigator', { maxTouchPoints: 0 });
+        const desktop = await render();
+        expect(readHintRow()?.type).toBe(KeyHint);
+        await desktop.unmount();
+        vi.unstubAllGlobals();
+    });
+
     it('provides a toggle handler to the trigger and uses it to open/close', async () => {
         const { DropdownMenu } = await import('./DropdownMenu');
         const { Pressable, Text } = await import('react-native');
@@ -186,7 +212,7 @@ describe('DropdownMenu', () => {
         expect(onOpenChange).toHaveBeenCalledWith(false);
         expect(onSelect).not.toHaveBeenCalled();
         act(() => scheduled.shift()?.(0));
-        expect(onSelect).toHaveBeenCalledWith('a');
+        expect(onSelect).toHaveBeenCalledWith('a', { primaryModifier: false });
     });
 
     it('commits a closing menu selection after the selection press has completed', async () => {
@@ -270,7 +296,7 @@ describe('DropdownMenu', () => {
         await act(async () => {
             await new Promise<void>((resolve) => setTimeout(resolve, 120));
         });
-        expect(onSelect).toHaveBeenCalledWith('open-modal');
+        expect(onSelect).toHaveBeenCalledWith('open-modal', { primaryModifier: false });
     });
 
     it('does not let the timeout fallback overtake an available animation frame', async () => {
@@ -301,7 +327,7 @@ describe('DropdownMenu', () => {
             expect(onSelect).not.toHaveBeenCalled();
 
             act(() => scheduled.shift()?.(0));
-            expect(onSelect).toHaveBeenCalledWith('open-modal');
+            expect(onSelect).toHaveBeenCalledWith('open-modal', { primaryModifier: false });
         } finally {
             vi.useRealTimers();
         }
@@ -326,7 +352,7 @@ describe('DropdownMenu', () => {
             selectableResults?.props?.onPressItem?.({ id: 'a' });
         });
 
-        expect(onSelect).toHaveBeenCalledWith('a');
+        expect(onSelect).toHaveBeenCalledWith('a', { primaryModifier: false });
         expect(onOpenChange).not.toHaveBeenCalledWith(false);
     });
 
@@ -385,7 +411,7 @@ describe('DropdownMenu', () => {
         expect(onOpenChange).toHaveBeenCalledWith(false);
         expect(onSelect).not.toHaveBeenCalled();
         act(() => scheduled.shift()?.(1));
-        expect(onSelect).toHaveBeenCalledWith('move-to-folder:root');
+        expect(onSelect).toHaveBeenCalledWith('move-to-folder:root', { primaryModifier: false });
     });
 
     describe('submenu hover intent', () => {
@@ -526,7 +552,7 @@ describe('DropdownMenu', () => {
         act(() => {
             results[1]?.props?.onPressItem?.({ id: 'color:custom-picker' });
         });
-        expect(onSelect).toHaveBeenCalledWith('color:custom-picker');
+        expect(onSelect).toHaveBeenCalledWith('color:custom-picker', { primaryModifier: false });
         expect(onOpenChange).not.toHaveBeenCalledWith(false);
         expect(screen.findAllByType('SelectableMenuResults' as any)).toHaveLength(2);
     });

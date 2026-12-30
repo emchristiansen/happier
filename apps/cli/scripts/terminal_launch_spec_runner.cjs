@@ -342,7 +342,11 @@ function installTerminationSignalForwarding(child) {
     };
 }
 
-function runLaunchSpec(spec, controllerSignal, options = {}) {
+async function runLaunchSpec(spec, controllerSignal, options = {}) {
+    let readProcessFingerprint;
+    if (spec.diagnostics?.spawnResultPath && process.platform !== 'win32') {
+        ({ readProcessInstanceFingerprintSync: readProcessFingerprint } = await import('@happier-dev/cli-common/processInstance'));
+    }
     return new Promise((resolve, reject) => {
         if (controllerSignal?.aborted) {
             cleanupLaunchSpecPaths(spec.cleanupPaths ?? [], spec.diagnostics).then(() => resolve(1), reject);
@@ -356,8 +360,15 @@ function runLaunchSpec(spec, controllerSignal, options = {}) {
             // Node can emit an operation error after a successful executable spawn.
             if (nativeSpawnReported) return;
             nativeSpawnReported = true;
+            const receiptPath = spec.diagnostics.spawnResultPath;
+            const temporaryReceiptPath = `${receiptPath}.tmp`;
             try {
-                fsSync.writeFileSync(spec.diagnostics.spawnResultPath, JSON.stringify({ status }), { mode: 0o600 });
+                const pid = status === 'spawned' ? child?.pid : undefined;
+                const processInstanceFingerprint = pid ? readProcessFingerprint?.(pid) : null;
+                fsSync.writeFileSync(temporaryReceiptPath, JSON.stringify({ status,
+                    ...(pid && processInstanceFingerprint ? { nativeClientProcess: { pid, processInstanceFingerprint } } : {}),
+                }), { mode: 0o600 });
+                fsSync.renameSync(temporaryReceiptPath, receiptPath);
             } catch {
                 console.error('Native terminal startup receipt could not be written (terminal_native_startup_unknown)');
             }

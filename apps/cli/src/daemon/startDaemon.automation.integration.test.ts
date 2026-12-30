@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { Metadata } from '@/api/types';
 import { createTempDir, removeTempDir } from '@/testkit/fs/tempDir';
+import { reserveEphemeralPort, waitForHttpReady } from '@/testkit/http/portUtils';
+import { waitForProcessExit } from '@/testkit/process/spawn';
 import { createSessionRecordFixture } from '@/testkit/backends/sessionFixtures';
 import { createApiSessionSocketStub } from '@/testkit/backends/apiSessionSocketHarness';
 import { createTestMetadata } from '@/testkit/backends/sessionMetadata';
@@ -17,6 +20,7 @@ import type { ConnectedServiceRuntimeRegistry as ConnectedServiceRuntimeRegistry
 import { HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY } from './connectedServices/connectedServiceChildEnvironment';
 import { DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V1 } from './connectedServices/accountGroups/selection/selectConnectedServiceAuthGroupCandidate';
 import type { TrackedSession } from './types';
+import { CANONICAL_DAEMON_STATE_BASENAME } from './ownership/daemonOwnershipPaths';
 import { PI_BROKER_SELECTION_IDENTITY_ENV } from '@/backends/pi/brokerExtension';
 
 type ShutdownSource = 'happier-app' | 'happier-cli' | 'os-signal' | 'exception';
@@ -38,9 +42,13 @@ const { spawnChildProcess } = vi.hoisted(() => ({
 
 vi.mock('node:child_process', async (importOriginal) => {
   const refuseUnexpectedProcess = vi.fn(() => { throw new Error('Unexpected real process operation in daemon automation fixture'); });
+  const actual = await importOriginal<typeof import('node:child_process')>();
   return {
-    ...await importOriginal<typeof import('node:child_process')>(),
-    spawn: spawnChildProcess,
+    ...actual,
+    spawn: (command: string, args: string[], options: import('node:child_process').SpawnOptions) =>
+      command === process.execPath && args?.[0] === '-e' && args[1]?.includes('automation-incumbent')
+        ? actual.spawn(command, args, options)
+        : spawnChildProcess(),
     spawnSync: refuseUnexpectedProcess,
     exec: refuseUnexpectedProcess,
     execSync: refuseUnexpectedProcess,
@@ -90,6 +98,59 @@ async function waitForCondition(
     await new Promise((resolve) => setTimeout(resolve, intervalMs));
   }
   throw new Error(message);
+}
+
+// Observe the real owners without replacing their decisions. Only emit allowlisted,
+// non-secret facts after a failure; successful CI runs remain quiet.
+async function diagnoseLateDirectProfileRegistration(expectedRevision: string): Promise<() => string> {
+  const admission = await import('./connectedServices/startup/runtimeTargetRegistration');
+  const projection = await import('./connectedServices/accountGroups/generation/connectedServiceProjectionSnapshot');
+  const reconciliation = await import('./connectedServices/accountGroups/generation/reconcileConnectedServiceAuthGroupGenerations');
+  const startup = await import('./connectedServices/startup/refreshStartup');
+  const { ConnectedServiceRuntimeRegistry } = await import('./connectedServices/runtimeRegistry/registry');
+  const admitted = vi.spyOn(admission, 'shouldReconcileConnectedServiceRuntimeTargetRegistration');
+  const snapshots = vi.spyOn(projection, 'parseConnectedServiceProjectionSnapshot');
+  const deltas = vi.spyOn(projection, 'diffConnectedServiceProjectionSnapshots');
+  const refresh = vi.spyOn(startup, 'startConnectedServiceRefreshStartup');
+  const generations = vi.spyOn(reconciliation, 'reconcileConnectedServiceAuthGroupGenerationForRuntimeTarget');
+  const direct = vi.spyOn(reconciliation, 'reconcileConnectedServiceDirectCredentialRevisionForRuntimeTarget');
+  const registrations = vi.spyOn(ConnectedServiceRuntimeRegistry.prototype, 'listTargetRegistrations');
+  const current = vi.spyOn(ConnectedServiceRuntimeRegistry.prototype, 'isCurrentTargetRegistration');
+
+  return () => `Late direct-profile reconciliation gates: ${JSON.stringify({
+      registrationAdmission: admitted.mock.results.map(result => (
+        result.type === 'return' ? result.value : result.type
+      )),
+      snapshotEpochSelection: {
+        snapshots: snapshots.mock.results.map(result => {
+          if (result.type !== 'return') return { outcome: result.type };
+          const boundary = result.value.resolveCredentialBoundary('openai-codex', 'direct');
+          return {
+            status: boundary.status,
+            expectedRevision: boundary.status === 'present' && boundary.credentialRevision === expectedRevision,
+          };
+        }),
+        deltas: deltas.mock.results.map(result => result.type === 'return' ? {
+          groups: result.value.changedGroupScopes.length,
+          credentials: result.value.changedCredentialBoundaries.length,
+        } : { outcome: result.type }),
+        registrationCounts: registrations.mock.results.map(result => (
+          result.type === 'return' ? result.value.length : result.type
+        )),
+        currentRegistrations: current.mock.results.map(result => (
+          result.type === 'return' ? result.value : result.type
+        )),
+        generationConsumerAvailable: generations.mock.calls.map(([input]) => Boolean(input.consumer)),
+        directReconciliations: direct.mock.calls.map(([input]) => ({
+          bindings: input.target.activeBindings.length,
+          signalAborted: input.signal?.aborted ?? false,
+          boundary: input.resolveCredentialBoundary('openai-codex', 'direct').status,
+        })),
+      },
+      coordinatorAvailability: refresh.mock.results.map(result => (
+        result.type === 'return' ? result.value.coordinator !== null : result.type
+      )),
+    })}`;
 }
 
 function createDeferred<T>(): {
@@ -178,6 +239,31 @@ function restoreProcessEnvValue(name: string, value: string | undefined): void {
   }
 }
 
+async function setAccountSettingsSnapshot(snapshot: Readonly<{
+  settingsVersion: number;
+  settings?: unknown;
+  settingsSecretsReadKeys?: readonly Uint8Array[];
+  scopeKey?: string;
+}> | null): Promise<void> {
+  const {
+    setActiveAccountSettingsSnapshot,
+    resetActiveAccountSettingsSnapshotForTests,
+  } = await import('@/settings/accountSettings/activeAccountSettingsSnapshot');
+  if (snapshot === null) {
+    resetActiveAccountSettingsSnapshotForTests();
+    return;
+  }
+  const { accountSettingsParse } = await import('@happier-dev/protocol');
+  setActiveAccountSettingsSnapshot({
+    source: 'cache',
+    settings: accountSettingsParse(snapshot.settings),
+    settingsVersion: snapshot.settingsVersion,
+    loadedAtMs: Date.now(),
+    settingsSecretsReadKeys: snapshot.settingsSecretsReadKeys ?? [],
+    ...(snapshot.scopeKey ? { scopeKey: snapshot.scopeKey } : {}),
+  });
+}
+
 async function resetAutomationDaemonTestDefaults(): Promise<void> {
   const socketIo = await import('socket.io-client');
   const actualSocketIo = await vi.importActual<typeof socketIo>('socket.io-client');
@@ -201,9 +287,8 @@ async function resetAutomationDaemonTestDefaults(): Promise<void> {
     machine: createRegisteredMachine(machineId),
   }));
 
-  const { isDaemonRunningCurrentlyInstalledHappyVersion } = await import('./controlClient');
-  vi.mocked(isDaemonRunningCurrentlyInstalledHappyVersion).mockReset();
-  vi.mocked(isDaemonRunningCurrentlyInstalledHappyVersion).mockResolvedValue(false);
+  const { readDaemonState } = await import('@/persistence');
+  vi.mocked(readDaemonState).mockReset().mockResolvedValue(null);
 
   const { fetchAccountProfile } = await import('@/api/accountProfile');
   vi.mocked(fetchAccountProfile).mockReset();
@@ -220,20 +305,8 @@ async function resetAutomationDaemonTestDefaults(): Promise<void> {
 const harness = vi.hoisted(() => {
   let resolveShutdown: ((value: { source: ShutdownSource; errorMessage?: string }) => void) | null = null;
   let requestShutdownRef: ((source: ShutdownSource, errorMessage?: string) => void) | null = null;
-  let machineConnectionStateListener: ((state: any) => void) | null = null;
   let autoShutdownAfterAutomationStart = true;
-  let activeAccountSettingsSnapshot: Record<string, unknown> | null = null;
   let daemonControlServerParams: unknown = null;
-  let machineSyncClientOverride: unknown = null;
-  const machineUpdateListeners: Array<(update: any) => boolean | void> = [];
-  const accountSettingsVersionHintListeners: Array<(hint: { settingsVersion: number | null; source: string }) => void> = [];
-  const connectedServicesProjectionChangeListeners: Array<(hint: {
-    source: string;
-    executionAuthority: 'passive_projection' | 'fresh_user_action' | 'runtime_recovery';
-    signal: AbortSignal;
-    connectedServicesV2: unknown;
-    connectedServiceCredentialRevisionsV1: unknown;
-  }) => Promise<void> | void> = [];
   const axiosGet = vi.fn();
   const readAccountChangesCursor = vi.fn(async () => 0);
   const writeAccountChangesCursor = vi.fn(async () => {});
@@ -283,56 +356,83 @@ const harness = vi.hoisted(() => {
     async () => null,
   );
 
-  const apiMachine = {
-    getActiveRpcHandlerExecutions: vi.fn(() => []),
-    recoverDaemonTerminalSessionMutationJournals: vi.fn(async () => {}),
-    enqueueDaemonTerminalExactTurnEnd: vi.fn(async () => {}),
-    setRPCHandlers: vi.fn(),
-    onUpdate: vi.fn((listener: (update: any) => boolean | void) => {
-      machineUpdateListeners.push(listener);
-      return () => {
-        const index = machineUpdateListeners.indexOf(listener);
-        if (index >= 0) {
-          machineUpdateListeners.splice(index, 1);
-        }
-      };
-    }),
-    onAccountSettingsVersionHint: vi.fn((listener: (hint: { settingsVersion: number | null; source: string }) => void) => {
-      accountSettingsVersionHintListeners.push(listener);
-      return () => {
-        const index = accountSettingsVersionHintListeners.indexOf(listener);
-        if (index >= 0) {
-          accountSettingsVersionHintListeners.splice(index, 1);
-        }
-      };
-    }),
-    onPendingSessionActivationHint: vi.fn(() => () => {}),
-    onConnectedServicesProjectionChange: vi.fn((listener: typeof connectedServicesProjectionChangeListeners[number]) => {
-      connectedServicesProjectionChangeListeners.push(listener);
-      return () => {
-        const index = connectedServicesProjectionChangeListeners.indexOf(listener);
-        if (index >= 0) connectedServicesProjectionChangeListeners.splice(index, 1);
-      };
-    }),
-    onConnectionStateChange: vi.fn((listener: (state: any) => void) => {
-      machineConnectionStateListener = listener;
-      return () => {
-        if (machineConnectionStateListener === listener) {
-          machineConnectionStateListener = null;
-        }
-      };
-    }),
-    connect: vi.fn((params?: { onConnect?: () => void | Promise<void> }) => {
-      // Simulate a reconnect so we can assert automation assignment refresh isn't
-      // blocked after the per-connection metadata refresh.
-      void params?.onConnect?.();
-      void params?.onConnect?.();
-    }),
-    updateMachineMetadata: vi.fn(async () => {}),
-    updateDaemonState: vi.fn(async () => {}),
-    shutdown: vi.fn(),
-  };
-  const machineSyncClient = vi.fn(() => machineSyncClientOverride ?? apiMachine);
+  // A stopped daemon can finish background startup after its mocked process.exit.
+  // Give each test its own transport and listeners so that work stays with that client.
+  function createMachineFixture() {
+    let machineSyncClientOverride: unknown = null;
+    let machineConnectionStateListener: ((state: any) => void) | null = null;
+    const machineUpdateListeners: Array<(update: any) => boolean | void> = [];
+    const accountSettingsVersionHintListeners: Array<(hint: { settingsVersion: number | null; source: string }) => void> = [];
+    const connectedServicesProjectionChangeListeners: Array<(hint: {
+      source: string;
+      executionAuthority: 'passive_projection' | 'fresh_user_action' | 'runtime_recovery';
+      signal: AbortSignal;
+      connectedServicesV2: unknown;
+      connectedServiceCredentialRevisionsV1: unknown;
+    }) => Promise<void> | void> = [];
+    const apiMachine = {
+      getActiveRpcHandlerExecutions: vi.fn(() => []),
+      recoverDaemonTerminalSessionMutationJournals: vi.fn(async () => {}),
+      enqueueDaemonTerminalExactTurnEnd: vi.fn(async () => {}),
+      setRPCHandlers: vi.fn(),
+      onUpdate: vi.fn((listener: (update: any) => boolean | void) => {
+        machineUpdateListeners.push(listener);
+        return () => {
+          const index = machineUpdateListeners.indexOf(listener);
+          if (index >= 0) {
+            machineUpdateListeners.splice(index, 1);
+          }
+        };
+      }),
+      onAccountSettingsVersionHint: vi.fn((listener: (hint: { settingsVersion: number | null; source: string }) => void) => {
+        accountSettingsVersionHintListeners.push(listener);
+        return () => {
+          const index = accountSettingsVersionHintListeners.indexOf(listener);
+          if (index >= 0) {
+            accountSettingsVersionHintListeners.splice(index, 1);
+          }
+        };
+      }),
+      onPendingSessionActivationHint: vi.fn(() => () => {}),
+      onProviderAccountUsageRefreshRequested: vi.fn(() => () => {}),
+      onConnectedServicesProjectionChange: vi.fn((listener: typeof connectedServicesProjectionChangeListeners[number]) => {
+        connectedServicesProjectionChangeListeners.push(listener);
+        return () => {
+          const index = connectedServicesProjectionChangeListeners.indexOf(listener);
+          if (index >= 0) connectedServicesProjectionChangeListeners.splice(index, 1);
+        };
+      }),
+      onConnectionStateChange: vi.fn((listener: (state: any) => void) => {
+        machineConnectionStateListener = listener;
+        return () => {
+          if (machineConnectionStateListener === listener) {
+            machineConnectionStateListener = null;
+          }
+        };
+      }),
+      connect: vi.fn((params?: { onConnect?: () => void | Promise<void> }) => {
+        // Simulate a reconnect so we can assert automation assignment refresh isn't
+        // blocked after the per-connection metadata refresh.
+        void params?.onConnect?.();
+        void params?.onConnect?.();
+      }),
+      updateMachineMetadata: vi.fn(async () => {}),
+      updateDaemonState: vi.fn(async () => {}),
+      shutdown: vi.fn(),
+    };
+    return {
+      apiMachine,
+      // Capture the fixture when ApiClient.create reads this factory, before
+      // background machine registration can outlive a mocked process.exit.
+      machineSyncClient: vi.fn(() => machineSyncClientOverride ?? apiMachine),
+      setMachineSyncClientOverride: (client: unknown) => { machineSyncClientOverride = client; },
+      machineUpdateListeners,
+      accountSettingsVersionHintListeners,
+      connectedServicesProjectionChangeListeners,
+      emitMachineConnectionState: (state: any) => machineConnectionStateListener?.(state),
+    };
+  }
+  let machineFixture = createMachineFixture();
 
   const lockHandle = { release: vi.fn(async () => {}) };
 
@@ -356,10 +456,10 @@ const harness = vi.hoisted(() => {
     automationWorkerRefreshAssignments,
     automationWorkerPause,
     automationWorkerResume,
-    apiMachine,
-    machineSyncClient,
+    get apiMachine() { return machineFixture.apiMachine; },
+    get machineSyncClient() { return machineFixture.machineSyncClient; },
     setMachineSyncClientOverride: (client: unknown) => {
-      machineSyncClientOverride = client;
+      machineFixture.setMachineSyncClientOverride(client);
     },
     axiosGet,
     readAccountChangesCursor,
@@ -372,31 +472,24 @@ const harness = vi.hoisted(() => {
     connectedServiceQuotasResume,
     connectedServiceQuotasStop,
     createDaemonShutdownController,
-    emitMachineConnectionState: (state: any) => machineConnectionStateListener?.(state),
+    emitMachineConnectionState: (state: any) => machineFixture.emitMachineConnectionState(state),
     setAutoShutdownAfterAutomationStart: (value: boolean) => {
       autoShutdownAfterAutomationStart = value;
     },
-    setActiveAccountSettingsSnapshot: (snapshot: Record<string, unknown> | null) => {
-      activeAccountSettingsSnapshot = snapshot;
-    },
-    getActiveAccountSettingsSnapshot: () => activeAccountSettingsSnapshot,
     setDaemonControlServerParams: (params: unknown) => {
       daemonControlServerParams = params;
     },
     getDaemonControlServerParams: () => daemonControlServerParams,
-    machineUpdateListeners,
-    accountSettingsVersionHintListeners,
-    connectedServicesProjectionChangeListeners,
+    get machineUpdateListeners() { return machineFixture.machineUpdateListeners; },
+    get accountSettingsVersionHintListeners() { return machineFixture.accountSettingsVersionHintListeners; },
+    get connectedServicesProjectionChangeListeners() { return machineFixture.connectedServicesProjectionChangeListeners; },
     listConnectedServiceAuthGroups,
     getConnectedServiceAuthGroup,
     getAccountEncryptionMode,
     getConnectedServiceCredentialPlain,
     getConnectedServiceCredentialSealed,
     resetDaemonListeners: () => {
-      machineConnectionStateListener = null;
-      machineUpdateListeners.splice(0, machineUpdateListeners.length);
-      accountSettingsVersionHintListeners.splice(0, accountSettingsVersionHintListeners.length);
-      connectedServicesProjectionChangeListeners.splice(0, connectedServicesProjectionChangeListeners.length);
+      machineFixture = createMachineFixture();
       daemonControlServerParams = null;
     },
     requestShutdown: (source: ShutdownSource) => requestShutdownRef?.(source),
@@ -424,12 +517,10 @@ vi.mock('@/api/api', () => ({
   isMachineContentPublicKeyMismatchError: vi.fn(() => false),
 }));
 
-vi.mock('axios', () => ({
-  default: {
-    get: harness.axiosGet,
-    isAxiosError: (error: unknown) => Boolean((error as { isAxiosError?: unknown } | null)?.isAxiosError),
-  },
-}));
+vi.mock('axios', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('axios')>();
+  return { ...actual, default: { ...actual.default, get: harness.axiosGet } };
+});
 
 vi.mock('@/api/accountProfile', () => ({
   fetchAccountProfile: vi.fn(async () => ({
@@ -506,6 +597,7 @@ vi.mock('@/configuration', () => ({
     apiServerUrl: 'https://api.happier.dev',
     webappUrl: 'https://happier.dev',
     activeServerDir: '/tmp/server',
+    connectedServiceMemberHoldsFile: '/tmp/home/connected-service-member-holds.json',
     daemonStateFile: '/tmp/server/daemon.state.json',
     daemonReattachCatchUpConcurrency: 4,
     daemonSpawnExistingSessionWaitForExitMs: 5_000,
@@ -577,11 +669,14 @@ vi.mock('@/backends/catalog', async (importOriginal) => ({
 }));
 
 vi.mock('@/persistence', async (importOriginal) => {
-  const { requireEncryptionCredentials } = await importOriginal<typeof import('@/persistence')>();
+  const { parseDaemonLockPid, reclaimDeadDaemonPublication, requireEncryptionCredentials } = await importOriginal<typeof import('@/persistence')>();
   const writeDaemonState = vi.fn();
   const clearDaemonState = vi.fn(async () => true);
   return {
     requireEncryptionCredentials,
+    parseDaemonLockPid,
+    reclaimDeadDaemonPublication,
+    readDaemonState: vi.fn<typeof import('@/persistence').readDaemonState>(async () => null),
     clearDaemonState,
     writeDaemonState,
     writeDaemonStateIfLockOwned: vi.fn((state: unknown) => {
@@ -598,17 +693,15 @@ vi.mock('@/persistence', async (importOriginal) => {
   };
 });
 
-vi.mock('@/settings/accountSettings/activeAccountSettingsSnapshot', () => ({
-  getActiveAccountSettingsSnapshot: vi.fn(() => harness.getActiveAccountSettingsSnapshot()),
-}));
-
-vi.mock('@/settings/accountSettings/bootstrapAccountSettingsContext', () => ({
+vi.mock('@/settings/accountSettings/bootstrapAccountSettingsContext', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/settings/accountSettings/bootstrapAccountSettingsContext')>(),
   bootstrapAccountSettingsContext: harness.bootstrapAccountSettingsContext,
 }));
 
 vi.mock('@/settings/accountSettings/refreshAccountSettingsForMinimumVersion', () => ({
   refreshAccountSettingsForMinimumVersion: vi.fn(async (params: { credentials: unknown; minSettingsVersion?: number | null; mode?: string; forceRefresh?: boolean }) => {
-    const active = harness.getActiveAccountSettingsSnapshot();
+    const { getActiveAccountSettingsSnapshot } = await import('@/settings/accountSettings/activeAccountSettingsSnapshot');
+    const active = getActiveAccountSettingsSnapshot();
     if (
       !params.forceRefresh
       &&
@@ -640,7 +733,6 @@ vi.mock('./controlClient', async (importOriginal) => ({
   cleanupDaemonState: vi.fn(async () => {}),
   isDaemonRunningCurrentlyInstalledHappyVersion: vi.fn(async () => false),
   resolveDaemonSpawnSessionByNonce: vi.fn(async () => null),
-  stopDaemon: vi.fn(async () => {}),
 }));
 
 vi.mock('@/daemon/ownership/evaluateCurrentDaemonOwner', () => ({
@@ -716,10 +808,6 @@ vi.mock('@/integrations/tmux', () => ({
   selectPreferredTmuxSessionName: vi.fn(),
   TmuxUtilities: {},
   isTmuxAvailable: vi.fn(() => false),
-}));
-
-vi.mock('@/terminal/runtime/terminalConfig', () => ({
-  resolveTerminalRequestFromSpawnOptions: vi.fn(() => ({ requested: null })),
 }));
 
 vi.mock('@/terminal/runtime/envVarSanitization', () => ({
@@ -906,7 +994,7 @@ const CLAUDE_CONNECTED_BINDINGS = {
   },
 } as const;
 
-function sharedClaudeAccountSettingsSnapshot(): Record<string, unknown> {
+function sharedClaudeAccountSettingsSnapshot() {
   return {
     settingsVersion: 3,
     settings: {
@@ -1128,12 +1216,49 @@ function readCapturedDaemonControlToken(): string {
   return controlToken;
 }
 
+async function withIncumbentDaemon(check: (pid: number) => Promise<void>): Promise<void> {
+  const { configuration } = await import('@/configuration');
+  const { resolveComparableCliVersion } = await import('./resolveComparableCliVersion');
+  const { spawnStoppableHttpDaemon } = await import('./testkit/fakeDaemonLifecycle.testkit');
+  const { readDaemonState } = await import('@/persistence');
+  const persistence = await vi.importActual<typeof import('@/persistence')>('@/persistence');
+  const httpPort = await reserveEphemeralPort();
+  const controlToken = 'automation-incumbent';
+  const publicationDir = await createTempDir('happier-automation-incumbent-');
+  const daemonStateFile = join(publicationDir, CANONICAL_DAEMON_STATE_BASENAME);
+  const daemonLockFile = `${daemonStateFile}.lock`;
+  const originalPaths = { daemonStateFile: configuration.daemonStateFile, daemonLockFile: configuration.daemonLockFile };
+  const incumbent = spawnStoppableHttpDaemon(httpPort, 200, { controlToken });
+  try {
+    expect(await waitForHttpReady(httpPort, { timeoutMs: 60_000 })).toBe(true);
+    Object.assign(configuration, { daemonStateFile, daemonLockFile });
+    writeFileSync(daemonLockFile, String(incumbent.pid));
+    persistence.writeDaemonState({
+      pid: incumbent.pid,
+      httpPort,
+      controlToken,
+      machineId: 'machine-automation',
+      startedAt: Date.now(),
+      startedWithCliVersion: resolveComparableCliVersion({
+        fallbackVersion: packageJson.version,
+        readFileSyncImpl: readFileSync,
+      }),
+    });
+    vi.mocked(readDaemonState).mockImplementation(persistence.readDaemonState);
+    await check(incumbent.pid);
+  } finally {
+    Object.assign(configuration, originalPaths);
+    if (!await waitForProcessExit(incumbent.pid, { timeoutMs: 1 })) await incumbent.kill();
+    await removeTempDir(publicationDir);
+  }
+}
+
 describe('startDaemon automation wiring (integration)', () => {
   beforeEach(async () => {
     vi.resetModules();
     vi.clearAllMocks();
     harness.setAutoShutdownAfterAutomationStart(true);
-    harness.setActiveAccountSettingsSnapshot(null);
+    await setAccountSettingsSnapshot(null);
     harness.resetDaemonListeners();
     await resetAutomationDaemonTestDefaults();
   });
@@ -1142,6 +1267,29 @@ describe('startDaemon automation wiring (integration)', () => {
     vi.restoreAllMocks();
     harness.setAutoShutdownAfterAutomationStart(true);
     harness.resetDaemonListeners();
+  });
+
+  it('keeps a retired API machine acquisition out of the next fixture connection listeners', async () => {
+    const { ApiClient } = await import('@/api/api');
+    const retiredApi = await ApiClient.create(automationCredentials);
+    harness.resetDaemonListeners();
+    const currentListener = vi.fn();
+    harness.apiMachine.onConnectionStateChange(currentListener);
+    const retiredClient = await retiredApi.machineSyncClient(createRegisteredMachine('machine-automation'));
+    const retiredListener = vi.fn();
+    retiredClient.onConnectionStateChange(retiredListener);
+    const state = {
+      phase: 'online' as const,
+      reason: 'initial_connect' as const,
+      attempt: 0,
+      nextRetryAt: null,
+      lastConnectedAt: Date.now(),
+      lastDisconnectedAt: null,
+      lastErrorMessage: null,
+    };
+    harness.emitMachineConnectionState(state);
+    expect(currentListener).toHaveBeenCalledWith(state);
+    expect(retiredListener).not.toHaveBeenCalled();
   });
 
   it('drains a stranded runtime-auth report through source authorization after publishing daemon state', async () => {
@@ -1286,7 +1434,7 @@ describe('startDaemon automation wiring (integration)', () => {
   it('fails closed before child launch when connected-service resume reachability is unavailable', async () => {
     const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
     harness.setAutoShutdownAfterAutomationStart(false);
-    harness.setActiveAccountSettingsSnapshot(sharedClaudeAccountSettingsSnapshot());
+    await setAccountSettingsSnapshot(sharedClaudeAccountSettingsSnapshot());
 
     try {
       const {
@@ -1347,7 +1495,7 @@ describe('startDaemon automation wiring (integration)', () => {
   it('continues to child launch when connected-service resume reachability resolves', async () => {
     const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
     harness.setAutoShutdownAfterAutomationStart(false);
-    harness.setActiveAccountSettingsSnapshot(sharedClaudeAccountSettingsSnapshot());
+    await setAccountSettingsSnapshot(sharedClaudeAccountSettingsSnapshot());
 
     try {
       const { resolveConnectedServiceAuthForSpawn } = await import('./connectedServices/resolveConnectedServiceAuthForSpawn');
@@ -1402,7 +1550,7 @@ describe('startDaemon automation wiring (integration)', () => {
   it('gates runtime-snapshot replayed vendor resume ids before child launch', async () => {
     const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
     harness.setAutoShutdownAfterAutomationStart(false);
-    harness.setActiveAccountSettingsSnapshot(sharedClaudeAccountSettingsSnapshot());
+    await setAccountSettingsSnapshot(sharedClaudeAccountSettingsSnapshot());
 
     try {
       const {
@@ -1470,31 +1618,28 @@ describe('startDaemon automation wiring (integration)', () => {
     }
   });
 
-  it('checks same-version daemon compatibility after auth resolves the current machine id', async () => {
-    const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
-
-    try {
-      const { authAndSetupMachineIfNeeded } = await import('@/ui/auth');
-      const { isDaemonRunningCurrentlyInstalledHappyVersion } = await import('./controlClient');
-      (isDaemonRunningCurrentlyInstalledHappyVersion as unknown as { mockResolvedValueOnce: (value: unknown) => void }).mockResolvedValueOnce(true);
-
+  it('keeps a same-version incumbent when auth resolves the same machine id', async () => {
+    let workerStartedBeforeExit: boolean | undefined;
+    const exitSpy = vi.spyOn(process, 'exit')
+      .mockImplementation((() => undefined) as never)
+      .mockImplementationOnce(() => {
+        workerStartedBeforeExit = harness.startAutomationWorker.mock.calls.length > 0;
+        return undefined as never;
+      });
+    await withIncumbentDaemon(async (pid) => {
       const { startDaemon } = await import('./startDaemon');
       await startDaemon();
 
-      expect(authAndSetupMachineIfNeeded).toHaveBeenCalledTimes(1);
-      expect(isDaemonRunningCurrentlyInstalledHappyVersion).toHaveBeenCalledWith({
-        expectedMachineId: 'machine-automation',
-      });
-      expect(exitSpy).toHaveBeenCalledWith(0);
-    } finally {
-      exitSpy.mockRestore();
-    }
+      expect(() => process.kill(pid, 0)).not.toThrow();
+      expect(exitSpy).toHaveBeenNthCalledWith(1, 0);
+      expect(workerStartedBeforeExit).toBe(false);
+    });
   });
 
   it('restarts a same-version daemon when machine registration rotates the machine id before startup', async () => {
-    const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+    vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
 
-    try {
+    await withIncumbentDaemon(async (pid) => {
       const { ensureMachineRegistered } = await import('@/api/machine/ensureMachineRegistered');
       const ensureMachineRegisteredMock = ensureMachineRegistered as unknown as {
         mockImplementation: (impl: (params: { machineId: string }) => unknown) => void;
@@ -1508,13 +1653,6 @@ describe('startDaemon automation wiring (integration)', () => {
         };
       });
 
-      const { isDaemonRunningCurrentlyInstalledHappyVersion, stopDaemon } = await import('./controlClient');
-      (isDaemonRunningCurrentlyInstalledHappyVersion as unknown as {
-        mockImplementation: (impl: (params?: { expectedMachineId?: string | null }) => boolean) => void;
-      }).mockImplementation((params?: { expectedMachineId?: string | null }) => (
-        params?.expectedMachineId === 'machine-automation'
-      ));
-
       const { writeDaemonState } = await import('@/persistence');
       const { startDaemon } = await import('./startDaemon');
       await startDaemon();
@@ -1524,7 +1662,10 @@ describe('startDaemon automation wiring (integration)', () => {
         'Expected automation worker to start after machine registration rotation',
       );
 
-      expect(stopDaemon).toHaveBeenCalledTimes(1);
+      expect(await waitForProcessExit(pid, { timeoutMs: 1_000 })).toBe(true);
+      const { configuration } = await import('@/configuration');
+      expect(existsSync(configuration.daemonStateFile)).toBe(false);
+      expect(existsSync(configuration.daemonLockFile)).toBe(false);
       expect(ensureMachineRegistered).toHaveBeenCalledTimes(2);
       expect(vi.mocked(ensureMachineRegistered).mock.calls[0]?.[0]).not.toHaveProperty('daemonState');
       expect(vi.mocked(ensureMachineRegistered).mock.calls[1]?.[0]).toEqual(expect.objectContaining({
@@ -1538,9 +1679,7 @@ describe('startDaemon automation wiring (integration)', () => {
         machineId: 'machine-rotated',
       }));
       expect(harness.startAutomationWorker).toHaveBeenCalledTimes(1);
-    } finally {
-      exitSpy.mockRestore();
-    }
+    });
   });
 
   it('backs off machine registration retries after transient failures', async () => {
@@ -1968,10 +2107,12 @@ describe('startDaemon automation wiring (integration)', () => {
       expect(harness.apiMachine.recoverDaemonTerminalSessionMutationJournals).toHaveBeenCalledOnce();
       expect(harness.apiMachine.recoverDaemonTerminalSessionMutationJournals.mock.invocationCallOrder[0])
         .toBeLessThan(harness.apiMachine.connect.mock.invocationCallOrder[0]!);
-      expect(harness.apiMachine.onConnectedServicesProjectionChange).toHaveBeenCalledOnce();
-      expect(harness.apiMachine.onConnectedServicesProjectionChange.mock.invocationCallOrder[0])
-        .toBeLessThan(harness.apiMachine.connect.mock.invocationCallOrder[0]!);
-      expect(harness.connectedServicesProjectionChangeListeners).toHaveLength(1);
+      // Generation reconciliation and provider settings must both subscribe before connect.
+      expect(harness.apiMachine.onConnectedServicesProjectionChange).toHaveBeenCalledTimes(2);
+      for (const order of harness.apiMachine.onConnectedServicesProjectionChange.mock.invocationCallOrder) {
+        expect(order).toBeLessThan(harness.apiMachine.connect.mock.invocationCallOrder[0]!);
+      }
+      expect(harness.connectedServicesProjectionChangeListeners).toHaveLength(2);
       const { fetchSessionsPage } = await import('@/session/transport/http/sessionsHttp');
       vi.mocked(fetchSessionsPage).mockClear();
       const projectionController = new AbortController();
@@ -2209,7 +2350,7 @@ describe('startDaemon automation wiring (integration)', () => {
       const { startDaemon } = await import('./startDaemon');
       run = startDaemon();
       await waitForCondition(
-        () => harness.connectedServicesProjectionChangeListeners.length === 1
+        () => harness.connectedServicesProjectionChangeListeners.length === 2
           && harness.getDaemonControlServerParams() !== null,
         'Expected canonical consumer and projection listener composition',
       );
@@ -2326,7 +2467,7 @@ describe('startDaemon automation wiring (integration)', () => {
       const { startDaemon } = await import('./startDaemon');
       run = startDaemon();
       await waitForCondition(
-        () => harness.connectedServicesProjectionChangeListeners.length === 1
+        () => harness.connectedServicesProjectionChangeListeners.length === 2
           && harness.getDaemonControlServerParams() !== null,
         'Expected canonical consumer and control-server composition',
       );
@@ -2403,7 +2544,7 @@ describe('startDaemon automation wiring (integration)', () => {
       run = startDaemon();
       // A cold daemon module graph can take far longer than the helper's default 2 s to compose.
       await waitForCondition(
-        () => harness.connectedServicesProjectionChangeListeners.length === 1
+        () => harness.connectedServicesProjectionChangeListeners.length === 2
           && harness.getDaemonControlServerParams() !== null,
         'Expected canonical consumer and projection listener composition',
         12_000,
@@ -2456,7 +2597,7 @@ describe('startDaemon automation wiring (integration)', () => {
     let run: Promise<void> | null = null;
     let app: Awaited<ReturnType<typeof createCapturedDaemonControlApp>> | null = null;
     harness.setAutoShutdownAfterAutomationStart(false);
-    harness.setActiveAccountSettingsSnapshot(sharedClaudeAccountSettingsSnapshot());
+    await setAccountSettingsSnapshot(sharedClaudeAccountSettingsSnapshot());
 
     try {
       const webhook = await installActualDaemonClaudeReadinessWebhook(newcomerPid);
@@ -2529,7 +2670,7 @@ describe('startDaemon automation wiring (integration)', () => {
       const { startDaemon } = await import('./startDaemon');
       run = startDaemon();
       await waitForCondition(
-        () => harness.connectedServicesProjectionChangeListeners.length === 1
+        () => harness.connectedServicesProjectionChangeListeners.length === 2
           && harness.getDaemonControlServerParams() !== null,
         'Expected canonical generation and control-server composition',
       );
@@ -2627,7 +2768,7 @@ describe('startDaemon automation wiring (integration)', () => {
     const previousActiveServerDir = configuration.activeServerDir;
     Object.assign(configuration, { activeServerDir });
     harness.setAutoShutdownAfterAutomationStart(false);
-    harness.setActiveAccountSettingsSnapshot(sharedClaudeAccountSettingsSnapshot());
+    await setAccountSettingsSnapshot(sharedClaudeAccountSettingsSnapshot());
 
     try {
       const webhook = await installActualDaemonClaudeReadinessWebhook(pid);
@@ -2709,7 +2850,7 @@ describe('startDaemon automation wiring (integration)', () => {
       const { startDaemon } = await import('./startDaemon');
       run = startDaemon();
       await waitForCondition(
-        () => harness.connectedServicesProjectionChangeListeners.length === 1
+        () => harness.connectedServicesProjectionChangeListeners.length === 2
           && harness.getDaemonControlServerParams() !== null,
         'Expected canonical generation and control-server composition',
       );
@@ -2827,7 +2968,7 @@ describe('startDaemon automation wiring (integration)', () => {
       const { startDaemon } = await import('./startDaemon');
       run = startDaemon();
       await waitForCondition(
-        () => harness.connectedServicesProjectionChangeListeners.length === 1
+        () => harness.connectedServicesProjectionChangeListeners.length === 2
           && harness.getDaemonControlServerParams() !== null,
         'Expected canonical Pi generation and control-server composition',
       );
@@ -3082,7 +3223,7 @@ describe('startDaemon automation wiring (integration)', () => {
       run = startDaemon();
       await Promise.race([
         waitForCondition(
-          () => harness.connectedServicesProjectionChangeListeners.length === 1
+          () => harness.connectedServicesProjectionChangeListeners.length === 2
             && harness.getDaemonControlServerParams() !== null,
           'Expected canonical generation and control-server composition',
         ),
@@ -3313,7 +3454,7 @@ describe('startDaemon automation wiring (integration)', () => {
       const { startDaemon } = await import('./startDaemon');
       const run = startDaemon();
       await waitForCondition(
-        () => harness.connectedServicesProjectionChangeListeners.length === 1,
+        () => harness.connectedServicesProjectionChangeListeners.length === 2,
         'Expected connected-services projection composition',
       );
       applySpy.mockClear();
@@ -3726,7 +3867,7 @@ describe('startDaemon automation wiring (integration)', () => {
       const { startDaemon } = await import('./startDaemon');
       run = startDaemon();
       await waitForCondition(
-        () => projectionRegistrationSpy.mock.calls.length === 1 && runtimeRegistry !== null,
+        () => projectionRegistrationSpy.mock.calls.length === 2 && runtimeRegistry !== null,
         'Expected the real ApiMachine projection registration and live runtime registry',
       );
       const apiMachineProjectionOwner = realApiMachine as unknown as {
@@ -3904,7 +4045,7 @@ describe('startDaemon automation wiring (integration)', () => {
 
       run = startDaemon();
       await waitForCondition(
-        () => replacementProjectionRegistrationSpy.mock.calls.length === 1
+        () => replacementProjectionRegistrationSpy.mock.calls.length === 2
           && runtimeRegistry !== null
           && runtimeRegistry !== firstDaemonRuntimeRegistry,
         'Expected passive replacement daemon projection and fresh runtime registry',
@@ -4032,6 +4173,8 @@ describe('startDaemon automation wiring (integration)', () => {
     harness.setAutoShutdownAfterAutomationStart(false);
     const credentialRevisionA = 'csr_aaaaaaaaaaaaaaaaaaaaaa';
     const credentialRevisionB = 'csr_bbbbbbbbbbbbbbbbbbbbbb';
+    const diagnostics = await diagnoseLateDirectProfileRegistration(credentialRevisionB);
+    let run: Promise<void> | undefined;
     try {
       const { HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY } = await import(
         './connectedServices/connectedServiceChildEnvironment'
@@ -4053,10 +4196,12 @@ describe('startDaemon automation wiring (integration)', () => {
         ConnectedServiceRefreshCoordinator.prototype,
         'handleExternalCredentialUpdate',
       );
+      const { startConnectedServiceRefreshStartup } = await import('./connectedServices/startup/refreshStartup');
       const { startDaemon } = await import('./startDaemon');
-      const run = startDaemon();
+      run = startDaemon();
       await waitForCondition(
-        () => harness.connectedServicesProjectionChangeListeners.length === 1 && runtimeRegistry !== null,
+        () => harness.connectedServicesProjectionChangeListeners.length === 2 && runtimeRegistry !== null
+          && vi.mocked(startConnectedServiceRefreshStartup).mock.results.length === 1,
         'Expected connected-services projection and runtime-registry composition',
       );
       const signal = new AbortController().signal;
@@ -4100,7 +4245,7 @@ describe('startDaemon automation wiring (integration)', () => {
       runtimeRegistry!.registerTarget(registration);
       await harness.connectedServicesProjectionChangeListeners[0]?.({ ...projection, source: 'flush-reregistration' });
 
-      expect(applySpy).toHaveBeenCalledOnce();
+      expect(applySpy, diagnostics()).toHaveBeenCalledOnce();
       expect(applySpy).toHaveBeenCalledWith({
         serviceId: 'openai-codex',
         profileId: 'direct',
@@ -4112,22 +4257,44 @@ describe('startDaemon automation wiring (integration)', () => {
         executionAuthority: 'passive_projection',
       });
       expect(fetchSessionsPage).not.toHaveBeenCalled();
-      harness.requestShutdown('happier-cli');
-      await run;
     } finally {
+      harness.requestShutdown('happier-cli');
+      if (run) await run;
       exitSpy.mockRestore();
     }
   });
 
-  it('retries a failed late direct-profile registration on an identical projection, then dedupes after success', async () => {
+  it('retries a failed late direct-profile registration after a stopped daemon finishes startup, then dedupes after success', async () => {
     const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
     harness.setAutoShutdownAfterAutomationStart(false);
     const credentialRevisionA = 'csr_aaaaaaaaaaaaaaaaaaaaaa';
     const credentialRevisionB = 'csr_bbbbbbbbbbbbbbbbbbbbbb';
-    const latePid = 7413;
-    const lateSessionId = 'late-direct-retry-target';
-    let daemonTrackedSessionsByPid: Map<number, TrackedSession> | null = null;
+    const stoppedStartup = createDeferred<void>();
+    let stoppedRun: Promise<void> | undefined;
+    let run: Promise<void> | undefined;
     try {
+      // process.exit is stubbed, so an earlier daemon can still finish startup after a reset.
+      const stoppedMachine = harness.apiMachine;
+      stoppedMachine.connect.mockImplementation(() => {});
+      stoppedMachine.recoverDaemonTerminalSessionMutationJournals.mockImplementationOnce(() => stoppedStartup.promise);
+      const { startDaemon: startStoppedDaemon } = await import('./startDaemon');
+      stoppedRun = startStoppedDaemon();
+      await waitForCondition(() => harness.apiMachine.recoverDaemonTerminalSessionMutationJournals.mock.calls.length === 1,
+        'Expected stopped daemon to pause during machine startup');
+      harness.requestShutdown('happier-cli');
+      await stoppedRun;
+      stoppedRun = undefined;
+      vi.resetModules();
+      vi.clearAllMocks();
+      harness.resetDaemonListeners();
+      await resetAutomationDaemonTestDefaults();
+      stoppedStartup.resolve(undefined);
+      await waitForCondition(() => stoppedMachine.onConnectedServicesProjectionChange.mock.calls.length === 2,
+        'Expected stopped daemon late callbacks');
+      const diagnostics = await diagnoseLateDirectProfileRegistration(credentialRevisionB);
+      const latePid = 7413;
+      const lateSessionId = 'late-direct-retry-target';
+      let daemonTrackedSessionsByPid: Map<number, TrackedSession> | null = null;
       const { HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY } = await import(
         './connectedServices/connectedServiceChildEnvironment'
       );
@@ -4154,9 +4321,9 @@ describe('startDaemon automation wiring (integration)', () => {
         'handleExternalCredentialUpdate',
       );
       const { startDaemon } = await import('./startDaemon');
-      const run = startDaemon();
+      run = startDaemon();
       await waitForCondition(
-        () => harness.connectedServicesProjectionChangeListeners.length === 1
+        () => harness.connectedServicesProjectionChangeListeners.length === 2
           && runtimeRegistry !== null
           && daemonTrackedSessionsByPid !== null,
         'Expected connected-services projection, runtime-registry, and tracked-session composition',
@@ -4212,12 +4379,13 @@ describe('startDaemon automation wiring (integration)', () => {
           }]),
         },
       });
-      await waitForCondition(() => applySpy.mock.calls.length === 1, 'Expected failed registration reconciliation');
+      await waitForCondition(() => applySpy.mock.calls.length === 1, 'Expected failed registration reconciliation')
+        .catch((cause: unknown) => { throw new Error(diagnostics(), { cause }); });
 
       await harness.connectedServicesProjectionChangeListeners[0]?.({ ...projection, source: 'identical-retry' });
       await harness.connectedServicesProjectionChangeListeners[0]?.({ ...projection, source: 'identical-deduped' });
 
-      expect(applySpy).toHaveBeenCalledTimes(2);
+      expect(applySpy, diagnostics()).toHaveBeenCalledTimes(2);
       expect(applySpy).toHaveBeenLastCalledWith({
         serviceId: 'openai-codex',
         profileId: 'direct',
@@ -4228,9 +4396,11 @@ describe('startDaemon automation wiring (integration)', () => {
         },
         executionAuthority: 'passive_projection',
       });
-      harness.requestShutdown('happier-cli');
-      await run;
     } finally {
+      stoppedStartup.resolve(undefined);
+      harness.requestShutdown('happier-cli');
+      if (stoppedRun) await stoppedRun;
+      if (run) await run;
       exitSpy.mockRestore();
     }
   });
@@ -4238,7 +4408,7 @@ describe('startDaemon automation wiring (integration)', () => {
   it('registers a daemon account settings listener that refreshes newer compact live hints', async () => {
     const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
     harness.setAutoShutdownAfterAutomationStart(false);
-    harness.setActiveAccountSettingsSnapshot({ settingsVersion: 2 });
+    await setAccountSettingsSnapshot({ settingsVersion: 2 });
 
     try {
       const { startDaemon } = await import('./startDaemon');
@@ -4260,7 +4430,9 @@ describe('startDaemon automation wiring (integration)', () => {
       }
 
       await waitForCondition(
-        () => harness.bootstrapAccountSettingsContext.mock.calls.length >= 1,
+        () => harness.bootstrapAccountSettingsContext.mock.calls.some(([params]) => (
+          expect.objectContaining({ refresh: 'force' }).asymmetricMatch(params)
+        )),
         'Expected account settings refresh to be triggered by newer compact hint',
       );
 
@@ -4283,7 +4455,7 @@ describe('startDaemon automation wiring (integration)', () => {
   it('forces an authoritative refresh for equal daemon account settings live hints', async () => {
     const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
     harness.setAutoShutdownAfterAutomationStart(false);
-    harness.setActiveAccountSettingsSnapshot({ settingsVersion: 3 });
+    await setAccountSettingsSnapshot({ settingsVersion: 3 });
 
     try {
       const { startDaemon } = await import('./startDaemon');
@@ -4305,7 +4477,9 @@ describe('startDaemon automation wiring (integration)', () => {
       }
 
       await waitForCondition(
-        () => harness.bootstrapAccountSettingsContext.mock.calls.length >= 1,
+        () => harness.bootstrapAccountSettingsContext.mock.calls.some(([params]) => (
+          expect.objectContaining({ refresh: 'force' }).asymmetricMatch(params)
+        )),
         'Expected equal-version live hint to force an authoritative account settings refresh',
       );
       expect(harness.bootstrapAccountSettingsContext).toHaveBeenCalledWith(expect.objectContaining({
@@ -4324,7 +4498,7 @@ describe('startDaemon automation wiring (integration)', () => {
   it('forces account settings refresh for conservative reconnect hints without a version', async () => {
     const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
     harness.setAutoShutdownAfterAutomationStart(false);
-    harness.setActiveAccountSettingsSnapshot({ settingsVersion: 3 });
+    await setAccountSettingsSnapshot({ settingsVersion: 3 });
 
     try {
       const { startDaemon } = await import('./startDaemon');
@@ -4341,7 +4515,9 @@ describe('startDaemon automation wiring (integration)', () => {
       }
 
       await waitForCondition(
-        () => harness.bootstrapAccountSettingsContext.mock.calls.length >= 1,
+        () => harness.bootstrapAccountSettingsContext.mock.calls.some(([params]) => (
+          expect.objectContaining({ refresh: 'force' }).asymmetricMatch(params)
+        )),
         'Expected conservative reconnect hint to force account settings refresh',
       );
 
@@ -4421,7 +4597,7 @@ describe('startDaemon automation wiring (integration)', () => {
 
     try {
       const { resolveAccountSettingsScopeKey } = await import('@/settings/accountSettings/accountSettingsScopeKey');
-      harness.setActiveAccountSettingsSnapshot({
+      await setAccountSettingsSnapshot({
         settingsVersion: 14,
         scopeKey: resolveAccountSettingsScopeKey(automationCredentials),
       });
@@ -4471,7 +4647,7 @@ describe('startDaemon automation wiring (integration)', () => {
   it('spawns without an account settings version hint when daemon freshness refresh fails', async () => {
     const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
     harness.setAutoShutdownAfterAutomationStart(false);
-    harness.setActiveAccountSettingsSnapshot(null);
+    await setAccountSettingsSnapshot(null);
     harness.bootstrapAccountSettingsContext.mockRejectedValueOnce(
       Object.assign(new Error('Account settings are not fresh enough for this session spawn.'), {
         code: 'ACCOUNT_SETTINGS_STALE',

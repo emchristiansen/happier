@@ -13,6 +13,7 @@ import {
 import { createSessionMessageMetaSchema } from './sessionMessageMeta.js';
 import type { SessionMessageMeta } from './sessionMessageMeta.js';
 import { lazySchema } from '../lazySchema.js';
+import { SESSION_EVENT_ACTION_SIDECAR_KEY } from './sessionEventActionV1.js';
 
 const UsageDataSchema = lazySchema(() => z
   .object({
@@ -20,6 +21,7 @@ const UsageDataSchema = lazySchema(() => z
     cache_creation_input_tokens: z.number().optional(),
     cache_read_input_tokens: z.number().optional(),
     output_tokens: z.number(),
+    context_usage_scope: z.enum(['turn_aggregate', 'accounting_only']).optional().catch(undefined),
     // Some upstream providers emit `service_tier: null` in error payloads.
     // Treat null as “unknown” so we don't drop the whole message.
     service_tier: z.string().nullish(),
@@ -648,6 +650,8 @@ const AgentEventSchema = lazySchema(() => z.discriminatedUnion('type', [
        * divider, never silenced, and never a departure boundary.
        */
       [SESSION_AGENT_TRANSITION_DIVIDER_SIDECAR_KEY]: z.unknown().optional(),
+      /** The notice's action, read only through `readSessionEventActionV1`; `unknown` for the reason above. */
+      [SESSION_EVENT_ACTION_SIDECAR_KEY]: z.unknown().optional(),
     }),
   ),
   withAgentEventLifecycle(

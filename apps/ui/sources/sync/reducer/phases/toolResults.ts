@@ -1,20 +1,20 @@
-import type { TracedMessage } from '../reducerTracer';
+import { getProcessedKey, type TracedMessage } from '../reducerTracer';
 import type { ReducerState } from '../reducer';
 import { applyToolResultUpdateToReducerMessage } from '../helpers/applyToolResultUpdateToReducerMessage';
 import { bufferOrphanToolResult } from '../helpers/orphanToolResults';
+import { coerceStreamingToolResultChunk } from '../helpers/streamingToolResult';
 import type { ToolResultUpdate } from '../helpers/toolResultUpdateTypes';
 import { selectToolResultSessionMediaMeta } from '@/sync/domains/sessionMedia/sessionMediaMessageMeta';
+import type { NormalizedMessage } from '@/sync/typesRaw/normalize';
 
-function toToolResultUpdate(c: Readonly<{
-    tool_use_id: string;
-    content: unknown;
-    is_error: boolean;
-    permissions?: ToolResultUpdate['permissions'];
-}>): ToolResultUpdate {
+type NormalizedToolResult = Extract<Extract<NormalizedMessage, { role: 'agent' }>['content'][number], { type: 'tool-result' }>;
+
+export function toToolResultUpdate(c: NormalizedToolResult): ToolResultUpdate {
     return {
         tool_use_id: c.tool_use_id,
         content: c.content,
         is_error: c.is_error,
+        ...(c.subagentModelId ? { subagentModelId: c.subagentModelId } : {}),
         ...(c.permissions ? { permissions: c.permissions } : {}),
     };
 }
@@ -24,6 +24,13 @@ export function resolveSidechainPermissionMirror(state: ReducerState, toolUseId:
     const messageId = state.toolIdToMessageId.get(toolUseId);
     const message = messageId ? state.messages.get(messageId) : null;
     return message?.realID == null && message?.tool?.permission ? messageId ?? null : null;
+}
+
+/** Transcript descendants belong to the nested call rather than its permission mirror. */
+export function resolveSidechainParentMessageId(state: ReducerState, sidechainId: string): string | null {
+    return state.sidechainToolIdToMessageId.get(sidechainId)
+        ?? state.toolIdToMessageId.get(sidechainId)
+        ?? null;
 }
 
 /** Explicit scope selects its child; an unscoped result requires one current sidechain owner. */
@@ -71,11 +78,12 @@ export function runToolResultsPhase(params: Readonly<{
                             state,
                             toolUseId: c.tool_use_id,
                             result: {
-                                key: `${msg.id}:${contentIndex}`,
+                                key: `${getProcessedKey(msg)}:${contentIndex}`,
                                 createdAt: msg.createdAt,
                                 meta: resultMeta,
                                 toolResult,
                             },
+                            replace: coerceStreamingToolResultChunk(c.content)?.snapshotRevision != null,
                         });
                         continue;
                     }
@@ -93,10 +101,6 @@ export function runToolResultsPhase(params: Readonly<{
                         meta: resultMeta,
                         changed,
                     });
-                    if (sidechain) {
-                        const parentId = state.toolIdToMessageId.get(sidechain.sidechainId);
-                        if (parentId) changed.add(parentId);
-                    }
                 }
             }
         }

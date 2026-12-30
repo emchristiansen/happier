@@ -152,7 +152,7 @@ describe('resolveConnectedServiceAuthForSpawn member holds', () => {
 
   it('spawns as the unheld active member, and after an until-hold expires', async () => {
     const unheld = await spawnWith({ selection: 'group', memberHolds: heldView([['B', 'until_released']]), withCoordinator: false });
-    expect(unheld.outcome.error).toBeInstanceOf(CredentialReadReached);
+    expect(unheld.outcome.error).toMatchObject({ name: 'ConnectedServiceCredentialResolutionError', kind: 'unknown', serviceId: SERVICE_ID, profileId: 'A' });
     expect(unheld.credentialReads).toEqual(['A']);
     const expired = await spawnWith({ selection: 'group', memberHolds: heldView([['A', NOW]]), withCoordinator: false });
     expect(expired.credentialReads).toEqual(['A']);
@@ -163,7 +163,7 @@ describe('resolveConnectedServiceAuthForSpawn member holds', () => {
       selection: 'group', memberHolds: heldView([['A', NOW + 60_000]]), withCoordinator: true,
     });
     expect(activeProfileWrites).toEqual(['B']);
-    expect(outcome.error).toBeInstanceOf(CredentialReadReached);
+    expect(outcome.error).toMatchObject({ name: 'ConnectedServiceCredentialResolutionError', kind: 'unknown', serviceId: SERVICE_ID, profileId: 'B' });
     expect(credentialReads).toEqual(['B']);
   });
 
@@ -171,7 +171,7 @@ describe('resolveConnectedServiceAuthForSpawn member holds', () => {
     const { outcome, credentialReads } = await spawnWith({
       selection: 'profile', memberHolds: heldView([['A', 'until_released']]), withCoordinator: false,
     });
-    expect(outcome.error).toBeInstanceOf(CredentialReadReached);
+    expect(outcome.error).toMatchObject({ name: 'ConnectedServiceCredentialResolutionError', kind: 'unknown', serviceId: SERVICE_ID, profileId: 'A' });
     expect(credentialReads).toEqual(['A']);
   });
 });

@@ -10,7 +10,7 @@ import { upsertStreamSegmentSnapshotMessage } from '../helpers/upsertStreamSegme
 import { restoreSubagentToolFromSyntheticInterruption } from '../helpers/subagentSyntheticInterruption';
 import { normalizeTranscriptSeq } from '../../domains/messages/transcriptOrdering';
 import { drainAndApplyOrphanToolResultsToMessage } from '../helpers/drainAndApplyOrphanToolResultsToMessage';
-import { resolveSidechainToolMessage, resolveSidechainPermissionMirror } from './toolResults';
+import { resolveSidechainToolMessage, resolveSidechainPermissionMirror, resolveSidechainParentMessageId, toToolResultUpdate } from './toolResults';
 
 export function runSidechainsPhase(params: Readonly<{
     state: ReducerState;
@@ -35,8 +35,9 @@ export function runSidechainsPhase(params: Readonly<{
         const streamSegmentLocalId = streamSegmentMeta?.segmentLocalId ?? msg.localId;
         const isStreamSegment = Boolean(streamSegmentKind && streamSegmentLocalId);
 
-        // Skip if we already processed this message (durable stream segments are upserts and must be applied repeatedly).
-        if (!isStreamSegment && state.messageIds.has(msg.id)) continue;
+        // The tracer already deduplicates result revisions, including terminal results delivered after progress.
+        const isToolResult = msg.role === 'agent' && msg.content[0]?.type === 'tool-result';
+        if (!isStreamSegment && !isToolResult && state.messageIds.has(msg.id)) continue;
 
         // Mark as processed
         state.messageIds.set(msg.id, msg.id);
@@ -44,7 +45,7 @@ export function runSidechainsPhase(params: Readonly<{
 
         // Get or create the sidechain array for this Task
         const existingSidechain = state.sidechains.get(sidechainId) || [];
-        const parentMessageId = state.toolIdToMessageId.get(sidechainId) ?? null;
+        const parentMessageId = resolveSidechainParentMessageId(state, sidechainId);
 
         // Process and add new sidechain messages
         if (msg.role === 'agent' && msg.content[0]?.type === 'sidechain') {
@@ -269,12 +270,7 @@ export function runSidechainsPhase(params: Readonly<{
                 } else if (c.type === 'tool-result') {
                     const resultMeta = selectToolResultSessionMediaMeta(msg, c.tool_use_id);
                     // Process tool result in sidechain - update BOTH messages
-                    const toolResult = {
-                        tool_use_id: c.tool_use_id,
-                        content: c.content,
-                        is_error: c.is_error,
-                        ...(c.permissions ? { permissions: c.permissions } : {}),
-                    };
+                    const toolResult = toToolResultUpdate(c);
 
                     // Update the sidechain tool message
                     const sidechainMessageId = resolveSidechainToolMessage(state, c.tool_use_id, sidechainId)?.messageId;
@@ -332,8 +328,6 @@ export function runSidechainsPhase(params: Readonly<{
         const sidechain = resolveSidechainToolMessage(state, toolUseId);
         if (!sidechain) continue;
         drainAndApplyOrphanToolResultsToMessage({ state, toolUseId, messageId: sidechain.messageId, changed });
-        const parentId = state.toolIdToMessageId.get(sidechain.sidechainId);
-        if (parentId) changed.add(parentId);
         stateChanged = true;
     }
     return stateChanged;

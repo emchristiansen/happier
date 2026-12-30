@@ -49,6 +49,7 @@ export type CodexAppServerSessionControlsSnapshot = Readonly<{
     currentModeId: string | null;
     availableModels: SessionModelOption[];
     modelsObserved: boolean;
+    configuredModelId?: string;
     currentModelId: string | null;
     configOptions: SessionConfigOption[];
 }>;
@@ -102,21 +103,24 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     return value as Record<string, unknown>;
 }
 
-function readListEntries(value: unknown): unknown[] | null {
+function readList(value: unknown): { entries: unknown[]; nextCursor: unknown } | null {
     // Codex app-server responses are usually list-like objects with `data`/`items`, but some
-    // call sites may accidentally pass the JSON-RPC envelope (result wrapper). Be liberal in
-    // what we accept so model-scoped options aren't dropped on cold start.
+    // call sites may pass the JSON-RPC envelope (result wrapper).
     let current: unknown = value;
     for (let depth = 0; depth < 3; depth += 1) {
-        if (Array.isArray(current)) return current;
+        if (Array.isArray(current)) return { entries: current, nextCursor: null };
         const record = asRecord(current);
         if (!record) return null;
-        if (Array.isArray(record.items)) return record.items;
-        if (Array.isArray(record.data)) return record.data;
+        const entries = Array.isArray(record.items) ? record.items : record.data;
+        if (Array.isArray(entries)) return { entries, nextCursor: record.nextCursor };
         if (record.result === undefined) return null;
         current = record.result;
     }
     return null;
+}
+
+function readListEntries(value: unknown): unknown[] | null {
+    return readList(value)?.entries ?? null;
 }
 
 function normalizeReasoningEffortLabel(value: string): string {
@@ -176,15 +180,16 @@ function buildReasoningEffortModelOption(params: Readonly<{
         ?? params.record['supported_reasoning_efforts']
         ?? params.record['supported_reasoning_effort'];
     const values = normalizeReasoningEffortChoices(supportedReasoningEffortsRaw);
-    if (values.length === 0) return null;
+    const [firstChoice] = values;
+    if (!firstChoice) return null;
     const defaultReasoningEffortRaw =
         params.record['defaultReasoningEffort']
         ?? params.record['default_reasoning_effort'];
-    const defaultValue = normalizeString(defaultReasoningEffortRaw) ?? values[0]?.value ?? null;
-    if (!defaultValue) return null;
-    const currentValue = params.modelId === params.currentModelId
-        ? (params.currentReasoningEffort ?? defaultValue)
-        : defaultValue;
+    const defaultReasoningEffort = normalizeString(defaultReasoningEffortRaw);
+    const currentReasoningEffort = params.modelId === params.currentModelId ? params.currentReasoningEffort : null;
+    const currentValue = values.find(({ value }) => value === currentReasoningEffort)?.value
+        ?? values.find(({ value }) => value === defaultReasoningEffort)?.value
+        ?? firstChoice.value;
     return {
         id: 'reasoning_effort',
         name: 'Thinking',
@@ -377,7 +382,6 @@ export function resolveCodexAppServerCollaborationModeSelection(params: Readonly
     modelsResponse?: unknown;
     modeId: string;
     currentModelId: string | null;
-    currentReasoningEffort?: string | null;
 }>): CollaborationModeSelection | null {
     const requestedModeId = normalizeString(params.modeId);
     if (!requestedModeId) return null;
@@ -386,7 +390,6 @@ export function resolveCodexAppServerCollaborationModeSelection(params: Readonly
     const modelMasks = normalizeSessionModelMasks({
         value: params.modelsResponse,
         currentModelId: params.currentModelId,
-        currentReasoningEffort: params.currentReasoningEffort,
     });
     const fallbackModelId = modelMasks.find((entry) => entry.isDefault)?.id
         ?? resolveCurrentId(params.modelsResponse, modelMasks, { fallbackToFirst: true });
@@ -398,7 +401,7 @@ export function resolveCodexAppServerCollaborationModeSelection(params: Readonly
             mode: match.mode,
             settings: {
                 model,
-                reasoning_effort: params.currentReasoningEffort ?? match.reasoningEffort,
+                reasoning_effort: match.reasoningEffort,
                 developer_instructions: null,
             },
         },
@@ -408,6 +411,7 @@ export function resolveCodexAppServerCollaborationModeSelection(params: Readonly
 export async function readCodexAppServerSessionControls(params: Readonly<{
     client: JsonRpcClient;
     authMethod?: string | null;
+    configuredModelCwd?: string;
     currentModeId?: string | null;
     currentModelId?: string | null;
     currentReasoningEffort?: string | null;
@@ -415,12 +419,21 @@ export async function readCodexAppServerSessionControls(params: Readonly<{
 }>): Promise<CodexAppServerSessionControlsSnapshot> {
     // Best-effort: Codex app-server endpoints can be feature-gated or versioned. If one endpoint is
     // unavailable, still return whatever we can (most importantly the model list + options).
-    const [modesSettled, modelsSettled] = await Promise.allSettled([
+    const [modesSettled, modelsSettled, configSettled] = await Promise.allSettled([
         params.client.request('collaborationMode/list', {}),
         params.client.request('model/list', {}),
+        params.configuredModelCwd !== undefined
+            ? params.client.request('config/read', { cwd: params.configuredModelCwd, includeLayers: false })
+            : undefined,
     ]);
     const modesResponse = modesSettled.status === 'fulfilled' ? modesSettled.value : null;
     const modelsResponse = modelsSettled.status === 'fulfilled' ? modelsSettled.value : null;
+    const configResponse = configSettled.status === 'fulfilled' ? asRecord(configSettled.value) : null;
+    const config = asRecord(configResponse?.config);
+    const configuredModelId = normalizeString(config?.model);
+    const configuredEffort = normalizeString(config?.model_reasoning_effort);
+    const configuredEffortModelId = configuredModelId ?? (configuredEffort ? resolveCurrentId(modelsResponse, []) : null);
+    const modelIdForOptions = params.currentModelId ?? configuredEffortModelId;
 
     const availableModesWithMasks = normalizeCollaborationModeMasks(modesResponse);
     const availableModes = availableModesWithMasks.map(({ id, name, description }) => ({
@@ -434,21 +447,25 @@ export async function readCodexAppServerSessionControls(params: Readonly<{
     const availableModels = normalizeSessionModelMasks({
         value: modelsResponse,
         authMethod: params.authMethod,
-        currentModelId: params.currentModelId ?? null,
-        currentReasoningEffort: params.currentReasoningEffort,
+        currentModelId: modelIdForOptions,
+        currentReasoningEffort: params.currentReasoningEffort
+            ?? (modelIdForOptions === configuredEffortModelId ? configuredEffort : null),
         currentServiceTier: params.currentServiceTier,
     }).map(({ isDefault, ...entry }) => entry);
     const currentModelId = availableModels.some((entry) => entry.id === params.currentModelId)
         ? params.currentModelId ?? null
         : resolveCurrentId(modelsResponse, availableModels, { fallbackToFirst: true });
-    const modelEntries = readListEntries(modelsResponse);
-    const modelsObserved = modelEntries !== null && (modelEntries.length === 0 || availableModels.length > 0);
+    const modelList = readList(modelsResponse);
+    const modelsObserved = modelList !== null && (modelList.entries.length === 0 || availableModels.length > 0);
+    // The picker can show a partial list, but absence from the first page cannot justify a warning.
+    const catalogComplete = modelsObserved && modelList?.nextCursor == null;
 
     return {
         availableModes,
         currentModeId,
         availableModels,
         modelsObserved,
+        ...(configuredModelId && catalogComplete ? { configuredModelId } : {}),
         currentModelId,
         configOptions: [],
     };

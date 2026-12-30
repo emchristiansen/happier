@@ -1,13 +1,14 @@
 import * as React from 'react';
 import type { DirectSessionActivityV1, DirectSessionsProviderId, DirectSessionsSource } from '@happier-dev/protocol';
 
-import { machineDirectSessionsCandidatesList } from '@/sync/ops/machineDirectSessions';
+import { ACP_SESSION_LIST_REQUIRES_DAEMON_UPGRADE, machineDirectSessionsCandidatesList } from '@/sync/ops/machineDirectSessions';
 import { t } from '@/text';
 
 export type DirectBrowseCandidate = Readonly<{
     remoteSessionId: string;
     title?: string;
     updatedAtMs: number;
+    createdAtMs?: number;
     activity?: DirectSessionActivityV1;
     details?: Record<string, unknown>;
 }>;
@@ -34,6 +35,7 @@ function mergeDirectBrowseCandidate(current: DirectBrowseCandidate, next: Direct
         remoteSessionId: current.remoteSessionId,
         title: hasCandidateTitle(next) ? next.title : current.title,
         updatedAtMs: Math.max(current.updatedAtMs, next.updatedAtMs),
+        createdAtMs: next.createdAtMs ?? current.createdAtMs,
         activity: next.activity ?? current.activity,
         details: mergeCandidateDetails(current.details, next.details),
     };
@@ -46,6 +48,7 @@ function compareDirectBrowseCandidates(a: DirectBrowseCandidate, b: DirectBrowse
 function mergeDirectBrowseCandidates(
     current: readonly DirectBrowseCandidate[],
     next: readonly DirectBrowseCandidate[],
+    mode: 'append' | 'merge',
 ): readonly DirectBrowseCandidate[] {
     const merged = new Map<string, DirectBrowseCandidate>();
     for (const candidate of current) {
@@ -55,7 +58,8 @@ function mergeDirectBrowseCandidates(
         const existing = merged.get(candidate.remoteSessionId);
         merged.set(candidate.remoteSessionId, existing ? mergeDirectBrowseCandidate(existing, candidate) : candidate);
     }
-    return Array.from(merged.values()).sort(compareDirectBrowseCandidates);
+    const candidates = Array.from(merged.values());
+    return mode === 'merge' ? candidates.sort(compareDirectBrowseCandidates) : candidates;
 }
 
 export function useDirectBrowseCandidates(params: Readonly<{
@@ -90,6 +94,7 @@ export function useDirectBrowseCandidates(params: Readonly<{
             setLoadingMore(true);
         } else {
             setLoading(true);
+            setLoadingMore(false);
             setSearchAugmenting(false);
             setError(null);
         }
@@ -115,7 +120,9 @@ export function useDirectBrowseCandidates(params: Readonly<{
                 if (mode === 'merge') {
                     return false;
                 }
-                setError(result.error);
+                setError(result.error === ACP_SESSION_LIST_REQUIRES_DAEMON_UPGRADE
+                    ? t('directSessions.browseRequiresDaemonUpgrade')
+                    : result.error);
                 if (!append) {
                     setCandidates([]);
                     setNextCursor(null);
@@ -128,15 +135,14 @@ export function useDirectBrowseCandidates(params: Readonly<{
                 remoteSessionId: candidate.remoteSessionId,
                 title: candidate.title,
                 updatedAtMs: candidate.updatedAtMs,
+                createdAtMs: candidate.createdAtMs,
                 activity: candidate.activity,
                 details: candidate.details,
             })) satisfies readonly DirectBrowseCandidate[];
 
-            setCandidates((current) => {
-                if (mode === 'append') return [...current, ...nextItems];
-                if (mode === 'merge') return mergeDirectBrowseCandidates(current, nextItems);
-                return nextItems;
-            });
+            setCandidates((current) => mode === 'replace'
+                ? nextItems
+                : mergeDirectBrowseCandidates(current, nextItems, mode));
             if (mode === 'merge') {
                 setNextCursor((current) => result.nextCursor ?? (result.searchIncomplete ? current : null));
             } else {

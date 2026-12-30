@@ -1,3 +1,4 @@
+import type { PendingInputSelection } from './types';
 import type { MessageQueue2 } from '@/agent/runtime/modeMessageQueue';
 import { readAuthenticationStatus, isPermanentRequestError } from '@/api/client/httpStatusError';
 import { classifyServerEndpointError } from '@/api/client/classifyServerEndpointError';
@@ -51,7 +52,7 @@ export interface SessionProviderInputConsumerSession {
   }>) => Promise<boolean>) | undefined;
   waitForPendingEligibilityUpdate: (abortSignal?: AbortSignal) => Promise<boolean>;
   waitForMetadataUpdate?: ((abortSignal?: AbortSignal) => Promise<boolean>) | undefined;
-  readRuntimeActivitySnapshotTail?: (() => RuntimeActivitySnapshotTail) | undefined;
+  readRuntimeActivitySnapshotTail?: (() => RuntimeActivitySnapshotTail | undefined) | undefined;
   waitForRuntimeActivitySnapshotTailChange?: ((sequence: number, signal?: AbortSignal) => Promise<boolean>) | undefined;
 }
 
@@ -340,7 +341,10 @@ export function createSessionProviderInputConsumer<Mode, Message>(
   let activeProviderInputDispatches = 0;
   let activePendingMaterializationRequests = 0;
   let providerInputBatchReserved = false;
-  let retainedBatch: MessageBatch<Mode, Message> | null = null;
+  const retainedBatches: MessageBatch<Mode, Message>[] = [];
+  const reservesPendingDelivery = (batch: MessageBatch<Mode, Message>): boolean =>
+    batch.pendingProviderAction !== undefined && batch.userMessageLocalIds?.length === 1;
+
   const activeProviderInputAdmissionWorkDrainWaiters = new Set<() => void>();
 
   const notifyProviderInputAdmissionWorkDrained = (): void => {
@@ -471,7 +475,7 @@ export function createSessionProviderInputConsumer<Mode, Message>(
     const abortSignal = drainOpts?.abortSignal ?? new AbortController().signal;
     const result = await runMaterializationPass(abortSignal, async () => {
       // A retained dequeued batch still owns delivery order; Pending must not overtake it.
-      if (retainedBatch !== null || opts.messageQueue.size() > 0) {
+      if (retainedBatches.length > 0 || opts.messageQueue.size() > 0) {
         return { materialized: 0, stoppedReason: 'drain_disallowed' } as const;
       }
       // Keep the exact localId reservation authoritative before any later claim.
@@ -526,48 +530,44 @@ export function createSessionProviderInputConsumer<Mode, Message>(
       waitForNextInputTurn = previousTurn.catch(() => undefined).then(() => currentTurn);
 
       try {
-        const canStart = await waitForSerializedWaitTurn(previousTurn, waitOpts.abortSignal);
-        if (!canStart || waitOpts.abortSignal.aborted || !providerInputAdmissionOpen) {
+        const selection = waitOpts.selection;
+        const waitSignal = selection
+          ? AbortSignal.any([waitOpts.abortSignal, selection.signal])
+          : waitOpts.abortSignal;
+        const canStart = await waitForSerializedWaitTurn(previousTurn, waitSignal);
+        if (!canStart || waitSignal.aborted || !providerInputAdmissionOpen) {
           return null;
         }
         // Requesting the next input is the provider loop's acknowledgement that the previously
         // returned batch has left the dequeue-to-invocation gap. This is the completion signal
         // for long-lived provider dispatches that consume multiple batches within one dispatch.
         providerInputBatchReserved = false;
-        const batch = retainedBatch ?? await waitForNextInput({
-          ...opts,
-          onMetadataUpdate: waitOpts.onMetadataUpdate === undefined ? opts.onMetadataUpdate : waitOpts.onMetadataUpdate,
-          session: admissionTrackedSession,
-          abortSignal: waitOpts.abortSignal,
-          isProviderInputAdmissionOpen: () => providerInputAdmissionOpen,
-          retryEpisode: materializationRetryEpisode,
-          noInputLog,
-          // A server deferral is an answer, not a failure: it never spends the retry budget.
-          materialize: (pass) => runMaterializationPass(
-            waitOpts.abortSignal,
-            pass,
-            (result) => (result?.kind === 'retry' ? result : null),
-          ),
-        });
-        if (!batch) return null;
-        // Metadata reconciliation can outlive this provider activation. Keep the complete batch
-        // in the session-owned consumer until a live waiter receives it; requeueing would lose
-        // isolation and can let a later control prompt replace its Pending delivery attribution.
-        retainedBatch = batch;
-        if (
-          batch.pendingProviderAction !== undefined
-          && batch.userMessageLocalIds?.length === 1
-        ) {
-          // The queue no longer exposes this batch, but the provider has not accepted it yet.
-          // Reserve local custody across the dequeue-to-dispatch gap.
-          providerInputBatchReserved = true;
+        const accepts = selection?.accepts;
+        const onMetadataUpdate = waitOpts.onMetadataUpdate === undefined
+          ? opts.onMetadataUpdate
+          : waitOpts.onMetadataUpdate;
+        let index = retainedBatches.findIndex((batch) => accepts?.(batch.pendingProviderAction) ?? true);
+        if (index < 0) {
+          const batch = await waitForNextInput({
+            ...opts,
+            onMetadataUpdate,
+            session: admissionTrackedSession,
+            abortSignal: waitSignal,
+            accepts,
+            retryEpisode: materializationRetryEpisode,
+            noInputLog,
+            materialize: (pass) => runMaterializationPass(waitSignal, pass, result => result?.kind === 'retry' ? result : null),
+            isProviderInputAdmissionOpen: () => providerInputAdmissionOpen,
+          });
+          if (!batch) return null;
+          // Keep the dequeued batch, including isolation and Pending attribution, until a
+          // compatible live waiter receives it. Only the serialized wait can move this custody.
+          index = retainedBatches.push(batch) - 1;
         }
-        await callMetadataUpdate(
-          waitOpts.onMetadataUpdate === undefined ? opts.onMetadataUpdate : waitOpts.onMetadataUpdate,
-          waitOpts.abortSignal,
-        );
-        if (waitOpts.abortSignal.aborted || !providerInputAdmissionOpen) return null;
-        retainedBatch = null;
+        await callMetadataUpdate(onMetadataUpdate, waitSignal);
+        if (waitSignal.aborted || !providerInputAdmissionOpen) return null;
+        const [batch] = retainedBatches.splice(index, 1);
+        providerInputBatchReserved = reservesPendingDelivery(batch);
         return batch;
       } finally {
         releaseTurn();
@@ -593,6 +593,9 @@ async function pumpPendingWhileActive(
   }>,
 ): Promise<void> {
   const retryEpisode = opts.retryEpisode;
+  // An explicit delay requests one rejoin of the same ambiguous claim per wake.
+  // Ordinary connection failures still share the consumer's bounded retry episode.
+  let timedRejoinConsumed = false;
   while (!opts.abortSignal.aborted && (opts.shouldContinue?.() ?? true)) {
     const wakeController = new AbortController();
     const onAbort = () => wakeController.abort(opts.abortSignal.reason);
@@ -615,11 +618,13 @@ async function pumpPendingWhileActive(
         || result.stoppedReason === 'aborted' || result.stoppedReason === 'auth_failure'
       ) return;
       if (passDirty) {
+        timedRejoinConsumed = false;
         retryEpisode.freshEvent();
         continue;
       }
       const state = retryEpisode.state;
-      if (state.status === 'retrying') {
+      const timedRejoin = result.stoppedReason === 'retryable_transport' && result.retryAfterMs !== undefined;
+      if (state.status === 'retrying' && !(timedRejoin && timedRejoinConsumed)) {
         const winner = await Promise.race([
           armedWake.then((updated) => ({ kind: 'wake' as const, updated })),
           waitForSessionMetadataRetryBackoff({
@@ -629,11 +634,15 @@ async function pumpPendingWhileActive(
         ]);
         if (winner.kind === 'wake') {
           if (!winner.updated) return;
+          timedRejoinConsumed = false;
           retryEpisode.freshEvent();
+        } else if (timedRejoin) {
+          timedRejoinConsumed = true;
         }
         continue;
       }
       if (!await armedWake) return;
+      timedRejoinConsumed = false;
       retryEpisode.freshEvent();
     } finally {
       opts.abortSignal.removeEventListener('abort', onAbort);
@@ -690,6 +699,7 @@ async function waitForNextInput<Mode, Message>(
   opts: SessionProviderInputConsumerOptions<Mode, Message> & {
     abortSignal: AbortSignal;
     isProviderInputAdmissionOpen: () => boolean;
+    accepts?: PendingInputSelection['accepts'] | undefined;
     retryEpisode: PendingInputRetryEpisode;
     noInputLog: InputConsumerNoInputLog;
     materialize: (pass: () => Promise<MaterializationPassOutcome>) => Promise<MaterializationPassOutcome | undefined>;
@@ -707,6 +717,7 @@ async function waitForNextInput<Mode, Message>(
     let passDirty = false;
     const wakePromise = waitForWakeSignal({
       messageQueue: opts.messageQueue,
+      accepts: opts.accepts,
       waitForPendingEligibilityUpdate: opts.session.waitForPendingEligibilityUpdate,
       waitForMetadataUpdate: opts.session.waitForMetadataUpdate,
       onMetadataUpdate: opts.onMetadataUpdate,
@@ -727,13 +738,13 @@ async function waitForNextInput<Mode, Message>(
     try {
       if (!await opts.session.waitForProviderInputAdmission(opts.abortSignal)
         || opts.abortSignal.aborted || !opts.isProviderInputAdmissionOpen()) return null;
-      let batch = await collectQueuedBatch(opts.messageQueue, opts.abortSignal);
+      let batch = await collectQueuedBatch(opts.messageQueue, opts.abortSignal, opts.accepts);
       let recheckAfterMs: number | undefined;
       if (!batch) {
         const outcome = await opts.materialize(() => materializePendingMessage(opts));
         if (outcome?.kind === 'recheck') recheckAfterMs = outcome.afterMs;
         if (!opts.isProviderInputAdmissionOpen()) return null;
-        batch = await collectQueuedBatch(opts.messageQueue, opts.abortSignal);
+        batch = await collectQueuedBatch(opts.messageQueue, opts.abortSignal, opts.accepts);
       }
       // A dequeued batch is no longer visible in the queue. Hand it to the session-owned
       // consumer, which retains it across metadata reconciliation and activation cancellation.
@@ -783,11 +794,10 @@ async function waitForNextInput<Mode, Message>(
 async function collectQueuedBatch<Mode, Message>(
   messageQueue: MessageQueue2<Mode, Message>,
   abortSignal: AbortSignal,
+  accepts?: PendingInputSelection['accepts'],
 ): Promise<MessageBatch<Mode, Message> | null> {
-  if (messageQueue.size() <= 0) {
-    return null;
-  }
-  return await messageQueue.waitForMessagesAndGetAsString(abortSignal);
+  if (!messageQueue.hasEligibleMessages(accepts)) return null;
+  return await messageQueue.waitForMessagesAndGetAsString(abortSignal, accepts);
 }
 
 async function materializePendingMessage<Mode, Message>(
@@ -1052,6 +1062,7 @@ function logTerminalAuthDrainStop(opts: DrainPendingOptions, status: 401 | 403 |
 }
 
 async function waitForWakeSignal<Mode, Message>(opts: {
+  accepts?: PendingInputSelection['accepts'] | undefined;
   messageQueue?: MessageQueue2<Mode, Message>;
   waitForPendingEligibilityUpdate: (abortSignal?: AbortSignal) => Promise<boolean>;
   waitForMetadataUpdate?: ((abortSignal?: AbortSignal) => Promise<boolean>) | undefined;
@@ -1060,7 +1071,7 @@ async function waitForWakeSignal<Mode, Message>(opts: {
   metadataWaitRetryBackoffMs: number;
 }): Promise<WakeWinner> {
   const queueWait = opts.messageQueue
-    ?.waitForMessagesSignal(opts.controller.signal)
+    ?.waitForMessagesSignal(opts.controller.signal, opts.accepts)
     .then((hasMessages) => ({ kind: 'queue' as const, hasMessages }));
   const waitForControls = () => opts.onMetadataUpdate && opts.waitForMetadataUpdate
     ? opts.waitForMetadataUpdate(opts.controller.signal).then(

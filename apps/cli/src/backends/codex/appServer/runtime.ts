@@ -82,6 +82,7 @@ import {
     type DisposableCodexAppServerClient,
     type CodexAppServerRequestOptions,
 } from './client/createCodexAppServerClient';
+import { sanitizeCodexAppServerRpcDiagnosticString } from './client/codexAppServerRpcLogSanitizer';
 import {
     readCodexAppServerResumeRecoveryTimeoutMs,
     readCodexAppServerRpcTimeoutMs,
@@ -116,7 +117,9 @@ import {
     isCodexAppServerMethodNotFoundError,
     isCodexAppServerNoActiveTurnToSteerError,
     isCodexAppServerManagedGranularApprovalRejection,
+    isCodexAppServerThreadRolloutMissingError,
 } from './appServerCompatibility';
+import { markAgentNativeSessionMissing } from '@/session/agentTransition/agentNativeSessionMissing';
 import { readCodexRateLimitsSnapshot } from './readCodexRateLimitsSnapshot';
 import {
     buildCodexAppServerLegacyPermissionParams,
@@ -135,6 +138,7 @@ import {
 import { mapCodexRateLimitResetCreditsToQuotaRecoveryCredits } from '../quota/codexQuotaRecoveryCredits';
 import { fetchCodexRateLimitResetCredits } from '../quota/codexRateLimitResetCreditsClient';
 import { buildCodexNativeReviewFindingsV2Payload } from '@/agent/reviews/normalize/codex/buildCodexNativeReviewFindingsV2Payload';
+import { parseCodexReviewText } from '@/agent/reviews/normalize/codex/parseCodexReviewText';
 import { resolveCodexAppServerNativeReviewRequest } from './reviews/resolveCodexAppServerNativeReviewRequest';
 import { createCodexAppServerSessionTurnTracker } from './turns/codexAppServerSessionTurnTracker';
 import { CodexAppServerHistoryBoundary } from './codexAppServerHistoryBoundary';
@@ -152,6 +156,7 @@ import {
 import type { CodexChatGptTokensRefreshBridgeResponse } from '../connectedServices/refreshCodexChatGptTokensForBridge';
 import type { CodexConnectedServiceAppliedIdentity } from '../connectedServices/runtimeAppliedIdentity';
 import { applyCodexConnectedServiceAuthGeneration } from '../connectedServices/applyCodexConnectedServiceAuthGeneration';
+import { reconcileCodexResumeRolloutPath } from '../connectedServices/reconcileCodexResumeRolloutPath';
 import { applyCodexAppServerChatGptAuthTokens } from '../connectedServices/authApplication/liveAppServerApply';
 import { isCodexAuthStoreProjectionCurrent } from '../connectedServices/writeCodexAuthStoreFile';
 import { resolveConnectedServiceSelectionHomeDir } from '@/daemon/connectedServices/homes/resolveConnectedServiceHomeDir';
@@ -1141,7 +1146,6 @@ export function createCodexAppServerRuntime(params: Readonly<{
         drainPending: (opts?: DrainPendingOptions) => Promise<DrainPendingResult>;
         pumpPendingWhileActive?: (opts: ActiveTurnPendingPumpOptions) => Promise<void>;
         shouldDrainPendingMessages?: () => boolean;
-        maxPopPerWake?: number;
         drainAfterStartOrLoad?: boolean;
     }>;
     onInFlightSteerAvailabilityChange?: (available: boolean) => void;
@@ -1188,7 +1192,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
     setOnUndeliverablePrompts: (_callback: CodexAppServerUndeliverablePromptsCallback | null) => void;
     setOnPromptsEffectMayHaveOccurred: (_callback: CodexAppServerPromptsEffectMayHaveOccurredCallback | null) => void;
     startReview: (_request: CodexAppServerReviewStartRequest) => Promise<void | UnsupportedSessionRuntimeMethodResult>;
-    startInlineReview: (_input: unknown) => Promise<Readonly<{ ok: true; reviewTurnId: string | null }> | UnsupportedSessionRuntimeMethodResult | Readonly<{ ok: false; errorCode: 'invalid_parameters' | 'inline_review_not_supported'; error: string }>>;
+    startInlineReview: (_input: unknown) => Promise<Readonly<{ ok: true; reviewTurnId: string | null }> | UnsupportedSessionRuntimeMethodResult | Readonly<{ ok: false; errorCode: 'invalid_parameters' | 'inline_review_not_supported' | 'invalid_output'; error: string }>>;
     handleUserMessage: (_request: Readonly<{
         text: string;
         localId?: string;
@@ -1290,6 +1294,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
     let currentCollaborationMode: NonNullable<ReturnType<typeof resolveCodexAppServerCollaborationModeSelection>>['payload'] | null = null;
     let currentModelId: string | null = null;
     let currentReasoningEffort: string | null = null;
+    let observedReasoningEffort: string | null = null;
     let currentServiceTier: string | null = null;
     let hasServiceTierOverride = false;
     let pendingTurnStartSeqInclusive: number | null = null;
@@ -1380,6 +1385,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
         provider: 'codex',
         createSessionForStream: () => params.transcriptSession ?? params.session,
         initialCheckpointDelayMs: CODEX_TRANSCRIPT_INITIAL_CHECKPOINT_DELAY_MS,
+        commitThroughOutbox: true,
     });
     const assistantTextByItemId = new Map<string, string>();
     const reasoningTextByItemId = new Map<string, string>();
@@ -1764,7 +1770,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
     const nativeReviewCompletionTextByStreamScope = new Map<string, string>();
     const rawAssistantFinalByItemKey = new Map<string, PendingRawAssistantFinal>();
     const persistedMediaDedupeKeys = new Set<string>();
-    let activeInlineReview = false;
+    let activeInlineReview: { outputError: string | null } | null = null;
     const canSteerPrompt = (): boolean => {
         return Boolean(
             pendingTurn
@@ -1786,7 +1792,6 @@ export function createCodexAppServerRuntime(params: Readonly<{
         activeTurnPendingPumpController = controller;
         void params.pendingQueue.pumpPendingWhileActive({
             abortSignal: controller.signal,
-            maxPopPerWake: params.pendingQueue.maxPopPerWake,
             // Once the native turn exists, keep the consumer armed through terminal-settling
             // windows too. The server remains the sole owner of whether a row is eligible and
             // whether it resolves to steer or interrupt-and-send.
@@ -1972,12 +1977,12 @@ export function createCodexAppServerRuntime(params: Readonly<{
         return null;
     };
 
-    const publishThreadId = (isExistingResume = false): void => {
+    const publishThreadId = (isExistingResume = false): Promise<void> => {
         if (!canPublishSessionResumeIdentity({
             isExistingResume,
             hasResumeEvidence: nativeReadyThreadId !== null && nativeReadyThreadId === threadId,
-        })) return;
-        void publishCodexSessionIdMetadata({
+        })) return Promise.resolve();
+        return publishCodexSessionIdMetadata({
             session: params.session,
             getCodexThreadId: () => threadId,
             backendMode: 'appServer',
@@ -1999,7 +2004,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
         // A provider turn acknowledgement is the first boundary that proves the fresh thread has
         // accepted work, so only then may its id become Happier's durable resume identity.
         nativeReadyThreadId = candidate.threadId;
-        publishThreadId();
+        void publishThreadId();
         const deferred = deferredUnacknowledgedTerminalNotifications.get(observedTurnId) ?? null;
         clearDeferredUnacknowledgedTerminalNotificationsForOwner(candidate.promise);
         return deferred?.ownerPromise === candidate.promise ? deferred : null;
@@ -2012,8 +2017,11 @@ export function createCodexAppServerRuntime(params: Readonly<{
         const nextThreadId = trimSessionId(requestedThreadId);
         if (!nextThreadId) return;
         threadId = nextThreadId;
-        publishThreadId(true);
+        void publishThreadId(true);
     };
+
+    const resolveCurrentReasoningEffort = (): string | null =>
+        currentReasoningEffort ?? currentCollaborationMode?.settings.reasoning_effort ?? observedReasoningEffort;
 
     const publishSessionControls = async (
         client: DisposableCodexAppServerClient,
@@ -2027,7 +2035,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
             authMethod: environmentAuth.method,
             currentModeId,
             currentModelId,
-            currentReasoningEffort,
+            currentReasoningEffort: resolveCurrentReasoningEffort(),
             currentServiceTier,
             shouldPublish,
         }).catch(() => undefined);
@@ -2455,25 +2463,29 @@ export function createCodexAppServerRuntime(params: Readonly<{
 
     const commitInlineReviewFindings = (
         update: Extract<CodexAppServerStreamUpdate, { type: 'review-mode-completed' }>,
-    ): void => {
+    ): boolean => {
         const reviewText = update.review.trim();
-        if (!reviewText) return;
 
         const reviewTurnId = latestPendingTurnId ?? pendingTurn?.turnId ?? 'unknown-turn';
         const sessionId = trimSessionId(params.session.sessionId) ?? 'current-session';
-        const payload = buildCodexNativeReviewFindingsV2Payload({
+        const parsed = parseCodexReviewText(reviewText);
+        const payload = parsed?.format === 'native' ? buildCodexNativeReviewFindingsV2Payload({
             runId: `session-review:${sessionId}:${reviewTurnId}`,
             callId: update.itemId,
             backendId: 'codex',
             backendTarget: { kind: 'builtInAgent', agentId: 'codex' },
-            rawText: reviewText,
+            review: parsed.review,
             generatedAtMs: Date.now(),
-        });
-        if (!payload) return;
+        }) : null;
+        if (!payload) {
+            if (activeInlineReview) activeInlineReview.outputError = 'Codex review output could not be parsed.';
+            return false;
+        }
+        if (activeInlineReview) activeInlineReview.outputError = null;
 
         const commitSession = params.transcriptSession ?? params.session;
         const sendAgentMessageCommitted = commitSession.sendAgentMessageCommitted;
-        if (typeof sendAgentMessageCommitted !== 'function') return;
+        if (typeof sendAgentMessageCommitted !== 'function') return false;
         startDetachedProviderProjection('review-mode-completed:transcript-ack', () => (
             sendAgentMessageCommitted.call(
                 commitSession,
@@ -2490,11 +2502,19 @@ export function createCodexAppServerRuntime(params: Readonly<{
                 },
             )
         ));
+        return true;
     };
 
     const applyStreamUpdate = async (update: CodexAppServerStreamUpdate, context: StreamUpdateContext): Promise<void> => {
         if (isMeaningfulCodexContextWindowRecoveryActivity(update)) {
             markActiveTurnMeaningfulContextWindowRecoveryActivity();
+        }
+
+        if (update.type === 'native-child-model') {
+            for (const threadId of update.threadIds) {
+                await syntheticSubagentTracker.observeModel(threadId, update.model);
+            }
+            return;
         }
 
         if (update.type === 'provider-user-text') {
@@ -2509,7 +2529,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
             await flushItemTranscriptBoundary(null);
             await params.session.sendUserTextMessageCommitted(update.text, {
                 localId: `codex-app-server-user:${context.streamScopeId}:${update.itemId}`,
-                meta: { importedFrom: 'codex-app-server' },
+                meta: { importedFrom: 'codex-app-server', ...(update.nativeContent ? { codexNativeContent: update.nativeContent } : {}) },
             });
             return;
         }
@@ -2633,8 +2653,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
             deletePendingRawAssistantFinalForNormalizedItem(context.streamScopeId, update.itemId);
             nativeReviewCompletionTextByStreamScope.set(context.streamScopeId, update.review);
             if (activeInlineReview && !context.sidechainId) {
-                commitInlineReviewFindings(update);
-                return;
+                if (commitInlineReviewFindings(update)) return;
             }
             appendStreamFinal(itemKey, update.review, assistantTextByItemId, (deltaText) => {
                 itemTranscriptBridge.appendAssistantDelta({
@@ -3734,7 +3753,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
         }
 
         nativeReadyThreadId = activeThreadId;
-        publishThreadId();
+        void publishThreadId();
 
         pendingTurnStartSeqInclusive = readLastObservedMessageSeq(params.session);
         activeTurnHasMeaningfulContextWindowRecoveryActivity = false;
@@ -3971,10 +3990,13 @@ export function createCodexAppServerRuntime(params: Readonly<{
         });
     };
 
+    let clientLifecycle: AbortController | undefined;
     const ensureClient = async (options: Readonly<{
         reattachRetainedThread?: boolean;
     }> = {}): Promise<DisposableCodexAppServerClient> => {
         if (!clientPromise) {
+            const lifecycle = new AbortController();
+            clientLifecycle = lifecycle;
             const retainedThreadId = options.reattachRetainedThread === false ? null : threadId;
             historyBoundary.beginHydration();
             clientPromise = (params.createClient
@@ -4018,7 +4040,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
                                 if (!activeTurn || !notificationMatchesPendingTurn(notificationParams, notificationTurnId)) {
                                     return;
                                 }
-                                publishThreadId();
+                                void publishThreadId();
                                 await bindActiveNativeTurnIdFromProviderActivity(activeTurn, notificationParams, {
                                     turnId: notificationTurnId,
                                 });
@@ -4037,7 +4059,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
                                 if (nextThreadId && nextThreadId !== threadId) {
                                     threadId = nextThreadId;
                                     nativeReadyThreadId = nextThreadId;
-                                    publishThreadId();
+                                    void publishThreadId();
                                 }
                                 startDetachedProviderProjection('turn/started:context-window', () => (
                                     publishRuntimeContextWindow(readCodexRuntimeContextWindowTokens(notificationParams))
@@ -4125,15 +4147,24 @@ export function createCodexAppServerRuntime(params: Readonly<{
                             }, async () => {
                                 if (attachedClientGeneration !== clientLifecycleGeneration) return;
                                 if (!notificationMatchesPendingTurn(notificationParams)) return;
-                                // App-server `error` is diagnostic and can be followed by more
-                                // activity for the same native turn even when willRetry is false.
-                                // Only the provider's terminal turn notification can release the
-                                // active owner; otherwise a later prompt can start a split-brain
-                                // turn while Codex still considers this one active.
+                                const willRetry = readRecord(notificationParams)?.willRetry === true;
+                                if (willRetry) {
+                                    const payload = readCodexAppServerErrorPayload(notificationParams);
+                                    const diagnostic = payload ? formatCodexAppServerErrorPayloadMessage(payload) : null;
+                                    params.session.sendSessionEvent({
+                                        type: 'message',
+                                        message: diagnostic
+                                            ? sanitizeCodexAppServerRpcDiagnosticString(diagnostic)
+                                            : 'Codex is reconnecting',
+                                    });
+                                }
+
+                                // App-server can continue the same native turn after either value of
+                                // willRetry. Only its terminal notification releases the active turn.
                                 logger.debug('[codex-app-server] Awaiting terminal notification after provider error', {
                                     threadId: readThreadId(notificationParams),
                                     turnId: readProviderEventTurnId(notificationParams),
-                                    willRetry: readRecord(notificationParams)?.willRetry === true,
+                                    willRetry,
                                 });
                             })),
                         ).catch((error) => {
@@ -4330,21 +4361,24 @@ export function createCodexAppServerRuntime(params: Readonly<{
                         }
                     }
                     if (retainedThreadId) {
-                        return resumeThread(client, retainedThreadId, {
-                            preserveRequestedThreadId: true,
-                        }).then(async (resumedThread) => {
-                            await applyStartOrLoadResponse(
-                                client,
-                                resumedThread.nextThreadId,
-                                resumedThread.response,
-                            );
-                            return client;
-                        });
+                        try {
+                            const resumedThread = await resumeThread(client, retainedThreadId, {
+                                signal: lifecycle.signal,
+                                preserveRequestedThreadId: true,
+                            });
+                            lifecycle.signal.throwIfAborted();
+                            await applyStartOrLoadResponse(client, resumedThread.nextThreadId, resumedThread.response);
+                        } catch (error) {
+                            await client.dispose().catch(cleanupError => {
+                                logger.debug('[codex-app-server] Retained reattach cleanup failed', cleanupError);
+                            });
+                            throw error;
+                        }
                     }
                     return client;
                 })
                 .catch((error) => {
-                    clientPromise = null;
+                    if (clientLifecycle === lifecycle) clientPromise = null;
                     throw error;
                 });
         }
@@ -4361,6 +4395,9 @@ export function createCodexAppServerRuntime(params: Readonly<{
         if (options?.emitUndeliverablePrompts !== false) {
             abandonAllPendingProviderPrompts();
         }
+        const lifecycle = clientLifecycle;
+        lifecycle?.abort();
+        clientLifecycle = undefined;
         const activeClientPromise = clientPromise;
         clientPromise = null;
         if (!activeClientPromise) {
@@ -4374,8 +4411,11 @@ export function createCodexAppServerRuntime(params: Readonly<{
             return;
         }
         try {
-            const client = await activeClientPromise;
-            await client.dispose(options?.pendingTurnError
+            const client = await activeClientPromise.catch(error => {
+                if (lifecycle?.signal.aborted && error instanceof Error && error.name === 'AbortError') return null;
+                throw error;
+            });
+            await client?.dispose(options?.pendingTurnError
                 ? { pendingRequestError: options.pendingTurnError }
                 : undefined);
         } finally {
@@ -4395,12 +4435,14 @@ export function createCodexAppServerRuntime(params: Readonly<{
             strictNativeResumeIdentity?: boolean;
             allowOversizedResponseRecovery?: boolean;
             includeTurns?: boolean;
+            signal?: AbortSignal;
         }>,
     ): Promise<Readonly<{ nextThreadId: string; response: unknown }>> => {
         historyBoundary.beginHydration();
-        const resumeRequestOptions = { timeoutMs: null } as const;
+        const signalOptions = options.signal ? { signal: options.signal } : {};
+        const resumeRequestOptions = { timeoutMs: null, ...signalOptions } as const;
         const recoveryReadRequestOptions = options.allowOversizedResponseRecovery
-            ? { timeoutMs: readCodexAppServerResumeRecoveryTimeoutMs(runtimeEnv) }
+            ? { timeoutMs: readCodexAppServerResumeRecoveryTimeoutMs(runtimeEnv), ...signalOptions }
             : undefined;
         const readResumedThreadHistory = async (): Promise<unknown> => {
             const startedAt = Date.now();
@@ -4447,6 +4489,11 @@ export function createCodexAppServerRuntime(params: Readonly<{
             persistExtendedHistory: true,
             excludeTurns: options.includeTurns === true ? false : true,
         };
+        await reconcileCodexResumeRolloutPath({
+            env: runtimeEnv, vendorResumeId: requestedThreadId, cwd: params.directory,
+            sqliteHome: await client.readRuntimeSqliteHome?.(signalOptions) ?? null,
+        });
+        options.signal?.throwIfAborted();
         let response: unknown;
         try {
             response = await requestWithManagedPermissionFallback(client, 'thread/resume', 'thread', requestParams, resumeRequestOptions);
@@ -4454,6 +4501,9 @@ export function createCodexAppServerRuntime(params: Readonly<{
                 permissionSupport = 'supported';
             }
         } catch (error) {
+            if (isCodexAppServerThreadRolloutMissingError(error) && typeof error === 'object' && error !== null) {
+                throw markAgentNativeSessionMissing(error);
+            }
             const recoveredResponse = await recoverOversizedResumeResponse(error);
             if (recoveredResponse) {
                 if (Object.prototype.hasOwnProperty.call(requestParams, 'permissions')) {
@@ -4519,6 +4569,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
         const activeProviderTurn = pendingTurn;
         threadId = nextThreadId;
         currentModelId = readModelId(startOrLoadResponse) ?? currentModelId;
+        observedReasoningEffort = trimStringValue(readRecord(startOrLoadResponse)?.reasoningEffort);
         const serviceTierFromResponse = readServiceTier(startOrLoadResponse);
         // Codex app-server may omit `serviceTier` from thread/start responses even when an explicit
         // override was sent. Do not clear an explicit override based on a missing/empty response.
@@ -4541,7 +4592,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
         }
         if (options.publishThreadIdImmediately !== false) {
             nativeReadyThreadId = nextThreadId;
-            publishThreadId();
+            void publishThreadId();
         }
         await publishActivePermissionProfile(startOrLoadResponse);
         const attachmentGeneration = ++sessionAttachmentGeneration;
@@ -4684,7 +4735,6 @@ export function createCodexAppServerRuntime(params: Readonly<{
         }
         if (params.pendingQueue?.drainAfterStartOrLoad === true) {
             await params.pendingQueue.drainPending({
-                maxPopPerWake: params.pendingQueue.maxPopPerWake,
                 shouldContinue: params.pendingQueue.shouldDrainPendingMessages,
                 logPrefix: '[CodexAppServer]',
                 reason: 'startOrLoad',
@@ -4714,7 +4764,10 @@ export function createCodexAppServerRuntime(params: Readonly<{
             }
             nativeReadyThreadId = attachedThreadId;
         }
-        publishThreadId();
+        // The attached CLI resumes by the returned id, and the runtime's published identity is set
+        // synchronously; the outward metadata write must not hold the terminal launch for its
+        // retry window. A failed write is retried by the next call.
+        void publishThreadId();
         return attachedThreadId;
     };
 
@@ -4948,7 +5001,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
 
     const startInlineReview = async (
         input: unknown,
-    ): Promise<Readonly<{ ok: true; reviewTurnId: string | null }> | UnsupportedSessionRuntimeMethodResult | Readonly<{ ok: false; errorCode: 'invalid_parameters' | 'inline_review_not_supported'; error: string }>> => {
+    ): Promise<Readonly<{ ok: true; reviewTurnId: string | null }> | UnsupportedSessionRuntimeMethodResult | Readonly<{ ok: false; errorCode: 'invalid_parameters' | 'inline_review_not_supported' | 'invalid_output'; error: string }>> => {
         const inputSignal = directControlInputAbort.signal;
         const parsedInlineInput = ReviewStartInputSchema.safeParse(input);
         if (!parsedInlineInput.success || parsedInlineInput.data.engineIds.length !== 1 || parsedInlineInput.data.engineIds[0] !== 'codex') {
@@ -4965,18 +5018,25 @@ export function createCodexAppServerRuntime(params: Readonly<{
             return { ok: false, errorCode: 'invalid_parameters', error: resolved.error ?? resolved.reason };
         }
 
-        if (!threadId) {
-            await startOrLoad({});
+        if (activeInlineReview) {
+            throw new Error('Codex app-server already has a turn in flight');
         }
 
-        activeInlineReview = true;
+        const inlineReviewState: { outputError: string | null } = { outputError: 'Codex review did not return usable output.' };
+        activeInlineReview = inlineReviewState;
         let reviewTurnResult: string | void | UnsupportedSessionRuntimeMethodResult;
         try {
+            if (!threadId) {
+                await startOrLoad({});
+            }
             reviewTurnResult = await startReviewTurn(resolved.request, inputSignal);
         } finally {
-            activeInlineReview = false;
+            if (activeInlineReview === inlineReviewState) activeInlineReview = null;
         }
         if (reviewTurnResult && typeof reviewTurnResult === 'object') return reviewTurnResult;
+        if (inlineReviewState.outputError) {
+            return { ok: false, errorCode: 'invalid_output', error: inlineReviewState.outputError };
+        }
         return { ok: true, reviewTurnId: reviewTurnResult ?? null };
     };
 
@@ -5197,6 +5257,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
             currentCollaborationMode = null;
             currentModelId = null;
             currentReasoningEffort = null;
+            observedReasoningEffort = null;
             currentServiceTier = null;
             permissionSupport = 'unknown';
             managedScalarFallback = false;
@@ -5220,7 +5281,6 @@ export function createCodexAppServerRuntime(params: Readonly<{
                 modesResponse,
                 modeId: nextModeId,
                 currentModelId,
-                currentReasoningEffort,
             });
             if (!selection) {
                 selection = resolveCodexAppServerCollaborationModeSelection({
@@ -5228,7 +5288,6 @@ export function createCodexAppServerRuntime(params: Readonly<{
                     modelsResponse: await client.request('model/list', {}),
                     modeId: nextModeId,
                     currentModelId,
-                    currentReasoningEffort,
                 });
             }
             if (!selection) {
@@ -5243,7 +5302,9 @@ export function createCodexAppServerRuntime(params: Readonly<{
             publishInFlightSteerAvailabilityIfChanged();
         },
         setSessionModel: async (model: string) => {
-            currentModelId = trimSessionId(model);
+            const nextModelId = trimSessionId(model);
+            if (nextModelId !== currentModelId) observedReasoningEffort = null;
+            currentModelId = nextModelId;
             const controlsProjectionGeneration = ++sessionControlsProjectionGeneration;
             const client = await ensureClient();
             // Apply model changes per-turn via `turn/start` (we always pass `model` there).
@@ -5349,9 +5410,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
                             settings: {
                                 ...currentCollaborationMode.settings,
                                 model: currentModelId ?? currentCollaborationMode.settings.model,
-                                reasoning_effort:
-                                    currentReasoningEffort
-                                    ?? currentCollaborationMode.settings.reasoning_effort,
+                                reasoning_effort: resolveCurrentReasoningEffort(),
                             },
                         }
                         : null;

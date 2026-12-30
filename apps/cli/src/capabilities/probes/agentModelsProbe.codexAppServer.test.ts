@@ -19,7 +19,10 @@ describe('probeAgentModelsBestEffort (codex app-server)', () => {
     await fixture.cleanup();
   });
 
-  async function probe(models: unknown[], options: { failFirst?: boolean; accountSettings?: Record<string, unknown> } = {}) {
+  async function probe(models: unknown[], options: {
+    failFirst?: boolean; accountSettings?: Record<string, unknown>; configuredModel?: string; configuredEffort?: string;
+    bypassCache?: boolean; includeConfiguredModel?: boolean; nextCursor?: string;
+  } = {}) {
     // The installed app-server process is the only substituted boundary. Launch,
     // RPC orchestration, session-control parsing, normalization and caching stay real.
     const command = await writeFakeCodexAppServerScript({
@@ -37,8 +40,9 @@ describe('probeAgentModelsBestEffort (codex app-server)', () => {
         '  if (msg.id === undefined) continue;',
         '  const response = msg.method === "initialize" && fail',
         '    ? { error: { code: -32000, message: "temporary startup failure" } }',
-        '    : { result: msg.method === "model/list" ? { data: models, nextCursor: null }',
+        `    : { result: msg.method === "model/list" ? { data: models, nextCursor: ${JSON.stringify(options.nextCursor ?? null)} }`,
         '      : msg.method === "collaborationMode/list" ? { data: [] }',
+        `      : msg.method === "config/read" ? { config: { model: ${JSON.stringify(options.configuredModel ?? null)}, model_reasoning_effort: ${JSON.stringify(options.configuredEffort ?? null)}, extra: "private-value" } }`,
         '      : { userAgent: "fake/0.0.0", platformFamily: "unix", platformOs: "linux" } };',
         '  process.stdout.write(JSON.stringify({ id: msg.id, ...response }) + "\\n");',
         '}',
@@ -47,6 +51,8 @@ describe('probeAgentModelsBestEffort (codex app-server)', () => {
     return await probeAgentModelsBestEffort({
       agentId: 'codex', cwd: fixture.dir, timeoutMs: 5_000,
       accountSettings: options.accountSettings,
+      bypassCache: options.bypassCache,
+      includeConfiguredModel: options.includeConfiguredModel,
       processEnv: createCodexAppServerProcessEnv(command, {
         CODEX_HOME: fixture.dir, OPENAI_API_KEY: 'test', CODEX_API_KEY: undefined,
       }),
@@ -82,6 +88,61 @@ describe('probeAgentModelsBestEffort (codex app-server)', () => {
         ] }],
       }],
     });
+  });
+
+  it('reports the effective configured model separately from the discovered catalog', async () => {
+    const result = await probe([{ id: 'older-model', displayName: 'Older model' }], {
+      configuredModel: 'newer-model',
+      includeConfiguredModel: true,
+    });
+
+    expect(result).toMatchObject({ source: 'dynamic', configuredModelId: 'newer-model' });
+    expect(result.availableModels.map((model) => model.id)).toEqual(['default', 'older-model']);
+    expect(JSON.stringify(result)).not.toContain('private-value');
+
+    const cached = await probe([], { configuredModel: 'changed-model' });
+    expect(cached.availableModels).toEqual(result.availableModels);
+    expect(cached).not.toHaveProperty('configuredModelId');
+
+    const pickerRefresh = await probe([], { configuredModel: 'changed-model', bypassCache: true });
+    expect(pickerRefresh).not.toHaveProperty('configuredModelId');
+
+    const refreshed = await probe([], { configuredModel: 'changed-model', includeConfiguredModel: true });
+    expect(refreshed).toMatchObject({
+      source: 'dynamic',
+      configuredModelId: 'changed-model',
+      availableModels: [{ id: 'default', name: 'Default' }],
+    });
+  });
+
+  it.each([
+    { configuredModel: 'configured-model', configuredEffort: 'high', configuredValue: 'high', catalogValue: 'medium' },
+    { configuredModel: 'configured-model', configuredEffort: 'xhigh', configuredValue: 'medium', catalogValue: 'medium' },
+    { configuredModel: undefined, configuredEffort: 'high', configuredValue: 'medium', catalogValue: 'high' },
+  ])('projects configured Thinking only onto the applicable model ($configuredModel, $configuredEffort)', async ({
+    configuredModel, configuredEffort, configuredValue, catalogValue,
+  }) => {
+    const effort = { supportedReasoningEfforts: ['medium', 'high'], defaultReasoningEffort: 'medium' };
+    const result = await probe([
+      { id: 'catalog-model', isDefault: true, ...effort },
+      { id: 'configured-model', ...effort },
+    ], { configuredModel, configuredEffort, includeConfiguredModel: true });
+
+    expect(result.availableModels).toEqual([
+      expect.objectContaining({ id: 'default' }),
+      expect.objectContaining({ id: 'catalog-model', modelOptions: [expect.objectContaining({ currentValue: catalogValue })] }),
+      expect.objectContaining({ id: 'configured-model', modelOptions: [expect.objectContaining({ currentValue: configuredValue })] }),
+    ]);
+  });
+
+  it('keeps picker models but withholds advisory evidence when more catalog pages exist', async () => {
+    const result = await probe([{ id: 'older-model' }], {
+      configuredModel: 'newer-model',
+      includeConfiguredModel: true,
+      nextCursor: 'next-page',
+    });
+    expect(result.availableModels.map(({ id }) => id)).toEqual(['default', 'older-model']);
+    expect(result).not.toHaveProperty('configuredModelId');
   });
 
   it('uses app-server controls when the shared runtime defaults to appServer', async () => {

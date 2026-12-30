@@ -17,14 +17,16 @@ export async function resolveCodexAppServerProcessEnv(params: Readonly<{
   const homePath = params.affinity?.homePath?.trim() ?? '';
   if (!homePath) return processEnv;
 
+  if (params.affinity?.home !== 'connectedService') return { ...processEnv, CODEX_HOME: homePath };
+
   const persistedSqliteHomePath = params.affinity?.sqliteHomePath?.trim() ?? '';
-  let sqliteHomePath = persistedSqliteHomePath;
+  let sqliteHomePath: string | null = persistedSqliteHomePath;
   if (!sqliteHomePath) {
     if (params.affinity?.home === 'connectedService') {
       sqliteHomePath = await resolveCodexConnectedServiceHomeSqliteHome({ codexHome: homePath, processEnv });
     } else {
       sqliteHomePath = typeof processEnv.CODEX_SQLITE_HOME === 'string' && processEnv.CODEX_SQLITE_HOME.trim()
-        ? resolveConfiguredCodexSqliteHome(processEnv)
+        ? resolveConfiguredCodexSqliteHome(processEnv) ?? ""
         : homePath;
     }
   }
@@ -32,7 +34,7 @@ export async function resolveCodexAppServerProcessEnv(params: Readonly<{
   return {
     ...processEnv,
     CODEX_HOME: homePath,
-    CODEX_SQLITE_HOME: sqliteHomePath,
+    CODEX_SQLITE_HOME: sqliteHomePath || undefined,
   };
 }
 

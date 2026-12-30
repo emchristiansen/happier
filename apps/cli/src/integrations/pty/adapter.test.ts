@@ -1,8 +1,11 @@
+import { readFileSync } from 'node:fs';
+import { EventEmitter } from 'node:events';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { Disposable, PtyExitEvent, PtyProcess, PtyProvider, PtySpawnParams } from '@/integrations/pty/ptyProvider';
 import { wrapBracketedPaste } from '@/agent/runtime/terminal/injection/bracketedPaste';
 import { createClaudePromptSubmitVerificationPolicy } from '@/backends/claude/unifiedTerminal/claudePromptSubmitVerification';
+import { parseClaudeScreenState } from '@/backends/claude/unifiedTerminal/tuiControls/screenState';
 import { TERMINAL_SHIFT_TAB_SEQUENCE } from '../terminalHost/controlTypes';
 import { createPtyTerminalHostAdapter } from './adapter';
 import { createVirtualTerminalScreen } from './virtualTerminalScreen';
@@ -72,7 +75,214 @@ function createFakeProviderWithProcess(factory: () => FakePtyProcess) {
   return { provider, processes, spawnCalls };
 }
 
+it('relays the current terminal and app controls through the same private PTY', async () => {
+  const { provider, processes } = createFakeProvider();
+  const input = Object.assign(new EventEmitter(), {
+    isTTY: true as const,
+    isRaw: false,
+    setRawMode: vi.fn(),
+    resume: vi.fn(),
+    pause: vi.fn(),
+  });
+  const output = Object.assign(new EventEmitter(), {
+    isTTY: true as const,
+    columns: 80,
+    rows: 24,
+    write: vi.fn(() => true),
+  });
+  const adapter = createPtyTerminalHostAdapter({ ptyProvider: provider });
+  const handle = await adapter.createOrAttachHost({ sessionName: 'private', workingDirectory: '/work',
+    spawnArgv: ['provider'], spawnEnv: {}, isolatedEnv: true });
+  const suspend = vi.fn();
+  const isForeground = vi.fn(async () => true);
+  const view = adapter.attachForeground(handle, { input, output, job: { isForeground, suspend } });
+  try {
+    input.emit('data', Buffer.from('local input'));
+    await adapter.createControlPort(handle)!.sendSpecialKey('Escape');
+    expect(processes[0]?.writes).toEqual(['local input', '\u001b']);
+
+    const report = '\u001b]7501;Claude is working\u0007';
+    processes[0]?.emitData(`${report}Claude output`);
+    expect(output.write).toHaveBeenCalledWith(`${report}Claude output`);
+    expect(await adapter.createControlPort(handle)!.captureScreen()).toMatchObject({
+      status: 'captured', capture: { text: expect.stringContaining('Claude output') },
+    });
+
+    input.emit('data', Buffer.from('\x1b[20'));
+    input.emit('data', Buffer.from('0~literal\x1a\x1b[201~'));
+    expect(suspend).not.toHaveBeenCalled();
+    const writesBeforeSuspend = [...processes[0]!.writes];
+    processes[0]?.emitData('\u001b[?1049h\u001b[?1006h\u001b[?2031h\u001b[?25l');
+    input.emit('data', Buffer.from('before suspend\x1a'));
+    expect(suspend).toHaveBeenCalledOnce();
+    expect(input.setRawMode).toHaveBeenLastCalledWith(false);
+    expect(output.write).toHaveBeenLastCalledWith('\u001b[?1049l\u001b[?1006l\u001b[?2031l\u001b[?25h\u001b[0m');
+    const writesAtSuspension = output.write.mock.calls.length;
+    processes[0]?.emitData('private background output');
+    input.emit('data', Buffer.from('shell input'));
+    expect(output.write).toHaveBeenCalledTimes(writesAtSuspension);
+    expect(processes[0]?.writes).toEqual([...writesBeforeSuspend, 'before suspend']);
+    process.emit('SIGCONT', 'SIGCONT');
+    await vi.waitFor(() => expect(output.write).toHaveBeenLastCalledWith('\u001b[?1049h\u001b[?1006h\u001b[?2031h\u001b[?25l'));
+    const utf8 = Buffer.from('é');
+    input.emit('data', utf8.subarray(0, 1));
+    input.emit('data', utf8.subarray(1));
+    expect(processes[0]?.writes).toEqual([...writesBeforeSuspend, 'before suspend', 'é']);
+
+    await adapter.dispose(handle);
+    const writesAtExit = output.write.mock.calls.length;
+    input.emit('data', Buffer.from('shell input'));
+    processes[0]?.emitData('late output');
+    expect(processes[0]?.writes).toEqual([...writesBeforeSuspend, 'before suspend', 'é']);
+    expect(output.write).toHaveBeenCalledTimes(writesAtExit);
+    expect(input.setRawMode).toHaveBeenLastCalledWith(false);
+  } finally {
+    view.dispose();
+    await adapter.dispose(handle);
+  }
+});
+
+type RecordedPtyStream = Readonly<{ cols: number; rows: number; chunks: readonly string[] }>;
+
+function replayRecordedPtyStream(name: string) {
+  const stream = JSON.parse(readFileSync(new URL(`./__fixtures__/${name}`, import.meta.url), 'utf8')) as RecordedPtyStream;
+  const screen = createVirtualTerminalScreen({ cols: stream.cols, rows: stream.rows });
+  for (const chunk of stream.chunks) screen.write(chunk);
+  return { screen, chunks: stream.chunks };
+}
+
+function parseCapturedScreen(screen: ReturnType<typeof createVirtualTerminalScreen>) {
+  const capture = screen.capture();
+  return parseClaudeScreenState(capture.text, { cursor: capture.cursor });
+}
+
+describe('createVirtualTerminalScreen with recorded Claude streams', () => {
+  it('consumes the charset designation Claude re-sends while a permission dialog is open', () => {
+    // The last recorded chunk re-asserts terminal modes with ESC ( B SI while the cursor sits on
+    // the focused choice. Printing the designator's B over the ❯ hid the dialog selection.
+    const { screen } = replayRecordedPtyStream('claude-2.1.325-permission-dialog.json');
+    const state = parseCapturedScreen(screen);
+
+    expect(screen.capture().text).toContain(' ❯ 1. Yes');
+    expect(state.permissionPromptVisible).toBe(true);
+    expect(state.visibleDialogSelection?.options.find((option) => option.focused)?.shortcut).toBe('1');
+  });
+
+  it('keeps a typed composer clean and submittable when Claude re-asserts its terminal modes', () => {
+    // Recorded composer stream (cursor at the end of the typed prompt) followed by the recorded
+    // mode re-assertion chunk from the permission stream, as it reaches a composer-focused cursor.
+    const prompt = 'fix the flaky build please';
+    const { screen } = replayRecordedPtyStream('claude-2.1.325-typed-composer.json');
+    const { chunks } = replayRecordedPtyStream('claude-2.1.325-permission-dialog.json');
+    const modeReassertion = chunks[chunks.length - 1]!;
+    expect(modeReassertion.startsWith('\u001b(B')).toBe(true);
+
+    screen.write(modeReassertion);
+
+    expect(parseCapturedScreen(screen).composerContent).toBe(prompt);
+    expect(createClaudePromptSubmitVerificationPolicy().isPromptStagedBeforeSubmit?.({
+      promptText: prompt,
+      screenText: screen.capture().text,
+    })).toBe(true);
+  });
+});
+
 describe('createVirtualTerminalScreen', () => {
+  it('overwrites stale footer cells when Claude redraws a Japanese composer', () => {
+    const screen = createVirtualTerminalScreen({ cols: 40, rows: 24 });
+    const prompt = 'これでいくわないす\nほで書類の保存場所わかるか？\n今回の元動画との馴染ませる方法をのこしといてくれへんかmdで';
+
+    // Reduced from Claude Code 2.1.319's real 40-column PTY output: the
+    // Japanese row overwrites the footer before an absolute-column erase.
+    screen.write('\u001b[2;21H◐ medium · /effort');
+    screen.write(`\u001b[H❯ これでいくわないす\r\n  ほで書類の保存場所わかるか？\u001b[32G\u001b[K\r\n  今回の元動画との馴染ませる方法をのこ\r\n  しといてくれへんかmdで\r\n${'─'.repeat(40)}`);
+
+    expect(screen.capture().text).not.toContain('medium');
+    expect(createClaudePromptSubmitVerificationPolicy().isPromptStagedBeforeSubmit?.({
+      promptText: prompt,
+      screenText: screen.capture().text,
+    })).toBe(true);
+  });
+
+  it('wraps wide characters by terminal columns and keeps combining marks on their base', () => {
+    const screen = createVirtualTerminalScreen({ cols: 5, rows: 3 });
+    screen.write('abc界e');
+    screen.write('\u0301');
+    expect(screen.capture()).toEqual({ text: 'abc界\né', cursor: { x: 1, y: 1 } });
+
+    screen.write('\u001b[Habcd界');
+    expect(screen.capture()).toEqual({ text: 'abcd\n界', cursor: { x: 2, y: 1 } });
+  });
+
+  it('clears both cells of a wide character when overwriting or erasing either half', () => {
+    const screen = createVirtualTerminalScreen({ cols: 8, rows: 3 });
+    screen.write('a界b\r\u001b[3GX');
+    expect(screen.capture().text).toBe('a Xb');
+    screen.write('\r界b\r\u001b[1K');
+    expect(screen.capture().text).toBe('  bb');
+    screen.write('\r界\r\u001b[2G\u001b[K');
+    expect(screen.capture().text).toBe('');
+  });
+
+  it('removes a wide character cut in half by a resize', () => {
+    const screen = createVirtualTerminalScreen({ cols: 5, rows: 3 });
+    screen.write('abc界');
+    screen.resize(4, 3);
+    expect(screen.capture().text).toBe('abc');
+  });
+
+  it('keeps an emoji modifier on its base across writes and cursor overwrites', () => {
+    const screen = createVirtualTerminalScreen({ cols: 5, rows: 3 });
+    screen.write('👍\u0301');
+    screen.write('🏽XYZ');
+    expect(screen.capture()).toEqual({ text: '👍́🏽XYZ', cursor: { x: 5, y: 0 } });
+
+    screen.write('\u001b[3GX');
+    expect(screen.capture().text).toBe('👍́🏽XYZ');
+  });
+
+  it('gives a standalone emoji modifier its own two cells', () => {
+    const screen = createVirtualTerminalScreen({ cols: 5, rows: 3 });
+    screen.write('a🏽X');
+    expect(screen.capture()).toEqual({ text: 'a🏽X', cursor: { x: 4, y: 0 } });
+  });
+
+  it.each([
+    ['❤', '\ufe0f', '❤️'],
+    ['1', '\ufe0f\u20e3', '1️⃣'],
+  ])('updates cell width when %s gains an emoji presentation', (base, marks, glyph) => {
+    const screen = createVirtualTerminalScreen({ cols: 5, rows: 3 });
+    screen.write(base);
+    screen.write(`${marks}XYZ`);
+    expect(screen.capture()).toEqual({ text: `${glyph}XYZ`, cursor: { x: 5, y: 0 } });
+    screen.write('\u001b[3GX');
+    expect(screen.capture().text).toBe(`${glyph}XYZ`);
+  });
+
+  it.each(['(', ')', '*', '+'])('consumes the ESC %s charset designation without printing it', (intermediate) => {
+    const screen = createVirtualTerminalScreen({ cols: 10, rows: 3 });
+    screen.write(`ab\u001b${intermediate}Bc\u001b${intermediate}0d`);
+    expect(screen.capture()).toEqual({ text: 'abcd', cursor: { x: 4, y: 0 } });
+  });
+
+  it('restores the cursor saved by DECSC around a scroll-region reset', () => {
+    const screen = createVirtualTerminalScreen({ cols: 10, rows: 3 });
+    screen.write('\u001b[2;4H\u001b7\u001b[r');
+    expect(screen.capture().cursor).toEqual({ x: 0, y: 0 });
+    screen.write('\u001b[3;1Hy\u001b8x');
+    expect(screen.capture()).toEqual({ text: '\n   x\ny', cursor: { x: 4, y: 1 } });
+  });
+
+  it('restores the main screen and cursor when leaving the alternate screen', () => {
+    const screen = createVirtualTerminalScreen({ cols: 10, rows: 3 });
+    screen.write('$ claude');
+    screen.write('\u001b[?1049h');
+    expect(screen.capture()).toEqual({ text: '', cursor: { x: 0, y: 0 } });
+    screen.write('\u001b[2;1H> composer');
+    screen.write('\u001b[?1049l');
+    expect(screen.capture()).toEqual({ text: '$ claude', cursor: { x: 8, y: 0 } });
+  });
+
   it('tracks clear-screen and cursor-position terminal writes', () => {
     const screen = createVirtualTerminalScreen({ cols: 20, rows: 4 });
 

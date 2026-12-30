@@ -13,6 +13,7 @@ import {
     CONNECTED_SERVICE_POOL_EXPIRY_FIRST_QUERY_KEY,
     CONNECTED_SERVICE_POOL_PER_SESSION_SOFTMAX_QUERY_KEY,
     CONNECTED_SERVICE_AUTH_GROUP_PER_SESSION_SOFTMAX_SERVICE_IDS,
+    CONNECTED_SERVICE_CLAUDE_AUTO_CONTINUE_QUERY_KEY,
     CONNECTED_SERVICE_AUTH_GROUP_READER_CAPABILITY_QUERY_VALUE,
     ConnectedServiceAuthGroupSoftmaxOffsetPercentSchema,
     ConnectedServiceAuthGroupSoftmaxTemperatureSchema,
@@ -300,6 +301,10 @@ function projectAuthGroupForReader(
         // never switches on its own, and reject their edits (see the group PATCH route).
         const { softmaxTemperature: _temperature, softmaxOffsetPercent: _offset, ...projected } = policy;
         policy = { ...projected, strategy: 'manual', autoSwitch: false };
+    }
+    if (reader.query[CONNECTED_SERVICE_CLAUDE_AUTO_CONTINUE_QUERY_KEY] !== CONNECTED_SERVICE_AUTH_GROUP_READER_CAPABILITY_QUERY_VALUE) {
+        const { claudeCodeAutoContinueAtUsageLimit: _claudeAutoContinue, ...projected } = policy;
+        policy = projected;
     }
     if (policy.strategy === 'expiry_first'
         && reader.query[CONNECTED_SERVICE_POOL_EXPIRY_FIRST_QUERY_KEY] !== CONNECTED_SERVICE_AUTH_GROUP_READER_CAPABILITY_QUERY_VALUE) {

@@ -21,7 +21,8 @@ let sharedExportPromise: Promise<string> | null = null;
 let sharedExportDir: string | null = null;
 let sharedExportCacheKey: string | null = null;
 const UI_WEB_EXPORT_MANIFEST_VERSION = 1;
-const UI_WEB_EXPORT_SOURCE_FINGERPRINT_VERSION = 1;
+// Invalidate exports produced before environment changes cleared Metro transforms.
+const UI_WEB_EXPORT_SOURCE_FINGERPRINT_VERSION = 2;
 
 type UiWebRuntimeConfig = Readonly<{
   serverUrl: string;
@@ -173,6 +174,12 @@ function buildUiWebExportCacheKey(env: NodeJS.ProcessEnv): string {
   });
 }
 
+/** Each set of build-time values keeps its own export, so tests that differ don't rebuild each other's App. */
+export function resolveUiWebExportDir(env: NodeJS.ProcessEnv): string {
+  const digest = createHash('sha1').update(buildUiWebExportCacheKey(env)).digest('hex').slice(0, 16);
+  return resolvePath(resolveUiWebExportRootDir(env), digest);
+}
+
 function readPersistedUiWebExportCacheKey(cacheKeyPath: string): string | null {
   try {
     if (!existsSync(cacheKeyPath)) return null;
@@ -219,11 +226,10 @@ function canReusePersistedUiWebExport(
 
 async function ensureUiWebExportBuilt(params: { testDir: string; env: NodeJS.ProcessEnv }): Promise<string> {
   const cacheKey = buildUiWebExportCacheKey(params.env);
-  const clearRaw = (params.env.HAPPIER_E2E_EXPO_CLEAR ?? '').toString().trim().toLowerCase();
-  const clearCache = clearRaw === '1' || clearRaw === 'true' || clearRaw === 'yes' || clearRaw === 'y';
-  const exportedDistParent = resolveUiWebExportRootDir(params.env);
+  const exportedDistParent = resolveUiWebExportDir(params.env);
   const exportedDistDir = resolvePath(exportedDistParent, 'dist');
-  const exportedDistLockPath = resolvePath(exportedDistParent, 'build.lock');
+  // One build at a time: two would compete for the same memory and Metro cache.
+  const exportedDistLockPath = resolvePath(resolveUiWebExportRootDir(params.env), 'build.lock');
   const exportedDistCacheKeyPath = resolvePath(exportedDistParent, 'cache-key.json');
   const exportedDistManifestPath = resolvePath(exportedDistParent, 'export-manifest.json');
 
@@ -270,7 +276,8 @@ async function ensureUiWebExportBuilt(params: { testDir: string; env: NodeJS.Pro
           'web',
 	          '--output-dir',
 	          stagingDir,
-	          ...(clearCache ? ['--clear'] : []),
+	          // The embedded Expo manifest depends on export environment values.
+	          '--clear',
 	        ],
 	        cwd: resolvePath(repoRootDir(), 'apps', 'ui'),
 	        env: pinnedExportEnv,

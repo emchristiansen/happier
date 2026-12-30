@@ -22,6 +22,7 @@ import {
 import {
     mapPendingMaterializationError,
     materializeNextPendingMessageForCurrentPublisherInTx,
+    readPendingCustodyDeliveryStatusesInTx,
 } from "@/app/session/pending/pendingMessageService";
 import {
     resolvePendingMaterializeDeliveryStateOptIn,
@@ -32,14 +33,17 @@ import { normalizeIncomingSessionMessageContent } from "@/app/session/messageCon
 import { parseSessionMessageSidechainId } from "@/app/session/parseSessionMessageSidechainId";
 import {
     ACCEPTED_PENDING_SETTLEMENT_EVENT_V1,
-    AcceptedPendingSettlementRequestV1Schema,
+    AcceptedPendingSettlementRequestSchema,
     AcceptedPendingSettlementResponseV1Schema,
+    AcceptedPendingSettlementResponseV2Schema,
+    PendingClaimCustodySchema,
     readPendingLocalId,
     ExecutionRunPublicStateSchema,
     SESSION_MESSAGE_NO_USER_ATTENTION_IMPACT,
     SESSION_TRANSCRIPT_OBSERVATION_CAPABILITY_EVENT_V1,
     SESSION_TRANSCRIPT_OBSERVATION_CAPABILITY_V1,
     SESSION_TRANSCRIPT_OBSERVATION_EVENT_V1,
+    isPendingForegroundState,
     isRecoveredHistoryTranscriptObservationProvenance,
     isSessionAgentTransitionDividerLocalId,
     SessionTranscriptObservationV1Schema,
@@ -333,7 +337,7 @@ export function sessionUpdateHandler(
                 messageRole: observation.messageRole,
                 trustedPublisherFence: {
                     ...trustedTranscriptObservationPublisher!.binding,
-                    committedFence: publisher.committedFence,
+                    publisherGeneration: publisher.publisherGeneration,
                 },
                 trustedSourceTimestamps: { createdAt: observation.createdAt, updatedAt: observation.updatedAt },
                 trustedTranscriptObservationProvenance: observation.provenance,
@@ -353,7 +357,7 @@ export function sessionUpdateHandler(
                 messageRole: observation.messageRole,
                 trustedPublisherFence: {
                     ...trustedTranscriptObservationPublisher!.binding,
-                    committedFence: publisher.committedFence,
+                    publisherGeneration: publisher.publisherGeneration,
                 },
                 trustedSourceTimestamps: { createdAt: observation.createdAt, updatedAt: observation.updatedAt },
                 trustedTranscriptObservationProvenance: observation.provenance,
@@ -952,7 +956,7 @@ export function sessionUpdateHandler(
                         ? {
                             trustedPublisherFence: {
                                 ...trustedTranscriptObservationPublisher!.binding,
-                                committedFence: currentTranscriptPublisher.committedFence,
+                                publisherGeneration: currentTranscriptPublisher.publisherGeneration,
                             },
                         }
                         : {}),
@@ -1020,17 +1024,19 @@ export function sessionUpdateHandler(
     });
 
     socket.on(ACCEPTED_PENDING_SETTLEMENT_EVENT_V1, async (data: unknown, callback?: (response: unknown) => void) => {
-        const respond = (response: unknown) => {
-            callback?.(AcceptedPendingSettlementResponseV1Schema.parse(response));
+        const respond = (response: unknown, version: 1 | 2 = 1) => {
+            const schema = version === 2 ? AcceptedPendingSettlementResponseV2Schema : AcceptedPendingSettlementResponseV1Schema;
+            callback?.(schema.parse(response));
         };
         try {
             await receiveMessageLock.inLock(async () => {
-                const parsed = AcceptedPendingSettlementRequestV1Schema.safeParse(data);
+                const parsed = AcceptedPendingSettlementRequestSchema.safeParse(data);
                 if (!parsed.success || !canMutateSocketSession(connection, parsed.data.sessionId)) {
                     respond({ ok: false, error: "invalid-params" });
                     return;
                 }
-                const { sessionId, localId } = parsed.data;
+                const request = parsed.data;
+                const { v, sessionId, localId } = request;
                 const trusted = trustedTranscriptObservationPublisher;
                 if (
                     connection.connectionType !== "session-scoped"
@@ -1063,9 +1069,10 @@ export function sessionUpdateHandler(
                         actorUserId: userId,
                         sessionId,
                         localId,
+                        ...(request.v === 2 ? { outcome: request.outcome } : {}),
                         trustedPublisherFence: {
                             ...trusted.binding,
-                            committedFence: publisher.committedFence,
+                            publisherGeneration: publisher.publisherGeneration,
                         },
                     }),
                 });
@@ -1108,7 +1115,7 @@ export function sessionUpdateHandler(
                     pendingBlockedCount: result.pendingBlockedCount,
                     pendingVersion: result.pendingVersion,
                     ...(result.message ? { message: serializePendingMaterializedMessage(result.message) } : {}),
-                });
+                }, v);
             });
         } catch (error) {
             if (isTransactionAcquisitionUnavailableError(error)) {
@@ -1196,11 +1203,12 @@ export function sessionUpdateHandler(
                     return;
                 }
                 const deliveryTiming = deliveryTimingParseResult.value;
-                if (
-                    foregroundState !== "ready"
-                    && foregroundState !== "active_steerable"
-                    && foregroundState !== "active_unsteerable"
-                ) {
+                const custody = PendingClaimCustodySchema.safeParse(data);
+                if (!custody.success) {
+                    respond({ ok: false, error: "invalid-params" });
+                    return;
+                }
+                if (!isPendingForegroundState(foregroundState)) {
                     respond({ ok: false, error: 'invalid-params' });
                     return;
                 }
@@ -1247,14 +1255,23 @@ export function sessionUpdateHandler(
                     socket,
                     binding: trusted.binding,
                     deadlineAtMs,
-                    action: async (publisher, tx) => await materializeNextPendingMessageForCurrentPublisherInTx({
-                        ...commonMaterializeParams,
-                        tx,
-                        trustedPublisherFence: {
-                            ...trusted.binding,
-                            committedFence: publisher.committedFence,
-                        },
-                    }),
+                    action: async (publisher, tx) => {
+                        const result = await materializeNextPendingMessageForCurrentPublisherInTx({
+                            ...commonMaterializeParams,
+                            tx,
+                            trustedPublisherFence: {
+                                ...trusted.binding,
+                                publisherGeneration: publisher.publisherGeneration,
+                            },
+                            acceptedCustodyLocalIds: custody.data.acceptedCustodyLocalIds,
+                        });
+                        return {
+                            result,
+                            ...(result.ok && custody.data.custodyLocalIds ? {
+                                custodyDeliveryStatuses: await readPendingCustodyDeliveryStatusesInTx(tx, sid, custody.data.custodyLocalIds),
+                            } : {}),
+                        };
+                    },
                 });
                 if (current.status !== "current") {
                     warnPendingPublisherAuthorityRefused({
@@ -1267,7 +1284,8 @@ export function sessionUpdateHandler(
                     respond({ ok: false, error: "forbidden" });
                     return;
                 }
-                const result = current.value;
+                const { result, custodyDeliveryStatuses } = current.value;
+                const custodyReply = custodyDeliveryStatuses ? { custodyDeliveryStatuses } : {};
 
                 if (!result.ok) {
                     if (result.error === "forbidden") {
@@ -1291,6 +1309,7 @@ export function sessionUpdateHandler(
                     const response = {
                         ok: true,
                         didMaterialize: false,
+                        ...custodyReply,
                         pendingCount: result.pendingCount,
                         pendingBlockedCount: result.pendingBlockedCount,
                         pendingVersion: result.pendingVersion,
@@ -1332,6 +1351,7 @@ export function sessionUpdateHandler(
                 respond({
                     ok: true,
                     didMaterialize: true,
+                    ...custodyReply,
                     didWrite: result.didWriteMessage,
                     pendingCount: result.pendingCount,
                     pendingBlockedCount: result.pendingBlockedCount,

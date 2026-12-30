@@ -1,13 +1,16 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { basename, dirname, join } from 'node:path';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { PassThrough } from 'node:stream';
+import { ChildProcess } from 'node:child_process';
 import { logger } from '@/ui/logger';
 import { createEnvKeyScope } from '@/testkit/env/envScope';
 import { claudeLocal } from './claudeLocal';
 import { reloadConfiguration } from '@/configuration';
+import { partitionClaudeSessionArgs } from './cli/partitionClaudeSessionArgs';
+
 
 async function withPlatform<T>(platform: NodeJS.Platform, run: () => Promise<T>): Promise<T> {
     const descriptor = Object.getOwnPropertyDescriptor(process, 'platform');
@@ -169,6 +172,75 @@ describe('claudeLocal --continue handling', () => {
 
         // Should notify about the session
         expect(onSessionFound).toHaveBeenCalledWith('123e4567-e89b-12d3-a456-426614174000');
+    });
+
+    it('delimits the explicit first prompt from a native resume selector and keeps literal arguments', async () => {
+        await claudeLocal({
+            abort: new AbortController().signal,
+            sessionId: null,
+            path: '/tmp',
+            onSessionFound,
+            initialPrompt: 'fix the tests',
+            claudeArgs: ['--resume=123e4567-e89b-12d3-a456-426614174000', '--', '--continue'],
+        });
+
+        const spawnArgs = mockSpawn.mock.calls[0][1] as string[];
+        expect(spawnArgs).not.toContain('--session-id');
+        expect(spawnArgs).toContain('--resume');
+        expect(spawnArgs).toContain('123e4567-e89b-12d3-a456-426614174000');
+        expect(spawnArgs.slice(-2)).toEqual(['--', 'fix the tests --continue']);
+        const debugMessages = JSON.stringify(vi.mocked(logger.debug).mock.calls);
+        expect(debugMessages).not.toContain('fix the tests');
+        expect(debugMessages).not.toContain('--continue');
+        expect(onSessionFound).toHaveBeenCalledWith('123e4567-e89b-12d3-a456-426614174000');
+    });
+
+    it.each([
+        { option: '--disallowedTools', first: 'Read', second: 'Bash' },
+        { option: '--add-dir', first: 'src', second: 'tests' },
+    ])('keeps offline Claude operands for $option', async ({ option, first, second }) => {
+        const { providerArgs } = partitionClaudeSessionArgs(['claude', option, first, second]);
+        await claudeLocal({
+            abort: new AbortController().signal,
+            sessionId: null,
+            path: '/tmp',
+            onSessionFound,
+            claudeArgs: providerArgs,
+        });
+
+        const spawnArgs = mockSpawn.mock.calls[0][1] as string[];
+        expect(spawnArgs.slice(-3)).toEqual([option, first, second]);
+    });
+
+    it.each(['--add-dir', '--betas', '--file'])('preserves a legacy positional prompt after %s', async option => {
+        await claudeLocal({
+            abort: new AbortController().signal,
+            sessionId: null,
+            path: '/tmp',
+            onSessionFound,
+            claudeArgs: [option, 'first-value', 'first message'],
+            happierMcpConfigJson: '{"mcpServers":{}}',
+        });
+
+        const spawnArgs = mockSpawn.mock.calls[0][1] as string[];
+        expect(spawnArgs[spawnArgs.indexOf(option) + 1]).toBe('first-value');
+        expect(spawnArgs.slice(-2)).toEqual(['--', 'first message']);
+    });
+
+    it('passes one initial prompt when print mode also has a positional message', async () => {
+        await claudeLocal({
+            abort: new AbortController().signal,
+            sessionId: null,
+            path: '/tmp',
+            onSessionFound,
+            initialPrompt: 'fix',
+            claudeArgs: ['-p', 'the tests'],
+        });
+
+        const spawnArgs = mockSpawn.mock.calls[0][1] as string[];
+        expect(spawnArgs).toContain('-p');
+        expect(spawnArgs).not.toContain('the tests');
+        expect(spawnArgs.slice(-2)).toEqual(['--', 'fix the tests']);
     });
 
     it('clears thinking after the final Claude fetch ends while the process stays open', async () => {
@@ -335,6 +407,36 @@ describe('claudeLocal --continue handling', () => {
         expect(spawnArgs[promptIndex - 1]).toBe('--');
     });
 
+    it.each([
+        { flag: '--allowedTools', availableOptions: [], injectMcp: true, prompt: ['Bash'], values: ['Read'] },
+        { flag: '--allowed-tools', availableOptions: [], injectMcp: true, prompt: ['Bash'], values: ['Read'] },
+        { flag: '--allowedTools', availableOptions: [], injectMcp: false, prompt: [], values: ['Read', 'Bash'] },
+        { flag: '--allowed-tools', availableOptions: ['--verbose'], injectMcp: false, prompt: ['Bash'], values: ['Read'] },
+        { flag: '--allowedTools', availableOptions: ['--', 'literal prompt'], injectMcp: true, prompt: ['Bash', 'literal prompt'], values: ['Read'] },
+    ])('preserves implicit tool operands and positional arguments ($flag, $availableOptions, MCP: $injectMcp)', async ({
+        flag, availableOptions, injectMcp, prompt, values,
+    }) => {
+        await claudeLocal({
+            abort: new AbortController().signal,
+            sessionId: null,
+            path: '/tmp',
+            onSessionFound,
+            claudeArgs: [flag, 'Read', 'Bash', ...availableOptions],
+            happierMcpConfigJson: injectMcp ? '{"mcpServers":{}}' : undefined,
+        });
+
+        const spawnArgs: string[] = mockSpawn.mock.calls[0][1];
+        const toolOption = spawnArgs.indexOf(flag);
+        expect(toolOption).toBeGreaterThanOrEqual(0);
+        const forwardedValues: string[] = [];
+        for (const arg of spawnArgs.slice(toolOption + 1)) {
+            if (arg.startsWith('-')) break;
+            forwardedValues.push(arg);
+        }
+        expect(forwardedValues).toEqual(values);
+        if (prompt.length > 0) expect(spawnArgs.slice(-prompt.length)).toEqual(prompt);
+    });
+
     it('injects --mcp-config through a temporary file and removes it after Claude exits', async () => {
         const mcpJson = JSON.stringify({
             mcpServers: { happier: { command: 'node', args: ['happier-mcp.mjs', '--url', 'http://127.0.0.1:1234'] } },
@@ -365,9 +467,14 @@ describe('claudeLocal --continue handling', () => {
         let configPath: string | undefined;
         // Only the native process boundary introduces an actual filesystem obstacle.
         mockSpawn.mockImplementation((command: string, args: readonly string[]) => {
-            configPath = args[args.indexOf('--mcp-config') + 1];
-            if (!configPath) throw new Error('Missing private native MCP argument');
-            writeFileSync(join(dirname(configPath), 'unexpected-entry'), 'retained');
+            const index = args.indexOf('--mcp-config');
+            const candidate = index < 0 ? undefined : args[index + 1];
+            if (!candidate || dirname(dirname(candidate)) !== tmpdir()
+                || !basename(dirname(candidate)).startsWith('happier-claude-mcp-config-')) {
+                throw new Error('Missing private native MCP argument');
+            }
+            writeFileSync(join(dirname(candidate), 'unexpected-entry'), 'retained', { flag: 'wx' });
+            configPath = candidate;
             return underlyingSpawn(command, args);
         });
         const sessionId = '123e4567-e89b-12d3-a456-426614174000';
@@ -379,7 +486,11 @@ describe('claudeLocal --continue handling', () => {
             expect(logger.infoFile).toHaveBeenCalledWith('[claude] Private MCP configuration cleanup incomplete (claude_mcp_config_cleanup_incomplete)');
             await expect(stat(configPath!)).rejects.toMatchObject({ code: 'ENOENT' });
         } finally {
-            if (configPath) rmSync(dirname(configPath), { recursive: true, force: true });
+            if (configPath) {
+                const directory = dirname(configPath);
+                rmSync(join(directory, 'unexpected-entry'));
+                rmdirSync(directory);
+            }
         }
     });
 
@@ -544,7 +655,6 @@ describe('claudeLocal --continue handling', () => {
             await result;
             await expect(stat(dirname(promptPath))).rejects.toMatchObject({ code: 'ENOENT' });
         } finally {
-            if (promptPath) rmSync(dirname(promptPath), { recursive: true, force: true });
             rmSync(directory, { recursive: true, force: true });
         }
     });
@@ -869,7 +979,15 @@ describe('claudeLocal --continue handling', () => {
         if (!expected.includes('--dangerously-skip-permissions')) expect(args).not.toContain('--dangerously-skip-permissions');
     });
 
-    it('normalizes equals-form permission mode so resumed launches keep --resume before the permission flag', async () => {
+    it.each([false, true])('preserves resumed permission flags and pool launch settings (pool %s)', async (pool) => {
+        const envScope = createEnvKeyScope(['HAPPIER_CONNECTED_SERVICE_SELECTIONS_JSON', 'HAPPIER_CLAUDE_AUTO_CONTINUE_AT_USAGE_LIMIT']);
+        envScope.patch({
+            HAPPIER_CLAUDE_AUTO_CONTINUE_AT_USAGE_LIMIT: undefined,
+            HAPPIER_CONNECTED_SERVICE_SELECTIONS_JSON: pool ? JSON.stringify([{
+                kind: 'group', serviceId: 'claude-subscription', groupId: 'pool',
+                activeProfileId: 'work', fallbackProfileId: 'work', generation: 1,
+            }]) : undefined,
+        });
         const root = mkdtempSync(join(tmpdir(), 'happier-claude-local-yolo-'));
         const hookSettingsPath = join(root, 'hooks.json');
         writeFileSync(hookSettingsPath, JSON.stringify({ permissions: { allow: ['mcp__happier__change_title'] } }));
@@ -899,9 +1017,11 @@ describe('claudeLocal --continue handling', () => {
             expect(JSON.parse(readFileSync(spawnArgs[settingsIndex + 1]!, 'utf8'))).toEqual({
                 permissions: { allow: ['mcp__happier__change_title'] },
                 skipDangerousModePermissionPrompt: true,
+                ...(pool ? { autoContinueAtUsageLimit: false } : {}),
             });
             expect(JSON.parse(readFileSync(hookSettingsPath, 'utf8'))).not.toHaveProperty('skipDangerousModePermissionPrompt');
         } finally {
+            envScope.restore();
             rmSync(root, { recursive: true, force: true });
         }
     });
@@ -1085,6 +1205,40 @@ describe('claudeLocal --continue handling', () => {
         },
         2000,
     );
+
+    it('escalates Abort when the child accepts a signal without exiting', async () => {
+        vi.useFakeTimers();
+        mockResolveClaudeCliPath.mockReturnValue(process.execPath);
+        const controller = new AbortController();
+        const child = new ChildProcess();
+        Object.defineProperty(child, 'pid', { value: 4242 });
+        const kill = vi.spyOn(child, 'kill').mockImplementation(signal => {
+            // Node records successful signal delivery even while the child is alive.
+            Object.defineProperty(child, 'killed', { value: true, configurable: true });
+            if (signal === 'SIGKILL') child.emit('exit', null, signal);
+            return true;
+        });
+        let spawnReady = () => {};
+        const spawned = new Promise<void>(resolve => { spawnReady = resolve; });
+        mockSpawn.mockImplementationOnce(() => {
+            spawnReady();
+            return child;
+        });
+        const run = claudeLocal({ abort: controller.signal, sessionId: null, path: '/tmp', onSessionFound });
+
+        try {
+            await spawned;
+            controller.abort();
+            await vi.runAllTimersAsync();
+            const firstSignal = process.platform === 'win32' ? 'SIGTERM' : 'SIGINT';
+            expect(kill.mock.calls.map(([signal]) => signal)).toEqual([firstSignal, 'SIGTERM', 'SIGKILL']);
+            await expect(run).resolves.toBeTruthy();
+        } finally {
+            if (!kill.mock.calls.some(([signal]) => signal === 'SIGKILL')) child.emit('exit', 0, null);
+            await run.catch(() => {});
+            vi.useRealTimers();
+        }
+    });
 
     it('places positional prompts after flags (so Claude can parse flags correctly)', async () => {
         mockClaudeFindLastSession.mockReturnValue(null);

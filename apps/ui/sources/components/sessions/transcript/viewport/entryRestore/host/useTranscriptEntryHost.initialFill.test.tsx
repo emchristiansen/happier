@@ -128,7 +128,8 @@ function createFillHarness(params: Readonly<{
         transcriptWebHotTailItemCount: 0,
     });
 
-    const deps: EntryHostDeps = {
+    // Cases replace individual seams (DOM readings, first paint) before rendering the hook.
+    const deps: { -readonly [K in keyof EntryHostDeps]: EntryHostDeps[K] } = {
         activeTargetWindowTargetRef: { current: null },
         anchorLookupExhaustedRef: { current: false },
         anchorLookupInFlightRef: { current: false },
@@ -141,7 +142,6 @@ function createFillHarness(params: Readonly<{
         autoPinDelayMs: 1000,
         closeEntryViewportOwnership: vi.fn(),
         committedMessagesCount: 5,
-        composerInsetHeightRef: { current: 0 },
         currentSessionIdRef: { current: 's1' },
         decomposedItems: items,
         displayItemsLength: 1,
@@ -150,8 +150,10 @@ function createFillHarness(params: Readonly<{
         entryRestoreOwner: createEntryRestoreOwner(),
         entrySliceWindowRef: { current: null },
         executeViewportCommand: vi.fn(() => true),
+        firstListPaintObservedRef: { current: true },
         hasNativeContentMeasurementForCurrentSession: vi.fn(() => true),
         initialBottomPositionOwner: 'app' as const,
+        hasMoreOlderRef: { current: true },
         initialFillAbortRef: { current: null },
         initialWebPinStabilizingRef: { current: false },
         invalidateViewportAnchorCapture: vi.fn(),
@@ -528,6 +530,81 @@ describe('useTranscriptEntryHost initial fill sufficiency (S-L/S-M)', () => {
         expect(harness.isScrollable()).toBe(false);
     });
 
+    // Issue #864 (cold session switch): the bottom-entry fill must not read the DOM in the frames
+    // between the first page's data and its settled initial end placement. There the viewport is
+    // either not laid out yet (DOM 297 / 297 px while the renderer measured 7,164 px) or laid out
+    // at scrollTop 0 before the end placement lands. Read there, the reader looks underfilled or at
+    // the older edge, and the open fetches, decrypts and prepends an older page the reader never
+    // asked for (0.3 live 2026-11-03: 300 messages per cold open instead of 150). Placed, the tail
+    // reader sits 6.8k px clear of the older edge. These drive production's own readings of that
+    // geometry: DOM scrollability and the pager threshold on the live scrollTop, until the
+    // renderer's load.
+    it.each([
+        ['first page not yet laid out in the DOM', { scrollTop: 0, scrollHeight: 297, clientHeight: 297 }],
+        ['laid out but the initial end placement has not landed', { scrollTop: 0, scrollHeight: 7_164, clientHeight: 297 }],
+    ] as const)('web post-settle fill loads NO older page while %s', async (_case, initialDomGeometry) => {
+        Object.defineProperty(Platform, 'OS', { value: 'web', configurable: true });
+        const harness = createFillHarness({
+            layoutHeightPx: 297,
+            initialContentHeightPx: 7_164,
+            contentGrowthPerLoadPx: [7_000],
+            loadDurationMs: 500,
+        });
+        let dom: { scrollTop: number; scrollHeight: number; clientHeight: number } = { ...initialDomGeometry };
+        harness.deps.resolveWebScrollMetrics = vi.fn(() => ({ element: {} as HTMLElement, ...dom }));
+        harness.isScrollable.mockImplementation(() => dom.scrollHeight > dom.clientHeight + 1);
+        harness.isViewportNearOlderEdge.mockImplementation(() => (
+            dom.scrollHeight > dom.clientHeight + 1 && dom.scrollTop <= OLDER_PREFETCH_THRESHOLD_PX
+        ));
+        // The renderer lays the page out, then Legend's initial end placement lands and it reports load.
+        const rendererLoaded = { current: false };
+        harness.deps.firstListPaintObservedRef = rendererLoaded;
+        setTimeout(() => { dom = { scrollTop: 0, scrollHeight: 7_164, clientHeight: 297 }; }, 60);
+        setTimeout(() => {
+            dom = { scrollTop: 6_867, scrollHeight: 7_164, clientHeight: 297 };
+            rendererLoaded.current = true;
+        }, 120);
+
+        await renderHook(
+            (deps: EntryHostDeps) => useTranscriptEntryHost(deps),
+            { initialProps: harness.deps },
+        );
+        await vi.waitFor(() => {
+            expect(harness.sessionOpenLatch.initialFillStatus()).toBe('done');
+        });
+        await new Promise((resolve) => setTimeout(resolve, 300));
+
+        expect(harness.loadOlder).toHaveBeenCalledTimes(0);
+    });
+
+    it('web post-settle fill still loads older pages for a laid-out first page that does not fill the viewport', async () => {
+        Object.defineProperty(Platform, 'OS', { value: 'web', configurable: true });
+        const harness = createFillHarness({
+            layoutHeightPx: 297,
+            initialContentHeightPx: 180,
+            contentGrowthPerLoadPx: [400, 1_200],
+            loadDurationMs: 500,
+        });
+        const dom = () => {
+            const scrollHeight = Math.max(297, harness.listContentHeightRef.current);
+            return { scrollTop: scrollHeight - 297, scrollHeight, clientHeight: 297 };
+        };
+        harness.deps.resolveWebScrollMetrics = vi.fn(() => ({ element: {} as HTMLElement, ...dom() }));
+        harness.isScrollable.mockImplementation(() => dom().scrollHeight > 297 + 1);
+        harness.isViewportNearOlderEdge.mockImplementation(() => (
+            dom().scrollHeight > 297 + 1 && dom().scrollTop <= OLDER_PREFETCH_THRESHOLD_PX
+        ));
+
+        await renderHook(
+            (deps: EntryHostDeps) => useTranscriptEntryHost(deps),
+            { initialProps: harness.deps },
+        );
+        await vi.waitFor(() => {
+            expect(harness.loadOlder).toHaveBeenCalledTimes(2);
+        }, { timeout: 5000 });
+        expect(harness.isViewportNearOlderEdge()).toBe(false);
+    });
+
     it('keeps filling through raw-only (sidechain) pages until displayable content is sufficient', async () => {
         // Pages 1-2 apply raw events only (all sidechain-routed: zero main-lane growth).
         // Pages 3-4 add displayable rows; page 4 makes the transcript scrollable.
@@ -552,6 +629,155 @@ describe('useTranscriptEntryHost initial fill sufficiency (S-L/S-M)', () => {
         expect(harness.loadOlder).toHaveBeenCalledTimes(4);
         expect(harness.listContentHeightRef.current).toBe(700);
         expect(harness.isScrollable()).toBe(true);
+    });
+
+    it('refills a native transcript that stops filling the viewport after its open settled', async () => {
+        // The first native height is an estimate: 900px reads as sufficient, so the open settles
+        // without loading. The rows then measure 300px, where nothing scrolls.
+        const harness = createFillHarness({
+            layoutHeightPx: 600,
+            initialContentHeightPx: 900,
+            contentGrowthPerLoadPx: [250, 250, 250],
+            loadDurationMs: 100,
+        });
+        const hook = await renderHook(
+            (deps: EntryHostDeps) => useTranscriptEntryHost(deps),
+            { initialProps: harness.deps },
+        );
+        expect(harness.sessionOpenLatch.initialFillStatus()).toBe('done');
+        expect(harness.loadOlder).not.toHaveBeenCalled();
+
+        harness.listContentHeightRef.current = 300;
+        await hook.rerender({ ...harness.deps, listContentHeight: 300 });
+
+        await vi.waitFor(() => {
+            expect(harness.isScrollable()).toBe(true);
+        });
+        expect(harness.loadOlder).toHaveBeenCalledTimes(2);
+    });
+
+    it('judges each native refill page by its laid-out height, not the first estimate', async () => {
+        const harness = createFillHarness({
+            layoutHeightPx: 600,
+            initialContentHeightPx: 900,
+            // Every page first reports 400px of rows, then lays out at 150px.
+            contentGrowthPerLoadPx: [400, 400, 400],
+            loadDurationMs: 100,
+        });
+        harness.deps.waitForNextVisualUpdate = vi.fn(async () => {
+            harness.listContentHeightRef.current -= 250;
+        });
+        const hook = await renderHook(
+            (deps: EntryHostDeps) => useTranscriptEntryHost(deps),
+            { initialProps: harness.deps },
+        );
+        harness.listContentHeightRef.current = 300;
+        await hook.rerender({ ...harness.deps, listContentHeight: 300 });
+
+        await vi.waitFor(() => {
+            expect(harness.loadOlder).toHaveBeenCalledTimes(3);
+        });
+        expect(harness.isScrollable()).toBe(true);
+    });
+
+    it.each(['ios', 'web'] as const)('stops the post-settle fill when a target window takes over mid-fill (%s)', async (platformOS) => {
+        Object.defineProperty(Platform, 'OS', { value: platformOS, configurable: true });
+        const harness = createFillHarness({
+            layoutHeightPx: 600,
+            initialContentHeightPx: platformOS === 'ios' ? 900 : 200,
+            contentGrowthPerLoadPx: [50, 50, 50, 50],
+            loadDurationMs: 100,
+        });
+        const loadPage = harness.loadOlder.getMockImplementation()!;
+        harness.loadOlder.mockImplementation(async (options) => {
+            // The reader jumps while the first page is loading.
+            harness.deps.activeTargetWindowTargetRef.current = { kind: 'seq', seq: 1 };
+            return loadPage(options);
+        });
+        const hook = await renderHook(
+            (deps: EntryHostDeps) => useTranscriptEntryHost(deps),
+            { initialProps: harness.deps },
+        );
+        if (platformOS === 'ios') {
+            harness.listContentHeightRef.current = 300;
+            await hook.rerender({ ...harness.deps, listContentHeight: 300 });
+        }
+        await vi.waitFor(() => {
+            expect(harness.loadOlder).toHaveBeenCalled();
+        });
+        await new Promise((resolve) => setTimeout(resolve, 50));
+
+        expect(harness.loadOlder).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not re-expand a tool group the reader collapsed after a scrollable native open', async () => {
+        const harness = createFillHarness({
+            layoutHeightPx: 600,
+            initialContentHeightPx: 900,
+            contentGrowthPerLoadPx: [],
+            loadDurationMs: 100,
+        });
+        await renderHook(
+            (deps: EntryHostDeps) => useTranscriptEntryHost(deps),
+            { initialProps: harness.deps },
+        );
+
+        expect(harness.sessionOpenLatch.hasAutoExpandedToolCallsGroups('s1')).toBe(true);
+    });
+
+    it('does not refill on another commit after the open itself ended short of the viewport', async () => {
+        const harness = createFillHarness({
+            layoutHeightPx: 600,
+            initialContentHeightPx: 200,
+            contentGrowthPerLoadPx: [],
+            loadDurationMs: 100,
+        });
+        const hook = await renderHook(
+            (deps: EntryHostDeps) => useTranscriptEntryHost(deps),
+            { initialProps: harness.deps },
+        );
+        await vi.waitFor(() => {
+            expect(harness.sessionOpenLatch.initialFillStatus()).toBe('done');
+        });
+        const loadsAtSettle = harness.loadOlder.mock.calls.length;
+
+        // A new message gives the loader a new identity without changing scrollability.
+        await hook.rerender({
+            ...harness.deps,
+            committedMessagesCount: 6,
+            loadOlder: (options) => harness.loadOlder(options),
+        });
+        await new Promise((resolve) => setTimeout(resolve, 50));
+
+        expect(harness.loadOlder).toHaveBeenCalledTimes(loadsAtSettle);
+        expect(harness.sessionOpenLatch.hasAutoExpandedToolCallsGroups('s1')).toBe(false);
+    });
+
+    it('does not retry on its own when a native refill ends short of the viewport', async () => {
+        const harness = createFillHarness({
+            layoutHeightPx: 600,
+            initialContentHeightPx: 900,
+            contentGrowthPerLoadPx: [0, 0, 0, 0, 0, 0, 0, 0],
+            loadDurationMs: 100,
+            hasMoreAfterPlan: true,
+        });
+        const hook = await renderHook(
+            (deps: EntryHostDeps) => useTranscriptEntryHost(deps),
+            { initialProps: harness.deps },
+        );
+        harness.listContentHeightRef.current = 300;
+        await hook.rerender({ ...harness.deps, listContentHeight: 300 });
+        const { maxNoProgressLoads } = resolveTranscriptInitialFillTuning(sync.getSyncTuning());
+        await vi.waitFor(() => {
+            expect(harness.loadOlder).toHaveBeenCalledTimes(maxNoProgressLoads);
+        });
+
+        // Later measurements that still leave it underfilled are not a new transition.
+        harness.listContentHeightRef.current = 320;
+        await hook.rerender({ ...harness.deps, listContentHeight: 320 });
+        await new Promise((resolve) => setTimeout(resolve, 50));
+
+        expect(harness.loadOlder).toHaveBeenCalledTimes(maxNoProgressLoads);
     });
 
     it('settles the latch even when a fill load rejects (no eternal open-pin authority)', async () => {

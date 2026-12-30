@@ -1,6 +1,7 @@
 import type { TrackedSession } from '@/daemon/types';
 import { ConnectedServiceSwitchDeferralConflictError } from '@/daemon/connectedServices/sessionAuthSwitch/connectedServiceSwitchDeferralQueue';
 import { isPidSafeHappySessionProcess } from '@/daemon/pidSafety';
+import { isTrackedSessionRunnerCurrent, resolveTrackedSessionRunnerSignalTarget } from '@/daemon/sessionRunnerProcessIdentity';
 import {
   SESSION_RUNNER_RESTART_DISABLED_REASONS,
   type SessionRunnerRestartDisabledReason,
@@ -8,6 +9,7 @@ import {
 
 import { isSamePlannedRunnerRestartIntent, isRestartCancelledBeforeSignal, type RestartCompletionWaiter, type RestartCompletionWaiters } from './completionWaiters';
 import type { RestartSessionRunnerCompletion } from './restartSessionRunnerOnCurrentRuntime';
+import { resolveSessionRunnerActivityDisabledReason } from '../sessionRunnerRuntime/resolveActivityDisabledReason';
 
 import type {
   PlannedRunnerRestartIntent,
@@ -65,7 +67,7 @@ export async function requestPlannedRunnerRestart(input: Readonly<{
   restartRequestedPids: Set<number>;
   completionWaiters: RestartCompletionWaiters;
   awaitCompletion?: boolean;
-  observeRunnerRetirement?: (tracked: TrackedSession, sessionId: string) => void | Promise<void>;
+  observeRunnerRetirement?: (waiter: RestartCompletionWaiter, sessionId: string) => void | Promise<void>;
   onRestartSignaled?: () => void;
   pidToTrackedSession: ReadonlyMap<number, TrackedSession>;
   requestSignal: (request: PlannedRunnerRestartSignalRequest) => Promise<PlannedRunnerRestartSignalResult>;
@@ -100,8 +102,9 @@ export async function requestPlannedRunnerRestart(input: Readonly<{
     completionWaiter?.cancel();
     if (!ownsReservation) return;
     ownsReservation = false;
-    input.restartRequestedPids.delete(input.tracked.pid);
-    input.clearRestartIntentForPid?.(input.tracked.pid);
+    const trackingPid = completionWaiter?.tracked.pid ?? input.tracked.pid;
+    input.restartRequestedPids.delete(trackingPid);
+    input.clearRestartIntentForPid?.(trackingPid);
   };
   let notSignaledReason: PlannedRunnerRestartNotSignaledReason | undefined;
   let activityDisabledReason: SessionRunnerRestartDisabledReason | undefined;
@@ -130,24 +133,33 @@ export async function requestPlannedRunnerRestart(input: Readonly<{
         let ownerStillCurrent = true;
         let missingProcessObserved = false;
 
+        const runner = resolveTrackedSessionRunnerSignalTarget(input.tracked);
+        if (!runner) {
+          notSignaledReason = 'unsafe_process';
+          clearUnsignaledRequest();
+          return captureExecution();
+        }
+        const isCurrent = () => input.pidToTrackedSession.get(input.tracked.pid) === input.tracked
+          && isTrackedSessionRunnerCurrent(input.tracked, runner);
         const signalResult = await input.requestSignal({
           tracked: input.tracked,
+          runnerPid: runner.pid,
           shouldSignal: async () => {
             // Deferral cancellation may release this request while the signal delay or an
             // awaited probe is pending. A released request must never send a late SIGTERM.
             if (!ownsReservation) return false;
-            ownerStillCurrent = input.pidToTrackedSession.get(input.tracked.pid) === input.tracked;
+            ownerStillCurrent = isCurrent();
             if (!ownerStillCurrent) {
               notSignaledReason = 'stale_owner';
               return false;
             }
             const safe = await isProcessSafeToSignal({
-              pid: input.tracked.pid,
-              ...(input.tracked.processCommandHash
-                ? { expectedProcessCommandHash: input.tracked.processCommandHash }
+              pid: runner.pid,
+              ...(runner.processCommandHash
+                ? { expectedProcessCommandHash: runner.processCommandHash }
                 : {}),
-              ...(input.tracked.processInstanceFingerprint
-                ? { expectedProcessInstanceFingerprint: input.tracked.processInstanceFingerprint }
+              ...(runner.processInstanceFingerprint
+                ? { expectedProcessInstanceFingerprint: runner.processInstanceFingerprint }
                 : {}),
             });
             if (!ownsReservation) return false;
@@ -157,7 +169,16 @@ export async function requestPlannedRunnerRestart(input: Readonly<{
             }
             const activityGateResult = await input.canSignal?.();
             if (!ownsReservation) return false;
-            const exactActivityDisabledReason = normalizeActivityDisabledReason(activityGateResult);
+            ownerStillCurrent = isCurrent();
+            if (!ownerStillCurrent) {
+              notSignaledReason = 'stale_owner';
+              return false;
+            }
+            // Version refresh never interrupts exact foreground custody. Account switches retain
+            // their separate forced-boundary policy, which may intentionally interrupt a turn.
+            const exactActivityDisabledReason = (input.reason === 'version_runtime_refresh'
+              ? resolveSessionRunnerActivityDisabledReason(input.sessionId, {}, input.tracked)
+              : null) ?? normalizeActivityDisabledReason(activityGateResult);
             if (exactActivityDisabledReason || activityGateResult === false) {
               notSignaledReason = 'activity_in_progress';
               activityDisabledReason = exactActivityDisabledReason ?? undefined;
@@ -219,7 +240,7 @@ export async function requestPlannedRunnerRestart(input: Readonly<{
         // Reattached runners have no child exit event. The daemon supplies the same physical-exit
         // observer for every planned restart, using the existing completion window.
         try {
-          const observation = input.observeRunnerRetirement?.(input.tracked, input.sessionId);
+          const observation = input.observeRunnerRetirement?.(completionWaiter, input.sessionId);
           if (observation) void observation.catch((error) => {
             input.logWarn?.('[DAEMON RUN] Failed to observe planned runner retirement', error);
           });

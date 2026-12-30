@@ -47,7 +47,7 @@ describe('accepted steer hook settlement', () => {
             promptText: input.text,
             resolveDeliveryState: input.resolveDeliveryState,
             verifyStagedBeforeSubmit: async () => {
-              if (isSecond && hookPhase === 'staging') delayedHook();
+              if (isSecond && !identicalText && hookPhase === 'staging') delayedHook();
               return true;
             },
             submitEnter: async () => { enteredTexts.push(input.text); return 'success'; },
@@ -82,14 +82,16 @@ describe('accepted steer hook settlement', () => {
       arbiter.observeLifecycle({ type: 'turn_state', state: 'idle' });
       await arbiter.enqueueUiMessage({ message: secondText, origin: { kind: 'ui_pending' }, userMessageLocalIds: ['turn-B'] });
       await arbiter.drainWhenSafe();
-      if (hookPhase === 'submitted') delayedHook();
-      // The old steer hook proves neither row's consumption, and must never skip B's Enter.
-      expect(enteredTexts).toEqual([firstText, secondText]);
+      // An identical prompt waits behind the unresolved steer until exact consumption.
+      if (identicalText || hookPhase === 'submitted') delayedHook();
+      expect(enteredTexts).toEqual(identicalText ? [firstText] : [firstText, secondText]);
       expect(acceptedLocalIds).toEqual([]);
-      expect(arbiter.snapshot()).toMatchObject({ queuedCount: 2, providerAcceptancePendingCount: 1 });
+      expect(arbiter.snapshot()).toMatchObject({ queuedCount: 2, providerAcceptancePendingCount: identicalText ? 0 : 1 });
       // Exact transcript identity can still settle either live row independently.
       await expect(arbiter.confirmPromptAcceptedByProviderIf(batch => batch.userMessageLocalIds?.[0] === 'steer-A')).resolves.toBe(true);
       expect(acceptedLocalIds).toEqual(['steer-A']);
+      await arbiter.drainWhenSafe();
+      expect(enteredTexts).toEqual([firstText, secondText]);
       await expect(arbiter.confirmPromptAcceptedByProviderIf(batch => batch.userMessageLocalIds?.[0] === 'turn-B')).resolves.toBe(true);
       expect(acceptedLocalIds).toEqual(['steer-A', 'turn-B']);
     } finally {

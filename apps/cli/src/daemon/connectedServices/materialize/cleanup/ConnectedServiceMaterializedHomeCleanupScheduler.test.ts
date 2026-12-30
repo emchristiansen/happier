@@ -18,7 +18,7 @@ describe('ConnectedServiceMaterializedHomeCleanupScheduler', () => {
     ['codex', 'codex-home/sessions/2020/01/01/session.jsonl', 'codex-home/auth.json'],
     ['gemini', 'home/.gemini/tmp/project/chats/session.json', 'home/.gemini/oauth_creds.json'],
     ['pi', 'pi-agent-dir/sessions/project/session.jsonl', 'pi-agent-dir/auth.json'],
-    ['agy', 'gemini-home/antigravity-acp/conversations/session.json', 'gemini-home/antigravity-acp/acp_token.json'],
+    ['agy', 'gemini-home/antigravity-cli/conversations/session.json', 'gemini-home/antigravity-cli/antigravity-oauth-token'],
   ] as const)('retains ancient unreferenced %s history while revoking its file credentials', async (agentId, historyEntry, credentialEntry) => {
     const baseDir = await createTempDir('happier-retained-provider-history-');
     try {
@@ -53,7 +53,7 @@ describe('ConnectedServiceMaterializedHomeCleanupScheduler', () => {
   it.each([
     ['codex', 'codex-home/auth.json'],
     ['gemini', 'home/.gemini/oauth_creds.json'],
-    ['agy', 'gemini-home/antigravity-acp/settings.json'],
+    ['agy', 'gemini-home/antigravity-cli/antigravity-oauth-token'],
     ['claude', 'claude-config/accounts'],
   ] as const)('refuses a directory at the %s credential leaf without deleting its history', async (agentId, credentialEntry) => {
     const baseDir = await createTempDir('happier-wrong-type-credential-');
@@ -235,6 +235,56 @@ describe('ConnectedServiceMaterializedHomeCleanupScheduler', () => {
       await expect(stat(orphanHome)).resolves.toBeTruthy();
       await expect(stat(staleAttempt)).resolves.toBeTruthy();
       await expect(stat(codexHome)).resolves.toBeTruthy();
+    } finally {
+      await removeTempDir(baseDir);
+    }
+  });
+
+  it('reads the account Session listing only when a stale home needs a retention decision', async () => {
+    // Issue #832: the retention listing pages every active and archived Session with full
+    // metadata. A tick with no stale home candidate has no decision to make and reads nothing.
+    const baseDir = await createTempDir('happier-connected-service-materialized-retention-demand-');
+    const nowMs = 100_000;
+    try {
+      const recentHome = join(baseDir, 'csm_recent', 'claude');
+      const staleAttempt = join(baseDir, '.attempts', 'csm_orphan-codex-00000000-0000-4000-8000-000000000002');
+      await mkdir(recentHome, { recursive: true });
+      await mkdir(staleAttempt, { recursive: true });
+      await touchOld(recentHome, nowMs, 1_000);
+      await touchOld(staleAttempt, nowMs, 60_000);
+
+      let listings = 0;
+      const scheduler = new ConnectedServiceMaterializedHomeCleanupScheduler({
+        baseDir,
+        nowMs: () => nowMs,
+        rootTtlMs: 10_000,
+        attemptsTtlMs: 10_000,
+        hasLiveTarget: () => false,
+        listRetainedIdentityIds: async () => {
+          listings += 1;
+          return new Set(['csm_stale_retained']);
+        },
+      });
+
+      await scheduler.cleanupPendingMaterializedHomes();
+      await expect(scheduler.reconcileMaterializedHomes()).resolves.toEqual([
+        expect.objectContaining({ cleaned: true, path: staleAttempt }),
+      ]);
+      expect(listings).toBe(0);
+
+      const staleRetainedHome = join(baseDir, 'csm_stale_retained', 'claude');
+      const staleOrphanHome = join(baseDir, 'csm_stale_orphan', 'claude');
+      await mkdir(staleRetainedHome, { recursive: true });
+      await mkdir(staleOrphanHome, { recursive: true });
+      await touchOld(staleRetainedHome, nowMs, 60_000);
+      await touchOld(staleOrphanHome, nowMs, 60_000);
+      // Credential retirement preserves the attempt directory and its history.
+      await expect(scheduler.reconcileMaterializedHomes()).resolves.toEqual([
+        expect.objectContaining({ cleaned: true, path: staleOrphanHome }),
+        expect.objectContaining({ cleaned: true, path: staleAttempt }),
+      ]);
+      expect(listings).toBe(1);
+      await expect(stat(staleRetainedHome)).resolves.toBeTruthy();
     } finally {
       await removeTempDir(baseDir);
     }

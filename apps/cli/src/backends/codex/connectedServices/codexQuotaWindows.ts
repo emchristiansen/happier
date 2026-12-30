@@ -7,7 +7,7 @@ export function normalizeCodexQuotaWindows(
   rateLimit: Record<string, unknown> | null,
   now: number,
   normalizePct: (value: unknown) => number | null,
-  normalizeReset: (window: Record<string, unknown> | null, now: number) => number | null,
+  normalizeReset: (window: Record<string, unknown>, now: number) => number | null,
 ): ConnectedServiceQuotaMeterV1[] {
   const windows = (['primary_window', 'secondary_window'] as const).flatMap((position) => {
     const window = rateLimit?.[position];
@@ -32,6 +32,7 @@ export function normalizeCodexQuotaWindows(
     return {
       meterId, label: name + (duplicate || !identity ? ' (' + position + ')' : ''),
       used: null, limit: null, unit: 'unknown', utilizationPct,
+      ...(duration !== null ? { windowDurationMs: duration * 1000 } : {}),
       resetsAt: normalizeReset(window, now), status: utilizationPct === null ? 'unavailable' : 'ok',
       details: { rawScope: position, note: JSON.stringify({ providerWindow: position, limitWindowSeconds: duration, durationState }) },
     };

@@ -7,13 +7,13 @@ import type { Automation, AutomationRun } from '../domains/automations/automatio
 import type { FeedItem } from '../domains/social/feedTypes';
 import type { RelationshipUpdatedEvent, UserProfile } from '../domains/social/friendTypes';
 import type { LocalSettings } from '../domains/settings/localSettings';
+import type { saveLocalSettings } from '../domains/state/persistence';
 import type { ReviewCommentDraft } from '../domains/input/reviewComments/reviewCommentTypes';
-import type { PendingMessage, Session, Machine, ScmStatus, ScmWorkingSnapshot, DiscardedPendingMessage } from '../domains/state/storageTypes';
+import type { Session, Machine, ScmStatus, ScmWorkingSnapshot } from '../domains/state/storageTypes';
 import type { ScmCommitSelectionPatch } from '../domains/state/storageTypes';
 import type { NormalizedMessage } from '../typesRaw';
 import type { PermissionMode } from '../domains/permissions/permissionTypes';
 import type { Profile } from '../domains/profiles/profile';
-import type { Purchases } from '../domains/purchases/purchases';
 import type { Settings } from '../domains/settings/settings';
 import type { AccountSettingsSyncStatus } from '../domains/settings/accountSettingsSyncStatus';
 import type { AccountSettingsScope } from '../domains/settings/scope/accountSettingsScope';
@@ -21,11 +21,10 @@ import type { ServerAccountScope } from '../domains/scope/serverAccountScope';
 import type { SessionListViewItem } from '../domains/session/listing/sessionListViewData';
 import type { SessionListRenderableSession } from '../domains/session/listing/sessionListRenderable';
 import type { MachineDisplayRenderable } from '../domains/machines/machineDisplayRenderable';
-import type { CustomerInfo } from '../domains/purchases/types';
 import type { ApplyMachinesOptions } from './domains/machines';
 import type { SessionListRenderableReplacementOptions } from './domains/sessionListRenderableStoreUpdate';
-import type { SessionMessages } from './domains/messages';
-import type { SessionPending } from './domains/pending';
+import type { ApplySessionMessagesResult, SessionMessages } from './domains/messages';
+import type { PendingDomain } from './domains/pending';
 import type { PetsDomain } from './domains/pets';
 import type {
     EndpointConnectivitySnapshot,
@@ -41,7 +40,6 @@ import type { SessionActionDraftStatus } from '../domains/sessionActions/session
 import type { SettingsAnalyticsSource } from '@/track/settingsAnalytics/types';
 import type { SessionOrganizationDomain } from './domains/sessionOrganization';
 
-export type KnownEntitlements = 'voice' | 'pro';
 export type SessionListItem = string | Session;
 export type SessionModelMode = NonNullable<Session['modelMode']>;
 
@@ -52,19 +50,17 @@ export interface SettingsDomainSlice {
     localSettings: LocalSettings;
     applySettings: (settings: Settings, version: number) => void;
     replaceSettings: (settings: Settings, version: number) => void;
-    activateSettingsScope: (scope: AccountSettingsScope, legacyScopes?: readonly AccountSettingsScope[]) => void;
+    activateSettingsScope: (scope: AccountSettingsScope, legacyScopes?: readonly AccountSettingsScope[]) => void | Promise<void>;
     clearSettingsScope: () => void;
     applySettingsForScope: (scope: AccountSettingsScope, settings: Settings, version: number) => void;
     replaceSettingsForScope: (scope: AccountSettingsScope, settings: Settings, version: number) => void;
     applySettingsLocal: (settings: Partial<Settings>) => void;
-    applyLocalSettings: (settings: Partial<LocalSettings>, options?: { source?: SettingsAnalyticsSource }) => void;
+    applyLocalSettings: (edit: Parameters<typeof saveLocalSettings>[0], options?: { source?: SettingsAnalyticsSource }) => void | Promise<void>;
 }
 
 export interface ProfileDomainSlice {
     profile: Profile;
     profileScope: ServerAccountScope | null;
-    purchases: Purchases;
-    applyPurchases: (customerInfo: CustomerInfo) => void;
     activateProfileScope: (scope: ServerAccountScope, legacyScopes?: readonly ServerAccountScope[]) => void;
     clearProfileScope: () => void;
     applyProfile: (profile: Profile) => void;
@@ -176,31 +172,14 @@ export interface MessagesDomainSlice {
     sessionMessages: Record<string, SessionMessages>;
     sessionMessagesHistoryStartLoaded: Record<string, true>;
     markSessionMessagesHistoryStartLoaded: (sessionId: string) => void;
-    applyMessages: (sessionId: string, messages: NormalizedMessage[]) => {
-        changed: string[];
-        hasReadyEvent: boolean;
-        latestReadyEventSeq: number | null;
-        latestReadyEventAt: number | null;
-    };
+    applyMessages: (sessionId: string, messages: NormalizedMessage[]) => ApplySessionMessagesResult;
     applyMessagesLoaded: (sessionId: string) => void;
     resetSessionMessages: (sessionId: string) => void;
     evictSessionMessages: (sessionId: string) => void;
     isMutableToolCall: (sessionId: string, callId: string) => boolean;
 }
 
-export interface PendingDomainSlice {
-    sessionPending: Record<string, SessionPending>;
-    applyPendingLoaded: (sessionId: string) => void;
-    applyPendingSnapshot: (sessionId: string, snapshot: Readonly<{
-        messages: PendingMessage[];
-        discarded: DiscardedPendingMessage[];
-    }>) => void;
-    applyPendingMessages: (sessionId: string, messages: PendingMessage[]) => void;
-    applyDiscardedPendingMessages: (sessionId: string, messages: DiscardedPendingMessage[]) => void;
-    pruneServerPendingMessages: (sessionId: string) => void;
-    upsertPendingMessage: (sessionId: string, message: PendingMessage) => void;
-    removePendingMessage: (sessionId: string, pendingId: string) => void;
-}
+export type PendingDomainSlice = PendingDomain;
 
 export type TranscriptLoadingDomainSlice = TranscriptLoadingDomain;
 

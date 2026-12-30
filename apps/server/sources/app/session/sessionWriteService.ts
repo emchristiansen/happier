@@ -1,8 +1,9 @@
+import { inSessionWriteTx } from "@/app/session/inSessionWriteTx";
 import { normalizeSessionMessageContentForStorage } from "@/app/session/normalizeSessionMessageContentForStorage";
 import { markSessionParticipantsChanged, type SessionParticipantCursor } from "@/app/session/changeTracking/markSessionParticipantsChanged";
 import { db } from "@/storage/db";
-import { inTx, isTransactionAcquisitionUnavailableError, type Tx } from "@/storage/inTx";
-import { isPrismaErrorCode } from "@/storage/prisma";
+import { inTx, isTransactionAcquisitionUnavailableError, tryPostgresWriteLockInTx, type Tx } from "@/storage/inTx";
+import { getActiveDbProvider, isPrismaErrorCode } from "@/storage/prisma";
 import { log } from "@/utils/logging/log";
 import { readEncryptionFeatureEnv } from "@/app/features/catalog/readFeatureEnv";
 import type { Prisma } from "@prisma/client";
@@ -51,9 +52,8 @@ import { buildPrimaryTurnProjectionWriteData, type PrimaryTurnMaterializedProjec
 import {
     parseStoredSessionTurnMutationReceipt,
     parseStoredSessionTurns,
-    type SessionTurnStoredRow,
 } from "./turns/parseSessionTurnState";
-import { hasCurrentSessionScopedMachineAccessInTx } from "@/app/api/socket/sessionScopedBinding";
+import { readTrustedPublisherSession, type TrustedPublisherFence } from "@/app/presence/publisherWriteAuthority";
 import { loadSessionRollbackEligibleTurnStartsInTx } from "./turns/sessionRollbackEligibilityProjection";
 
 type ParticipantCursor = SessionParticipantCursor;
@@ -592,7 +592,7 @@ export async function reassertSessionLatestTurnStatus(params: {
     }
 
     try {
-        return await inTx(async (tx) => {
+        return await inSessionEditTx(actorUserId, sessionId, async (tx) => {
             const access = await ensureSessionEditAccess(tx, { actorUserId, sessionId });
             if (!access.ok) {
                 return { ok: false, error: access.error };
@@ -735,13 +735,28 @@ export async function applySessionTurnMutationInTx(params: Readonly<{
         }
     }
 
-    const turnRows = await params.tx.sessionTurn.findMany({
-        where: { sessionId: params.sessionId },
-        orderBy: [{ updatedAt: "asc" }, { createdAt: "asc" }],
-    }) as SessionTurnStoredRow[];
+    const currentLatestTurnId = params.session.latestTurnId ?? null;
+    const targetTurnId = params.mutation.turnId ?? currentLatestTurnId;
+    if (targetTurnId && getActiveDbProvider() === "postgres") {
+        // Older replicas write SessionTurn before Session, or without it for a past turn. Yield the
+        // Session lock if they already hold the turn, and read it only once it can no longer change.
+        await tryPostgresWriteLockInTx(() => params.tx.$queryRaw`
+            SELECT "id" FROM "SessionTurn"
+            WHERE "sessionId" = ${params.sessionId} AND "turnId" = ${targetTurnId}
+            FOR NO KEY UPDATE NOWAIT
+        `);
+    }
+    // The reducer settles the requested turn and compares it with the current
+    // latest turn when deciding whether to update the session projection.
+    const turnIds = [...new Set([targetTurnId, currentLatestTurnId].filter(turnId => turnId != null))];
+    const turnRows = turnIds.length > 0
+        ? await params.tx.sessionTurn.findMany({
+            where: { sessionId: params.sessionId, turnId: { in: turnIds } },
+        })
+        : [];
     const turns = parseStoredSessionTurns(turnRows);
     const decision = applySessionTurnMutationToTurns({
-        currentLatestTurnId: params.session.latestTurnId ?? null,
+        currentLatestTurnId,
         mutation: params.mutation,
         turns,
         appliedAt: Date.now(),
@@ -867,6 +882,20 @@ async function ensureSessionEditAccessNoTx(params: { actorUserId: string; sessio
     return await ensureSessionEditAccess(db as unknown as Tx, params);
 }
 
+/** Order a member's session-state write with other writers so it waits for their Account cursors instead of replaying. */
+async function inSessionEditTx<T>(
+    actorUserId: string,
+    sessionId: string,
+    write: (tx: Tx) => Promise<T>,
+): Promise<T | Extract<EnsureSessionEditAccessResult, { ok: false }>> {
+    if (getActiveDbProvider() === "postgres") {
+        // Do not let an account without access wait on, or hold, the Session lock.
+        const access = await ensureSessionEditAccessNoTx({ actorUserId, sessionId });
+        if (!access.ok) return access;
+    }
+    return await inSessionWriteTx(sessionId, write, { postgresIsolationLevel: "ReadCommitted", sharedWriterAccountId: actorUserId });
+}
+
 async function ensureSessionOwnerAccess(tx: Tx, params: { actorUserId: string; sessionId: string }): Promise<EnsureSessionEditAccessResult> {
     const access = await ensureSessionEditAccess(tx, params);
     if (!access.ok) return access;
@@ -943,13 +972,8 @@ type CreateSessionMessageParamsBase = Readonly<{
     messageRole?: unknown;
     trustedSessionEventType?: "ready";
     trustedAttentionImpact?: SessionMessageAttentionImpact;
-    /** Exact publisher-presence fence, revalidated in the same serializable transaction as the write. */
-    trustedPublisherFence?: Readonly<{
-        accountId: string;
-        machineId: string;
-        sessionId: string;
-        committedFence: Date;
-    }>;
+    /** Publisher registration resolved from the socket and checked inside the transcript write. */
+    trustedPublisherFence?: TrustedPublisherFence;
     /** Source chronology accepted only from an authenticated, fenced transcript-observation producer. */
     trustedSourceTimestamps?: Readonly<{ createdAt: number; updatedAt: number }>;
     trustedTranscriptObservationProvenance?: SessionTranscriptObservationProvenanceV1;
@@ -1023,6 +1047,14 @@ export async function createSessionMessage(
         attentionImpact: SessionMessageAttentionImpact;
     }>): Promise<CreateSessionMessageResult> => {
         const { tx, existing, resolvedRole, attentionImpact } = args;
+        const acknowledgeStoredMessage = (row: typeof existing = existing): CreateSessionMessageResult => ({
+            ok: true,
+            didWrite: false,
+            didUpdate: false,
+            badgeAttentionChanged: false,
+            message: toSessionMessageWriteRow(row),
+            participantCursors: [],
+        });
         const requiresIdenticalLocalId = params.localIdConflictPolicy === "identical-or-conflict";
         const existingHasObservationProvenance = existing.transcriptObservationProvenance != null;
         const incomingHasObservationProvenance = params.trustedTranscriptObservationProvenance !== undefined;
@@ -1034,14 +1066,7 @@ export async function createSessionMessage(
                 && (existing.sourceCreatedAt?.getTime() ?? null) === (sourceCreatedAt?.getTime() ?? null)
                 && (existing.sourceUpdatedAt?.getTime() ?? null) === (sourceUpdatedAt?.getTime() ?? null);
             return isExactStoredMessage
-                ? {
-                    ok: true,
-                    didWrite: false,
-                    didUpdate: false,
-                    badgeAttentionChanged: false,
-                    message: toSessionMessageWriteRow(existing),
-                    participantCursors: [],
-                }
+                ? acknowledgeStoredMessage()
                 : { ok: false, error: "local-id-conflict" };
         }
         if ((existing.sidechainId ?? null) !== sidechainId) {
@@ -1059,28 +1084,23 @@ export async function createSessionMessage(
                     params.trustedTranscriptObservationProvenance,
                 )
             ) {
-                return {
-                    ok: true,
-                    didWrite: false,
-                    didUpdate: false,
-                    badgeAttentionChanged: false,
-                    message: toSessionMessageWriteRow(existing),
-                    participantCursors: [],
-                };
+                return acknowledgeStoredMessage();
             }
             return { ok: false, error: "invalid-params" };
         }
-        if (
-            incomingHasObservationProvenance
-            && (
+        if (incomingHasObservationProvenance) {
+            if (
                 !isDeepStrictEqual(existing.transcriptObservationProvenance, params.trustedTranscriptObservationProvenance)
                 || existing.sourceCreatedAt?.getTime() !== sourceCreatedAt?.getTime()
                 || existing.sourceUpdatedAt == null
                 || sourceUpdatedAt === null
-                || sourceUpdatedAt.getTime() < existing.sourceUpdatedAt.getTime()
-            )
-        ) {
-            return { ok: false, error: "invalid-params" };
+            ) {
+                return { ok: false, error: "invalid-params" };
+            }
+            // The same source row is already committed at a newer revision.
+            if (sourceUpdatedAt.getTime() < existing.sourceUpdatedAt.getTime()) {
+                return acknowledgeStoredMessage();
+            }
         }
 
         if (isDeepStrictEqual(existing.content, content)) {
@@ -1101,9 +1121,9 @@ export async function createSessionMessage(
                     },
                     select: SESSION_MESSAGE_WRITE_SELECT,
                 });
-                return { ok: true, didWrite: false, didUpdate: false, badgeAttentionChanged: false, message: toSessionMessageWriteRow(updatedMetadata), participantCursors: [] };
+                return acknowledgeStoredMessage(updatedMetadata);
             }
-            return { ok: true, didWrite: false, didUpdate: false, badgeAttentionChanged: false, message: toSessionMessageWriteRow(existing), participantCursors: [] };
+            return acknowledgeStoredMessage();
         }
 
         const updated = await tx.sessionMessage.update({
@@ -1134,33 +1154,14 @@ export async function createSessionMessage(
     };
 
     try {
-        return await inTx(async (tx) => {
-            if (params.trustedPublisherFence) {
-                const fence = params.trustedPublisherFence;
-                if (
-                    fence.accountId !== actorUserId
-                    || fence.sessionId !== sessionId
-                    || !await hasCurrentSessionScopedMachineAccessInTx({
-                        tx,
-                        accountId: fence.accountId,
-                        machineId: fence.machineId,
-                        sessionId: fence.sessionId,
-                    })
-                ) {
-                    return { ok: false, error: "forbidden" };
-                }
-                const currentPublisherSession = await tx.session.findUnique({
-                    where: { id: sessionId },
-                    select: { active: true, archivedAt: true, lastActiveAt: true },
-                });
-                if (
-                    !currentPublisherSession
-                    || currentPublisherSession.archivedAt !== null
-                    || !currentPublisherSession.active
-                    || currentPublisherSession.lastActiveAt.getTime() !== fence.committedFence.getTime()
-                ) {
-                    return { ok: false, error: "forbidden" };
-                }
+        if (getActiveDbProvider() === "postgres") {
+            const access = await ensureSessionEditAccessNoTx({ actorUserId, sessionId });
+            if (!access.ok) return { ok: false, error: access.error };
+        }
+        return await inSessionWriteTx(sessionId, async (tx) => {
+            if (params.trustedPublisherFence
+                && !await readTrustedPublisherSession({ tx, actorUserId, sessionId, fence: params.trustedPublisherFence })) {
+                return { ok: false, error: "forbidden" };
             }
             const access = await ensureSessionEditAccess(tx, { actorUserId, sessionId });
             if (!access.ok) {
@@ -1225,6 +1226,7 @@ export async function createSessionMessage(
                 select: { seq: true },
                 data: {
                     seq: { increment: 1 },
+                    cloudCopyLeftAt: null,
                     ...resolveSessionUnreadSinceWrite({
                         stored: { unreadSince: beforeBadgeInputs?.unreadSince ?? null },
                         after: toSessionUnreadInputs(normalizedBeforeBadgeInputs, {
@@ -1314,7 +1316,7 @@ export async function createSessionMessage(
                 participantCursors,
                 ...(readyProjection ? { readyProjection } : {}),
             };
-        });
+        }, { postgresIsolationLevel: "ReadCommitted", sharedWriterAccountId: actorUserId, publisherMachine: params.trustedPublisherFence });
     } catch (e) {
         if (isTransactionAcquisitionUnavailableError(e)) {
             log(
@@ -1336,33 +1338,10 @@ export async function createSessionMessage(
                 return { ok: false, error: "internal" };
             }
             try {
-                return await inTx(async (tx) => {
-                    if (params.trustedPublisherFence) {
-                        const fence = params.trustedPublisherFence;
-                        if (
-                            fence.accountId !== actorUserId
-                            || fence.sessionId !== sessionId
-                            || !await hasCurrentSessionScopedMachineAccessInTx({
-                                tx,
-                                accountId: fence.accountId,
-                                machineId: fence.machineId,
-                                sessionId: fence.sessionId,
-                            })
-                        ) {
-                            return { ok: false, error: "forbidden" } as const;
-                        }
-                        const currentPublisherSession = await tx.session.findUnique({
-                            where: { id: sessionId },
-                            select: { active: true, archivedAt: true, lastActiveAt: true },
-                        });
-                        if (
-                            !currentPublisherSession
-                            || currentPublisherSession.archivedAt !== null
-                            || !currentPublisherSession.active
-                            || currentPublisherSession.lastActiveAt.getTime() !== fence.committedFence.getTime()
-                        ) {
-                            return { ok: false, error: "forbidden" } as const;
-                        }
+                return await inSessionWriteTx(sessionId, async (tx) => {
+                    if (params.trustedPublisherFence
+                        && !await readTrustedPublisherSession({ tx, actorUserId, sessionId, fence: params.trustedPublisherFence })) {
+                        return { ok: false, error: "forbidden" } as const;
                     }
                     const access = await ensureSessionEditAccess(tx, { actorUserId, sessionId });
                     if (!access.ok) return { ok: false, error: access.error };
@@ -1386,7 +1365,7 @@ export async function createSessionMessage(
                         resolvedRole,
                         attentionImpact,
                     });
-                });
+                }, { postgresIsolationLevel: "ReadCommitted", sharedWriterAccountId: actorUserId, publisherMachine: params.trustedPublisherFence });
             } catch (error) {
                 return {
                     ok: false,
@@ -1511,7 +1490,7 @@ export async function updateSessionMetadata(params: {
     }
 
     try {
-        return await inTx(async (tx) => {
+        return await inSessionEditTx(actorUserId, sessionId, async (tx) => {
             const access = await ensureSessionEditAccess(tx, { actorUserId, sessionId });
             if (!access.ok) {
                 return { ok: false, error: access.error };
@@ -1710,7 +1689,7 @@ export async function updateSessionAgentState(params: {
     }
 
     try {
-        return await inTx(async (tx) => {
+        return await inSessionEditTx(actorUserId, sessionId, async (tx) => {
             const access = await ensureSessionEditAccess(tx, { actorUserId, sessionId });
             if (!access.ok) {
                 return { ok: false, error: access.error };
@@ -1824,7 +1803,7 @@ async function applySessionTurnMutationWithOwnerAccess(params: {
     actorUserId: string;
     sessionTurnMutation: SessionTurnMutationV1;
 }): Promise<ApplySessionTurnMutationResult> {
-    return await inTx(async (tx) => {
+    return await inSessionWriteTx(params.sessionTurnMutation.sessionId, async (tx) => {
         const access = await ensureSessionOwnerAccess(tx, { actorUserId: params.actorUserId, sessionId: params.sessionTurnMutation.sessionId });
         if (!access.ok) {
             return { ok: false, error: access.error };
@@ -1874,7 +1853,7 @@ async function applySessionTurnMutationWithOwnerAccess(params: {
             badgeAttentionChanged: result.badgeAttentionChanged,
             ...(rollbackEligibleTurnStarts !== undefined ? { rollbackEligibleTurnStarts } : {}),
         };
-    });
+    }, { postgresIsolationLevel: "ReadCommitted", expectedOwnerAccountId: params.actorUserId });
 }
 
 export async function applySessionTurnMutation(params: {
@@ -2121,7 +2100,7 @@ export async function applySessionReadCursorOperation(params: {
             latestMainMessageSeq = await findLatestUnreadAffectingMainTranscriptMessageSeq(sessionId);
         }
 
-        return await inTx(async (tx) => await applySessionReadCursorOperationInTx({
+        return await inSessionEditTx(actorUserId, sessionId, async (tx) => await applySessionReadCursorOperationInTx({
             tx,
             actorUserId,
             sessionId,
@@ -2175,7 +2154,7 @@ export async function patchSession(params: {
     }
 
     try {
-        return await inTx(async (tx) => {
+        return await inSessionEditTx(actorUserId, sessionId, async (tx) => {
             const access = await ensureSessionEditAccess(tx, { actorUserId, sessionId });
             if (!access.ok) {
                 return { ok: false, error: access.error };

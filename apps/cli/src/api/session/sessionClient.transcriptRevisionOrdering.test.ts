@@ -164,9 +164,9 @@ describe('ApiSessionClient transcript revision retry ordering', () => {
       committedLocalIdsAwaitingEcho: Set<string>;
     };
     const required = caller === 'claude'
-      ? client.sendClaudeSessionMessageCommittedExact({
-        type: 'assistant', uuid: 'required-original',
-        message: { role: 'assistant', content: [{ type: 'text', text: 'unconfirmed answer' }] },
+      ? state.commitSessionMessage.call(client, {
+        message: { t: "plain", v: { role: "assistant", content: "unconfirmed answer" } },
+        localId: "claude:required-original", sidechainId: null, requireCommit: true, requireWriteDisposition: true,
       })
       : client.sendAgentMessageCommitted('codex', { type: 'message', message: 'unconfirmed answer' }, { localId: 'required-original' });
     // Observe rejection immediately, even while close drains the real required dispatch lane.

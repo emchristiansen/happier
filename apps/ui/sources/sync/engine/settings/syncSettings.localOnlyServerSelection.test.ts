@@ -4,6 +4,7 @@ import type { AuthCredentials } from '@/auth/storage/tokenStorage';
 import type { Encryption } from '@/sync/encryption/encryption';
 import type { Settings } from '@/sync/domains/settings/settings';
 import { localSettingsDefaults } from '@/sync/domains/settings/localSettings';
+import { savePendingAccountSettings } from '@/sync/domains/state/accountSettingsPersistence';
 import { invalidateAccountEncryptionModeCache } from '@/sync/api/account/apiAccountEncryptionMode';
 import { openAccountScopedBlobCiphertext, sealAccountScopedBlobCiphertext } from '@happier-dev/protocol';
 
@@ -70,7 +71,6 @@ const mocks = vi.hoisted(() => {
     return {
         serverFetch: vi.fn(),
         loadPendingSettings: vi.fn(() => ({})),
-        loadPendingAccountSettings: vi.fn(() => ({})),
         loadAccountSettings: vi.fn(() => ({ settings: createBaseMockSettings(), version: 1 })),
         callSequence,
         tracking: {
@@ -154,7 +154,6 @@ vi.mock('@/sync/domains/state/persistence', async (importOriginal) => ({
     loadPendingSettings: mocks.loadPendingSettings,
     loadSettings: () => ({ settings: createBaseMockSettings(), version: 9 }),
     loadLocalSettings: () => localSettingsDefaults,
-    loadPurchases: () => ({}),
     loadProfile: () => ({}),
     loadThemePreference: () => 'adaptive',
     loadLocalPetSourcesBySourceKey: () => ({}),
@@ -174,7 +173,6 @@ vi.mock('@/sync/domains/state/persistence', async (importOriginal) => ({
     loadDeviceAnalyticsId: () => null,
     saveSettings: vi.fn(),
     saveLocalSettings: vi.fn(),
-    savePurchases: vi.fn(),
     saveProfile: vi.fn(),
     saveLocalPetSourcesBySourceKey: vi.fn(),
     saveSessionDrafts: vi.fn(),
@@ -199,7 +197,6 @@ vi.mock('@/sync/domains/state/persistence', async (importOriginal) => ({
 
 vi.mock('@/sync/domains/state/accountSettingsPersistence', async (importOriginal) => ({
     ...await importOriginal<typeof import('@/sync/domains/state/accountSettingsPersistence')>(),
-    loadPendingAccountSettings: mocks.loadPendingAccountSettings,
     loadAccountSettings: mocks.loadAccountSettings,
 }));
 
@@ -237,8 +234,6 @@ describe('syncSettings local-only server-selection settings', () => {
         mocks.serverFetch.mockReset();
         mocks.loadPendingSettings.mockReset();
         mocks.loadPendingSettings.mockReturnValue({});
-        mocks.loadPendingAccountSettings.mockReset();
-        mocks.loadPendingAccountSettings.mockReturnValue({});
         mocks.loadAccountSettings.mockReset();
         mocks.loadAccountSettings.mockReturnValue({ settings: createBaseMockSettings(), version: 1 });
         mocks.callSequence.length = 0;
@@ -441,9 +436,6 @@ describe('syncSettings local-only server-selection settings', () => {
     it('reloads pending settings for the captured scope before applying fetched settings', async () => {
         const settingsScope = { serverId: 'server-b', accountId: 'account-b' };
         mocks.storageState.settingsScope = settingsScope;
-        mocks.loadPendingAccountSettings.mockReturnValueOnce({
-            sessionReplayEnabled: true,
-        } as any);
 
         mocks.storageState.settings = {
             analyticsOptOut: false,
@@ -458,22 +450,26 @@ describe('syncSettings local-only server-selection settings', () => {
                     headers: { 'Content-Type': 'application/json' },
                 }),
             )
-            .mockResolvedValueOnce(
-                new Response(JSON.stringify({ content: null, version: 4 }), {
+            .mockImplementationOnce(async () => {
+                savePendingAccountSettings(settingsScope, { sessionReplayEnabled: true });
+                return new Response(JSON.stringify({ content: null, version: 4 }), {
                     status: 200,
                     headers: { 'Content-Type': 'application/json' },
-                }),
-            );
+                });
+            });
 
-        await syncSettings({
-            credentials,
-            encryption: encryptionStub,
-            settingsScope,
-            pendingSettings: {},
-            clearPendingSettings: () => {},
-        });
+        try {
+            await syncSettings({
+                credentials,
+                encryption: encryptionStub,
+                settingsScope,
+                pendingSettings: {},
+                clearPendingSettings: () => {},
+            });
+        } finally {
+            savePendingAccountSettings(settingsScope, {});
+        }
 
-        expect(mocks.loadPendingAccountSettings).toHaveBeenCalledWith(settingsScope);
         expect(mocks.storageState.applySettingsForScope).toHaveBeenCalledWith(
             settingsScope,
             expect.objectContaining({
@@ -844,13 +840,13 @@ describe('applySettingsLocalDelta server-selection local-only keys', () => {
         expect(schedulePendingSettingsFlush).not.toHaveBeenCalled();
     });
 
-    it('captures tracked account and derived setting changes before opting out of analytics', () => {
+    it('captures derived setting changes', () => {
+        // Opting out sends nothing at all: syncSettings.analyticsConsent.test.ts owns that contract.
         const setPendingSettings = vi.fn();
         const schedulePendingSettingsFlush = vi.fn();
 
         applySettingsLocalDelta({
             delta: {
-                analyticsOptOut: true,
                 sessionListDensity: 'narrow',
             },
             settingsSecretsKey: null,
@@ -863,17 +859,6 @@ describe('applySettingsLocalDelta server-selection local-only keys', () => {
         expect(mocks.tracking.capture).toHaveBeenCalledWith(
             'setting_changed',
             expect.objectContaining({
-                setting_key: 'analyticsOptOut',
-                scope: 'account_setting',
-                identity_scope: 'person',
-                source: 'ui',
-                prev_value: false,
-                next_value: true,
-            }),
-        );
-        expect(mocks.tracking.capture).toHaveBeenCalledWith(
-            'setting_changed',
-            expect.objectContaining({
                 setting_key: 'compact_session_view_minimal',
                 scope: 'derived',
                 identity_scope: 'person',
@@ -882,17 +867,7 @@ describe('applySettingsLocalDelta server-selection local-only keys', () => {
                 next_value: true,
             }),
         );
-        expect(mocks.tracking.identify).toHaveBeenCalledWith('anon-user', {
-            acct_setting__analyticsOptOut: true,
-        });
-        expect(mocks.callSequence.indexOf('capture')).toBeGreaterThanOrEqual(0);
-        expect(mocks.callSequence.indexOf('identify')).toBeGreaterThanOrEqual(0);
         expect(mocks.callSequence.indexOf('flush')).toBeGreaterThanOrEqual(0);
-        const finalOptOutIndex = mocks.callSequence.lastIndexOf('optOut');
-        expect(finalOptOutIndex).toBeGreaterThanOrEqual(0);
-        expect(mocks.callSequence.indexOf('capture')).toBeLessThan(finalOptOutIndex);
-        expect(mocks.callSequence.indexOf('identify')).toBeLessThan(finalOptOutIndex);
-        expect(mocks.callSequence.indexOf('flush')).toBeLessThan(finalOptOutIndex);
     });
 
     it('skips equal rebuilt object deltas without scheduling pending sync', () => {

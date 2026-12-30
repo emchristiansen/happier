@@ -204,7 +204,7 @@ describe('member holds at switch admission (HOLD-01)', () => {
     );
     expect(f.credentialReads).not.toContain('B');
     expect(f.credentialReads).toEqual(['C']);
-    expect(String(outcome)).toContain('CREDENTIAL_READ:C');
+    expect(outcome).toMatchObject({ name: 'ConnectedServiceCredentialResolutionError', kind: 'unknown', serviceId: SERVICE_ID, profileId: 'C' });
   });
 });
 

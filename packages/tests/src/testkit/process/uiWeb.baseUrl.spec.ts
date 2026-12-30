@@ -295,11 +295,15 @@ describe('startUiWeb baseUrl resolution', () => {
   });
 
   it('reuses a persisted export cache without rerunning expo export', async () => {
-    const { startUiWeb, resolveUiWebExportRootDir } = await import('./uiWeb');
+    const { startUiWeb, resolveUiWebExportDir } = await import('./uiWeb');
     const exportNamespace = buildUniqueUiWebExportNamespace('persisted-cache');
-    const cacheDir = resolveUiWebExportRootDir({
+    const env = {
       HAPPIER_E2E_UI_WEB_EXPORT_NAMESPACE: exportNamespace,
-    });
+      EXPO_PUBLIC_DEBUG: '1',
+      EXPO_PUBLIC_HAPPY_SERVER_URL: 'http://127.0.0.1:4011',
+      EXPO_PUBLIC_HAPPY_STORAGE_SCOPE: 'e2e-cache-test',
+    };
+    const cacheDir = resolveUiWebExportDir(env);
     const distDir = resolve(cacheDir, 'dist');
     const cacheKeyPath = resolve(cacheDir, 'cache-key.json');
     const manifestPath = resolve(cacheDir, 'export-manifest.json');
@@ -309,12 +313,6 @@ describe('startUiWeb baseUrl resolution', () => {
     await mkdir(join(distDir, '_expo', 'static', 'js', 'web'), { recursive: true });
     await writeFile(join(distDir, '_expo', 'static', 'js', 'web', 'index.js'), 'globalThis.__HAPPIER_E2E__ = true;', 'utf8');
 
-    const env = {
-      HAPPIER_E2E_UI_WEB_EXPORT_NAMESPACE: exportNamespace,
-      EXPO_PUBLIC_DEBUG: '1',
-      EXPO_PUBLIC_HAPPY_SERVER_URL: 'http://127.0.0.1:4011',
-      EXPO_PUBLIC_HAPPY_STORAGE_SCOPE: 'e2e-cache-test',
-    };
     await mkdir(dirname(cacheKeyPath), { recursive: true });
     writeFileSync(cacheKeyPath, JSON.stringify({ cacheKey: await buildUiWebExportCacheKeyLike(env) }), 'utf8');
     writeUiWebExportManifestLike(manifestPath);
@@ -333,11 +331,15 @@ describe('startUiWeb baseUrl resolution', () => {
   });
 
   it('rebuilds a persisted export cache that is missing the export manifest', async () => {
-    const { startUiWeb, resolveUiWebExportRootDir } = await import('./uiWeb');
+    const { startUiWeb, resolveUiWebExportDir } = await import('./uiWeb');
     const exportNamespace = buildUniqueUiWebExportNamespace('persisted-cache-missing-manifest');
-    const cacheDir = resolveUiWebExportRootDir({
+    const env = {
       HAPPIER_E2E_UI_WEB_EXPORT_NAMESPACE: exportNamespace,
-    });
+      EXPO_PUBLIC_DEBUG: '1',
+      EXPO_PUBLIC_HAPPY_SERVER_URL: 'http://127.0.0.1:4011',
+      EXPO_PUBLIC_HAPPY_STORAGE_SCOPE: 'e2e-cache-test',
+    };
+    const cacheDir = resolveUiWebExportDir(env);
     const distDir = resolve(cacheDir, 'dist');
     const cacheKeyPath = resolve(cacheDir, 'cache-key.json');
 
@@ -346,12 +348,6 @@ describe('startUiWeb baseUrl resolution', () => {
     await mkdir(join(distDir, '_expo', 'static', 'js', 'web'), { recursive: true });
     await writeFile(join(distDir, '_expo', 'static', 'js', 'web', 'index.js'), 'globalThis.__HAPPIER_E2E__ = true;', 'utf8');
 
-    const env = {
-      HAPPIER_E2E_UI_WEB_EXPORT_NAMESPACE: exportNamespace,
-      EXPO_PUBLIC_DEBUG: '1',
-      EXPO_PUBLIC_HAPPY_SERVER_URL: 'http://127.0.0.1:4011',
-      EXPO_PUBLIC_HAPPY_STORAGE_SCOPE: 'e2e-cache-test',
-    };
     await mkdir(dirname(cacheKeyPath), { recursive: true });
     writeFileSync(cacheKeyPath, JSON.stringify({ cacheKey: await buildUiWebExportCacheKeyLike(env) }), 'utf8');
 
@@ -395,6 +391,19 @@ describe('startUiWeb baseUrl resolution', () => {
       expect(runLoggedCalls).toHaveLength(2);
       expect(runLoggedCalls[0]?.env?.EXPO_PUBLIC_POSTHOG_KEY).toBe('phc_first');
       expect(runLoggedCalls[1]?.env?.EXPO_PUBLIC_POSTHOG_KEY).toBe('phc_second');
+
+      // Going back to the first values reuses their export, also in a later test process.
+      vi.resetModules();
+      const { startUiWeb: startUiWebInNextProcess } = await import('./uiWeb');
+      const startedC = await startUiWebInNextProcess({
+        testDir: testDirA,
+        env: {
+          HAPPIER_E2E_UI_WEB_EXPORT_NAMESPACE: exportNamespace,
+          EXPO_PUBLIC_POSTHOG_KEY: 'phc_first',
+        },
+      });
+      await startedC.stop();
+      expect(runLoggedCalls).toHaveLength(2);
     } finally {
       await startedA.stop();
       await startedB.stop();
@@ -691,7 +700,7 @@ describe('startUiWeb baseUrl resolution', () => {
     }
   }, 10_000);
 
-  it('passes --clear to expo export when requested', async () => {
+  it('clears Metro when rebuilding an export so its manifest matches the export environment', async () => {
     vi.resetModules();
     const { startUiWeb } = await import('./uiWeb');
 
@@ -701,7 +710,6 @@ describe('startUiWeb baseUrl resolution', () => {
         testDir,
         env: {
           HAPPIER_E2E_UI_WEB_MODE: 'export',
-          HAPPIER_E2E_EXPO_CLEAR: '1',
           HAPPIER_E2E_UI_WEB_EXPORT_NAMESPACE: `uiweb-clear-${Date.now()}`,
           EXPO_PUBLIC_POSTHOG_KEY: 'phc-clear-export',
         },

@@ -206,6 +206,28 @@ describe('createClaudeUnifiedAcceptedPromptTranscriptDiscovery', () => {
     expect(discovery.findMatchingTranscript([{ ...peer, uuid: 'human-prompt', origin: { kind: 'human' } }])).not.toBeNull();
   });
 
+  it('settles an idle Pending paste whose native transcript drops zero-width characters', () => {
+    const discovery = createClaudeUnifiedAcceptedPromptTranscriptDiscovery({
+      acceptedPromptWindowMs: 5_000,
+      nowMs: () => 2_000,
+    });
+    const message = 'Compare A\u200bB A\u200cB A\u200dB A\u2060B A\ufeffB\nKeep 👩\u200d💻 and ک\u200cت';
+    const content = '<pasted_content id="9b65">\nCompare AB AB AB AB AB\nKeep 👩\u200d💻 and ک\u200cت\n</pasted_content id="9b65">';
+    discovery.recordAcceptedPrompt({ message, deliveryIdentity: { localIds: ['pasted-pending'] } });
+    const row = {
+      type: 'user', uuid: 'claude-native-paste', timestamp: new Date(2_050).toISOString(),
+      message: { role: 'user', content },
+    } satisfies RawJSONLines;
+
+    expect(discovery.findMatchingTranscript([{
+      ...row, uuid: 'different-emoji', message: { ...row.message, content: content.replace('👩\u200d💻', '👩💻') },
+    }])).toBeNull();
+    expect(discovery.findMatchingTranscript([{
+      ...row, uuid: 'different-joiner', message: { ...row.message, content: content.replace('ک\u200cت', 'کت') },
+    }])).toBeNull();
+    expect(discovery.claimMatchingTranscript([row])?.deliveryIdentity).toEqual({ localIds: ['pasted-pending'] });
+  });
+
   it('retains one exact authenticated hook echo identity after the accepted batch correlation retires', () => {
     const discovery = createClaudeUnifiedAcceptedPromptTranscriptDiscovery({
       acceptedPromptWindowMs: 5_000,
@@ -279,6 +301,30 @@ describe('createClaudeUnifiedAcceptedPromptTranscriptDiscovery', () => {
       uuid: 'jsonl-first-independent-user-row',
       promptId: 'jsonl-first-independent-prompt-id',
     })).toBe(false);
+  });
+
+  it('closes transcript evidence when the exact Pending callback removes the registration first', () => {
+    const discovery = createClaudeUnifiedAcceptedPromptTranscriptDiscovery({
+      acceptedPromptWindowMs: 5_000,
+      nowMs: () => 2_000,
+    });
+    const message = 'repeat this prompt';
+    discovery.recordAcceptedPrompt({ message, deliveryIdentity: { localIds: ['first-local'] } });
+    const firstEcho = {
+      type: 'user', uuid: 'first-echo', timestamp: new Date(2_050).toISOString(),
+      message: { role: 'user', content: message },
+    } satisfies RawJSONLines;
+    const match = discovery.findMatchingTranscript([firstEcho]);
+    expect(match?.deliveryIdentity).toEqual({ localIds: ['first-local'] });
+    expect(discovery.consumeAcceptedPromptByBatch({ message, userMessageLocalIds: ['first-local'] })).toBe(true);
+    if (!match) throw new Error('Expected the first transcript match');
+    discovery.consumeAcceptedPromptMatch(match);
+
+    discovery.recordAcceptedPrompt({ message, deliveryIdentity: { localIds: ['second-local'] } });
+    expect(discovery.findMatchingTranscript([firstEcho])).toBeNull();
+    expect(discovery.claimMatchingTranscript([{ ...firstEcho, uuid: 'second-echo' }])?.deliveryIdentity).toEqual({
+      localIds: ['second-local'],
+    });
   });
 
   it('keeps an exact durable Pending attempt eligible after a long provider-owned resume compaction', () => {
@@ -1266,6 +1312,47 @@ describe('createClaudeUnifiedAcceptedPromptTranscriptDiscovery', () => {
     expect(completedPromptEvidenceIds).toEqual([acceptedPromptId]);
   });
 
+  it('settles /clear from the system stdout row Claude writes into the new transcript', () => {
+    const completedPromptEvidenceIds: string[] = [];
+    const discovery = createClaudeUnifiedAcceptedPromptTranscriptDiscovery({
+      acceptedPromptWindowMs: 5_000,
+      nowMs: () => 2_100,
+      onAttemptLocalCommandCompleted: ({ acceptedPromptId }) => {
+        completedPromptEvidenceIds.push(acceptedPromptId);
+      },
+    });
+    const acceptedPromptId = discovery.recordAcceptedPrompt({
+      message: '/clear',
+      acceptedAtMs: 2_000,
+      deliveryIdentity: { localIds: ['durable-clear'] },
+    });
+    // Row shapes captured from Claude Code 2.1.316: /clear fires no Stop hook, so this empty stdout is its only completion.
+    const commandRow = {
+      type: 'user',
+      uuid: 'clear-command',
+      timestamp: new Date(2_050).toISOString(),
+      message: {
+        role: 'user',
+        content: '<command-name>/clear</command-name>\n            <command-message>clear</command-message>\n            <command-args></command-args>',
+      },
+    } satisfies RawJSONLines;
+    const stdoutRow = {
+      type: 'system',
+      subtype: 'local_command',
+      uuid: 'clear-stdout',
+      parentUuid: 'clear-command',
+      timestamp: new Date(2_060).toISOString(),
+      content: '<local-command-stdout></local-command-stdout>',
+    } as RawJSONLines;
+
+    expect(discovery.observeControlCommandTranscript(commandRow)).toBe(true);
+    const match = discovery.findMatchingTranscript([commandRow]);
+    expect(match).toEqual(expect.objectContaining({ acceptedPromptId }));
+    expect(match && discovery.consumeAcceptedPromptMatch(match)).toBe(true);
+    expect(discovery.findMatchingTranscript([stdoutRow])).toBeNull();
+    expect(completedPromptEvidenceIds).toEqual([acceptedPromptId]);
+  });
+
   it('keeps queued-command enqueue as custody and accepts only exact native main-chain consumption', () => {
     const prompt = 'Please continue the QA from the current checkpoint.';
     const sessionId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -1464,6 +1551,44 @@ describe('createClaudeUnifiedAcceptedPromptTranscriptDiscovery', () => {
     });
   });
 
+  it('settles an identical replacement after replaying the retired native queue episode', () => {
+    const prompt = 'same queued text after cancellation';
+    const sessionId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const discovery = createClaudeUnifiedAcceptedPromptTranscriptDiscovery({
+      acceptedPromptWindowMs: 5_000,
+      nowMs: () => 10_000,
+    });
+    const operation = { type: 'queue-operation', sessionId, content: prompt };
+    const firstEnqueue = { ...operation, operation: 'enqueue', timestamp: new Date(10_050).toISOString() };
+    const firstRemove = {
+      ...operation, operation: 'remove', timestamp: new Date(10_100).toISOString(),
+      reason: 'cleared_on_cancel', commandUuid: 'canceled-command', deliveryId: 'canceled-delivery',
+    };
+    discovery.recordAcceptedPrompt({ message: prompt, deliveryIdentity: { localIds: ['canceled-input'] } });
+    expect(discovery.findMatchingTranscript([firstEnqueue, firstRemove])).toBeNull();
+    expect(discovery.consumeAcceptedPromptByBatch({ message: prompt, userMessageLocalIds: ['canceled-input'] })).toBe(true);
+
+    discovery.recordAcceptedPrompt({ message: prompt, deliveryIdentity: { localIds: ['replacement-input'] } });
+    expect(discovery.findMatchingTranscript([firstEnqueue, firstRemove])).toBeNull();
+    const secondEnqueue = { ...operation, operation: 'enqueue', timestamp: new Date(10_200).toISOString() };
+    const secondRemove = {
+      ...operation, operation: 'remove', timestamp: new Date(10_350).toISOString(),
+      reason: 'absorbed_mid_turn', commandUuid: 'replacement-command', deliveryId: 'replacement-delivery',
+    };
+    const secondAttachment = {
+      type: 'attachment', uuid: 'replacement-attachment', parentUuid: 'main-parent', isSidechain: false,
+      sessionId, timestamp: new Date(10_300).toISOString(),
+      attachment: {
+        type: 'queued_command', prompt, commandMode: 'prompt', origin: { kind: 'human' },
+        source_uuid: 'replacement-command', delivery_id: 'replacement-delivery',
+      },
+    };
+    expect(discovery.findMatchingTranscript([secondEnqueue, secondAttachment])).toBeNull();
+    expect(discovery.claimMatchingTranscript([secondRemove])).toMatchObject({
+      deliveryIdentity: { localIds: ['replacement-input'] }, transcriptUuid: 'replacement-attachment',
+    });
+  });
+
   it('keeps consumeMatchingTranscript receiver-independent', () => {
     const prompt = 'Please continue the QA from the current checkpoint.';
     const discovery = createClaudeUnifiedAcceptedPromptTranscriptDiscovery({
@@ -1654,7 +1779,7 @@ describe('createClaudeUnifiedAcceptedPromptTranscriptDiscovery', () => {
     } as unknown as RawJSONLines])).toBe(false);
   });
 
-  it('does not consume meta continuation transcript rows as provider-accepted input', () => {
+  it.each([{ isMeta: true }, { isSynthetic: true }])('does not consume provider-generated text as accepted input (%j)', provenance => {
     const prompt = GENERIC_CONTINUATION_RESUME_PROMPT;
     const discovery = createClaudeUnifiedAcceptedPromptTranscriptDiscovery({
       acceptedPromptWindowMs: 5_000,
@@ -1666,7 +1791,7 @@ describe('createClaudeUnifiedAcceptedPromptTranscriptDiscovery', () => {
     expect(discovery.consumeMatchingTranscript([{
       type: 'user',
       uuid: 'meta-continuation-prompt',
-      isMeta: true,
+      ...provenance,
       timestamp: new Date(10_100).toISOString(),
       message: {
         role: 'user',

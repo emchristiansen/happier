@@ -1,6 +1,8 @@
 import {
     DirectSessionLinkEnsureRequestSchema,
     DirectSessionLinkEnsureResponseSchema,
+    DirectSessionRetentionRequestSchema,
+    DirectSessionRetentionResponseSchema,
     DirectSessionCandidateDeleteRequestSchema,
     DirectSessionCandidateDeleteResponseSchema,
     DirectSessionStatusGetRequestSchema,
@@ -17,8 +19,12 @@ import {
     DirectTranscriptPageResponseSchema,
     DirectTranscriptReadAfterRequestSchema,
     DirectTranscriptReadAfterResponseSchema,
+    LocalHistoryRpcRequestSchema,
+    LocalHistoryRpcResponseSchema,
     type DirectSessionLinkEnsureRequest,
     type DirectSessionLinkEnsureResponse,
+    type DirectSessionRetentionRequest,
+    type DirectSessionRetentionResponse,
     type DirectSessionCandidateDeleteRequest,
     type DirectSessionCandidateDeleteResponse,
     type DirectSessionStatusGetRequest,
@@ -33,6 +39,8 @@ import {
     type DirectTranscriptPageResponse,
     type DirectTranscriptReadAfterRequest,
     type DirectTranscriptReadAfterResponse,
+    type LocalHistoryRpcRequest,
+    type LocalHistoryRpcResponse,
 } from '@happier-dev/protocol';
 import { RPC_METHODS } from '@happier-dev/protocol/rpc';
 import type { ZodType } from 'zod';
@@ -47,6 +55,16 @@ type MachineDirectSessionsOpts = Readonly<{
     serverId?: string | null;
     timeoutMs?: number | null;
 }>;
+
+export const ACP_SESSION_LIST_REQUIRES_DAEMON_UPGRADE = 'acp_session_list_requires_daemon_upgrade';
+
+function acpSessionListRequiresDaemonUpgrade(): DirectSessionsCandidatesListResponse {
+    return {
+        ok: false,
+        errorCode: 'provider_unavailable',
+        error: ACP_SESSION_LIST_REQUIRES_DAEMON_UPGRADE,
+    };
+}
 
 function throwUnsupportedResponse(method: string): never {
     throw new Error(`Unsupported response from machine RPC (${method})`);
@@ -79,11 +97,56 @@ async function callDirectSessionMachineRpc<Request, Response>(params: Readonly<{
     return parsed.data;
 }
 
+export async function machineDirectSessionRetention(
+    machineId: string,
+    input: DirectSessionRetentionRequest,
+    opts?: MachineDirectSessionsOpts,
+): Promise<DirectSessionRetentionResponse> {
+    try {
+        return await callDirectSessionMachineRpc({
+            machineId,
+            method: RPC_METHODS.DAEMON_DIRECT_SESSION_RETENTION,
+            input,
+            requestSchema: DirectSessionRetentionRequestSchema,
+            responseSchema: DirectSessionRetentionResponseSchema,
+            opts,
+        });
+    } catch (error) {
+        if (isRpcMethodNotAvailableError(error) || isRpcMethodNotFoundError(error)) {
+            return { ok: false, errorCode: 'provider_unavailable' };
+        }
+        throw error;
+    }
+}
+
+export async function machineLocalHistory(
+    machineId: string,
+    input: LocalHistoryRpcRequest,
+    opts?: MachineDirectSessionsOpts,
+): Promise<LocalHistoryRpcResponse> {
+    try {
+        return await callDirectSessionMachineRpc({
+            machineId,
+            method: RPC_METHODS.DAEMON_LOCAL_HISTORY,
+            input,
+            requestSchema: LocalHistoryRpcRequestSchema,
+            responseSchema: LocalHistoryRpcResponseSchema,
+            opts,
+        });
+    } catch (error) {
+        if (isRpcMethodNotAvailableError(error) || isRpcMethodNotFoundError(error)) {
+            return { ok: false, errorCode: 'provider_unavailable' };
+        }
+        throw error;
+    }
+}
+
 export async function machineDirectSessionsCandidatesList(
     input: DirectSessionsCandidatesListRequest,
     opts?: MachineDirectSessionsOpts,
 ): Promise<DirectSessionsCandidatesListResponse> {
-    if (input.source.kind === 'acpSessionList') {
+    const isAcpSessionList = input.source.kind === 'acpSessionList';
+    if (isAcpSessionList) {
         try {
             await callDirectSessionMachineRpc({
                 machineId: input.machineId,
@@ -97,14 +160,10 @@ export async function machineDirectSessionsCandidatesList(
             if (!isRpcMethodNotAvailableError(error) && !isRpcMethodNotFoundError(error)) {
                 throw error;
             }
-            return {
-                ok: false,
-                errorCode: 'provider_unavailable',
-                error: 'acp_session_list_requires_daemon_upgrade',
-            };
+            return acpSessionListRequiresDaemonUpgrade();
         }
     }
-    return callDirectSessionMachineRpc({
+    const result = await callDirectSessionMachineRpc({
         machineId: input.machineId,
         method: RPC_METHODS.DAEMON_DIRECT_SESSIONS_CANDIDATES_LIST,
         input,
@@ -112,6 +171,11 @@ export async function machineDirectSessionsCandidatesList(
         responseSchema: DirectSessionsCandidatesListResponseSchema,
         opts,
     });
+    // The capability covers the source kind. An older daemon can still reject the provider ID at schema validation.
+    if (isAcpSessionList && !result.ok && result.errorCode === 'invalid_request' && result.error === 'invalid_request') {
+        return acpSessionListRequiresDaemonUpgrade();
+    }
+    return result;
 }
 
 export async function machineDirectSessionCandidateDelete(

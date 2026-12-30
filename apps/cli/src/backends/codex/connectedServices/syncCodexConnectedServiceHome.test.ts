@@ -1,3 +1,4 @@
+import { writeCodexStoreProofFixture } from '../appServer/testkit/fakeCodexAppServer';
 import { lstat, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 
@@ -140,6 +141,28 @@ describe('syncCodexConnectedServiceHome', () => {
       });
       expect((await readdir(sourceCodexHome)).filter((name) => name.startsWith('.happier-state-preflight-'))).toEqual([]);
       await expect(readFile(join(sourceCodexHome, 'native-private', 'retained'), 'utf8')).resolves.toBe('private');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('preserves compressed rollouts and their exact thread mapping when sharing an isolated home', async () => {
+    const { root, sourceCodexHome, destinationCodexHome } = await createCodexHomePair();
+    const threadId = '019f2339-9299-7e51-b192-9751a0a03586';
+    const filename = `rollout-2026-11-06T00-00-00-${threadId}_019f2339-9299-7e51-b192-9751a0a03587.jsonl.zst`;
+    const bytes = Buffer.from([0x28, 0xb5, 0x2f, 0xfd]);
+    try {
+      await mkdir(join(destinationCodexHome, 'sessions'), { recursive: true });
+      await writeFile(join(destinationCodexHome, 'sessions', filename), bytes);
+      const sync = await loadSyncCodexConnectedServiceHome();
+      await sync({ nativeSourceAuthority: 'caller_env', destinationCodexHome, accountSettings: settings('isolated', 'shared'),
+        processEnv: { CODEX_HOME: sourceCodexHome } });
+      await expect(readFile(join(sourceCodexHome, 'sessions', filename))).resolves.toEqual(bytes);
+      const { readConnectedServiceStateSharingManifest } = await import('@/daemon/connectedServices/stateSharing/connectedServiceStateSharingManifest');
+      const manifest = await readConnectedServiceStateSharingManifest(destinationCodexHome);
+      expect(manifest.sessionFileMappings).toEqual(expect.arrayContaining([
+        expect.objectContaining({ vendorResumeId: threadId }),
+      ]));
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -696,7 +719,11 @@ describe('syncCodexConnectedServiceHome', () => {
         nativeSourceAuthority: 'caller_env',
         destinationCodexHome,
         accountSettings: settings('linked', 'isolated'),
-        processEnv: { CODEX_HOME: sourceCodexHome },
+        processEnv: {
+          CODEX_HOME: sourceCodexHome,
+          PATH: process.env.PATH,
+          HAPPIER_CODEX_APP_SERVER_BIN: await writeCodexStoreProofFixture(root),
+        },
       });
 
       const copiedConfig = await readFile(join(destinationCodexHome, 'config.toml'), 'utf8');

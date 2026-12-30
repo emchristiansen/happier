@@ -1,6 +1,6 @@
 import { access, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 
 import { describe, expect, it } from 'vitest';
@@ -21,7 +21,7 @@ import { waitForCondition } from '@/testkit/async/waitFor';
 import { writeExecutableShim } from '@/testkit/fs/executableShim';
 import { resolveConnectedServiceHomeDir } from './homes/resolveConnectedServiceHomeDir';
 import { openSqliteDatabaseSync } from '@/utils/sqlite/sqliteSync';
-import { createProviderCliFixture } from '@/testkit/process/providerCliFixture';
+import { writeCodexStoreProofFixture } from '@/backends/codex/appServer/testkit/fakeCodexAppServer';
 import { resolveSpawnChildEnvironment } from '@/daemon/spawn/resolveSpawnChildEnvironment';
 
 /**
@@ -176,7 +176,6 @@ async function expectPathRemoved(path: string): Promise<void> {
 
 describe('resolveConnectedServiceAuthForSpawn post-materialization resume reachability gate', () => {
   it('existing-state resume refuses native-only state and preserves the stable indexed rollout when present', async () => {
-    const providerEnv = await createProviderCliFixture(['codex']);
     const testRoot = await mkdtemp(join(tmpdir(), 'happier-existing-resume-'));
     const activeServerDir = join(testRoot, 'server');
     const sourceCodexHome = join(testRoot, 'native');
@@ -189,7 +188,13 @@ describe('resolveConnectedServiceAuthForSpawn post-materialization resume reacha
     const credentials = makeLegacyCredentials();
     const now = 1_000_000;
     try {
-      const processEnv = { ...providerEnv, CODEX_HOME: sourceCodexHome };
+      const codexExecutable = await writeCodexStoreProofFixture(testRoot);
+      const processEnv = {
+        PATH: dirname(process.execPath),
+        HAPPIER_CODEX_PATH: codexExecutable,
+        HAPPIER_CODEX_APP_SERVER_BIN: codexExecutable,
+        CODEX_HOME: sourceCodexHome,
+      };
       await mkdir(join(sourceCodexHome, 'sessions'), { recursive: true });
       await writeFile(sourcePath, 'native-only transcript\n');
       const resolveLaunch = async () => {
@@ -238,7 +243,7 @@ describe('resolveConnectedServiceAuthForSpawn post-materialization resume reacha
     const fakeHome = await mkdtemp(join(tmpdir(), 'happier-reverify-codex-recovery-home-'));
     const originalHome = process.env.HOME;
     const now = 1_000_000;
-    const cwd = '/tmp/reverify-codex-recovery-project';
+    const cwd = baseDir;
     const vendorResumeId = '00000000-0000-4000-8000-000000000002';
     const relativeRolloutPath = join(
       'sessions',
@@ -290,9 +295,11 @@ describe('resolveConnectedServiceAuthForSpawn post-materialization resume reacha
         nowMs: () => now,
         accountSettings: sharedStateAccountSettings(),
         processEnv: {
+          PATH: dirname(process.execPath),
           CODEX_HOME: sourceCodexHome,
           CODEX_SQLITE_HOME: sourceCodexHome,
           HOME: fakeHome,
+          HAPPIER_CODEX_APP_SERVER_BIN: await writeCodexStoreProofFixture(baseDir),
         } as NodeJS.ProcessEnv,
         vendorResumeId,
         resumeReachabilityRequired: true,

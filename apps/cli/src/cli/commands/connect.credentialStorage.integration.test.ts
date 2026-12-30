@@ -27,6 +27,18 @@ describe('connect credential storage', () => {
   ] as const;
   let envScope = createEnvKeyScope(envKeys);
   let homeDir = '';
+  let restoreTransport: (() => void) | undefined;
+
+  function installTestTransport(app: Parameters<typeof installAxiosFastifyAdapter>[0]['app']) {
+    const restore = installAxiosFastifyAdapter({ app, origin: 'http://happier-connect.test' });
+    const release = () => {
+      if (restoreTransport !== release) return;
+      restoreTransport = undefined;
+      restore();
+    };
+    restoreTransport = release;
+    return release;
+  }
 
   beforeEach(async () => {
     envScope = createEnvKeyScope(envKeys);
@@ -36,6 +48,8 @@ describe('connect credential storage', () => {
   });
 
   afterEach(async () => {
+    // A timed-out import may still be unwinding when the next file uses Axios.
+    restoreTransport?.();
     envScope.restore();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
@@ -50,7 +64,7 @@ describe('connect credential storage', () => {
     app.get('/v3/connect/openai-codex/profiles/personal/credential', async (_request, reply) => reply.code(404).send({ error: 'not_found' }));
     app.post('/v3/connect/openai-codex/profiles/personal/credential', async (request) => { writes.push(request.body); return { success: true, credentialRevision: 'csr_abcdefghijklmnopqrstuv' }; });
     await app.ready();
-    const restoreAxios = installAxiosFastifyAdapter({ app, origin: 'http://happier-connect.test' });
+    const restoreAxios = installTestTransport(app);
     const claims = { exp: Math.floor(Date.now() / 1000) + 3600, email: 'synthetic@example.test' };
     const jwt = `e30.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.synthetic`;
     await writeFile(join(homeDir, 'auth.json'), JSON.stringify({ auth_mode: 'chatgpt', tokens: { id_token: jwt, access_token: jwt, refresh_token: 'synthetic-refresh', account_id: 'synthetic-account' } }));
@@ -70,7 +84,7 @@ describe('connect credential storage', () => {
       expect(promptInputMock).not.toHaveBeenCalled();
       expect(writes).toEqual([expect.objectContaining({ expectedCredentialRevision: null, content: { t: 'plain', v: expect.objectContaining({ serviceId: 'openai-codex', profileId: 'personal', oauth: expect.objectContaining({ providerAccountId: 'synthetic-account', refreshToken: 'synthetic-refresh' }) }) } })]);
     } finally { exitSpy.mockRestore(); restoreAxios(); await app.close(); }
-  });
+  }, 180_000);
 
   it.each([
     { target: 'agy', server: 'supported' },
@@ -103,7 +117,7 @@ describe('connect credential storage', () => {
       return { success: true, credentialRevision: 'csr_abcdefghijklmnopqrstuv' };
     });
     await app.ready();
-    const restoreAxios = installAxiosFastifyAdapter({ app, origin: 'http://happier-connect.test' });
+    const restoreAxios = installTestTransport(app);
     const output = vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const exitSpy = vi.spyOn(process, 'exit').mockImplementation((code): never => { throw new Error(`process.exit:${String(code ?? '')}`); });
@@ -166,7 +180,7 @@ describe('connect credential storage', () => {
       };
     });
     await app.ready();
-    const restoreAxios = installAxiosFastifyAdapter({ app, origin: 'http://happier-connect.test' });
+    const restoreAxios = installTestTransport(app);
     const fetchBoundary = vi.fn<typeof fetch>(async () => { throw new Error('Released-service authoring must not probe server capabilities'); });
     vi.stubGlobal('fetch', fetchBoundary);
     const exitSpy = vi.spyOn(process, 'exit').mockImplementation((code): never => {

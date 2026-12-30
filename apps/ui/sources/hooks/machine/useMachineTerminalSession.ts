@@ -39,6 +39,7 @@ export type { EmbeddedTerminalPaneStatus as TerminalStatus } from '@/components/
 export function useMachineTerminalSession(params: Readonly<{
     active?: boolean;
     machineId: string | null;
+    serverId?: string | null;
     cwd: string | null;
     launch?: DaemonTerminalLaunchIntent | null;
     machineReachable?: boolean;
@@ -76,9 +77,9 @@ export function useMachineTerminalSession(params: Readonly<{
         const machineId = params.machineId;
         return ownsAuthTerminal && machineId
             ? new OwnedTerminalLifetime(params.terminalKey, ownerToken,
-                (terminalId) => machineTerminalClose(machineId, { terminalId }))
+                (terminalId) => machineTerminalClose(machineId, { terminalId }, params.serverId ? { serverId: params.serverId } : undefined))
             : null;
-    }, [ownsAuthTerminal, params.machineId, params.terminalKey, ownerToken]);
+    }, [ownsAuthTerminal, params.serverId, params.machineId, params.terminalKey, ownerToken]);
 
     const terminalIdRef = React.useRef<string | null>(initialSurfaceState.terminalId);
     const cursorRef = React.useRef(initialSurfaceState.cursor);
@@ -102,6 +103,7 @@ export function useMachineTerminalSession(params: Readonly<{
     });
     const { initialTerminalSize, latestTerminalSizeRef, onInput, onResize, onReady } = useEmbeddedTerminalTransportHandlers({
         machineId: params.machineId,
+        serverId: params.serverId,
         terminalIdRef,
     });
 
@@ -237,13 +239,14 @@ export function useMachineTerminalSession(params: Readonly<{
                 };
             const restartRequested = restartRequestedRef.current;
             restartRequestedRef.current = false;
+            const scope = params.serverId ? { serverId: params.serverId } : undefined;
             const settleAcquisition = ownedLifetime?.beginAcquisition();
             if (ownedLifetime && !settleAcquisition) return;
             const ensured = await (async () => {
                 try {
                     const result = restartRequested
-                        ? await machineTerminalRestart(params.machineId!, request)
-                        : await machineTerminalEnsure(params.machineId!, request);
+                        ? await machineTerminalRestart(params.machineId!, request, scope)
+                        : await machineTerminalEnsure(params.machineId!, request, scope);
                     settleAcquisition?.(result.ok ? result : undefined);
                     return result;
                 } catch (error) {
@@ -299,7 +302,7 @@ export function useMachineTerminalSession(params: Readonly<{
                 const read = await machineTerminalStreamRead(params.machineId, {
                     terminalId,
                     cursor: cursorRef.current,
-                });
+                }, scope);
                 if (canceled || (ownedLifetime && !ownedLifetime.isActive())
                     || !hasTerminalReaderLease(params.terminalKey, ownerToken)) return;
 
@@ -384,6 +387,7 @@ export function useMachineTerminalSession(params: Readonly<{
         params.machineId,
         params.machineReachable,
         params.machineRpcTargetAvailable,
+        params.serverId,
         params.terminalKey,
         params.terminalRef,
         replaceSurfaceState,

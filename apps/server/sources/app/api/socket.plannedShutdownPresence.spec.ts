@@ -70,6 +70,8 @@ vi.mock("@/storage/db", () => ({
         machine: {
             findFirst: vi.fn(async () => ({ id: "machine-1", revokedAt: null, replacedByMachineId: null })),
         },
+        account: { findUnique: vi.fn(async () => ({ signInEpoch: 0 })) },
+        terminalSignInMachine: { findUnique: vi.fn(async () => ({ endedAt: null })) },
     },
 }));
 
@@ -87,7 +89,7 @@ vi.mock("@/app/features/catalog/readFeatureEnv", () => ({
 vi.mock("@/app/api/socket/machineSocketOwnershipRegistry", () => ({
     createMachineSocketOwnershipRegistry: vi.fn(() => ({
         claimOwner: vi.fn(async () => ({ result: "claimed" })),
-        releaseOwner: vi.fn(async () => undefined),
+        releaseOwner: vi.fn(async () => true),
     })),
 }));
 

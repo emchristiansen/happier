@@ -1,14 +1,15 @@
+import { readProcessInstanceFingerprintSync } from '@happier-dev/cli-common/processInstance';
 import psList from 'ps-list';
 
 import {
   killProcessTree as terminateProcessTree,
   killProcessTreeGuarded as terminateProcessTreeGuarded,
   type ProcessTreeTerminationOptions,
+  type ProcessTreeRoot, type ProcessTreeOptions,
   type ProcessTreeTerminationResult,
 } from '../../../../scripts/process_tree.cjs';
 import { logger } from '@/ui/logger';
 
-type ProcessTreeRoot = Readonly<{ pid?: number; exitCode?: number | null; signalCode?: NodeJS.Signals | null }>;
 
 /**
  * What a guard knows about the root pid right now: still the intended process instance, positively
@@ -34,16 +35,21 @@ export type ProcessTreeRootIdentity = 'same' | 'not_same' | 'unreadable';
  */
 export type GuardedProcessTreeKillOutcome = 'completed' | 'snapshot_only' | 'root_not_same' | 'root_unreadable';
 
+export function isProcessTreeTerminationIncomplete(error: unknown): error is Error & { code: 'process_tree_termination_incomplete' } {
+  return error instanceof Error && 'code' in error && error.code === 'process_tree_termination_incomplete';
+}
+
 // The launcher and compiled CLI share this CJS termination owner. Identity
 // guarding is an input to that owner, not a second process-tree implementation.
 async function withCleanupDiagnostic<T>(run: () => Promise<T>): Promise<T> {
   try {
     return await run();
   } catch (error) {
-    if (error && typeof error === 'object' && 'code' in error && error.code === 'process_tree_termination_incomplete') {
+    if (isProcessTreeTerminationIncomplete(error)) {
       logger.infoFile('[process-tree] Owned process cleanup could not be verified', {
         code: 'process_tree_termination_incomplete',
         discoveryFailed: 'discoveryFailed' in error && error.discoveryFailed === true,
+        discoveryErrorCode: 'discoveryErrorCode' in error ? error.discoveryErrorCode : undefined,
         probeFailed: 'probeFailed' in error && error.probeFailed === true,
         signallingFailed: 'signallingFailed' in error && error.signallingFailed === true,
         groupMembersRemained: 'groupMembersRemained' in error && error.groupMembersRemained === true,
@@ -63,8 +69,8 @@ export function processTreeTerminationProvesTreeStopped(result: ProcessTreeTermi
   return result.rootObservedAlive && result.coverage === 'process_group';
 }
 
-export async function killProcessTree(proc: ProcessTreeRoot, opts?: ProcessTreeTerminationOptions): Promise<ProcessTreeTerminationResult> {
-  return await withCleanupDiagnostic(() => terminateProcessTree(proc, opts, psList));
+export async function killProcessTree(proc: ProcessTreeRoot, opts?: ProcessTreeTerminationOptions & Omit<ProcessTreeOptions, 'readProcessInstanceFingerprint'>): Promise<ProcessTreeTerminationResult> {
+  return await withCleanupDiagnostic(() => terminateProcessTree(proc, { ...opts, readProcessInstanceFingerprint: readProcessInstanceFingerprintSync }, psList));
 }
 
 /**

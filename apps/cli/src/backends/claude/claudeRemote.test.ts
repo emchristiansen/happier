@@ -63,6 +63,7 @@ type QueryCall = Readonly<{
     appendSystemPrompt?: string;
     executable?: string;
     includeHookEvents?: boolean;
+    canCallTool?: import('./sdk/types').CanCallToolCallback;
   }>;
 }>;
 
@@ -111,6 +112,51 @@ describe('claudeRemote', () => {
     ensureJavaScriptRuntimeExecutableMock.mockResolvedValue('/managed/js-runtime');
     resolveClaudeCliPathMock.mockReset();
     resolveClaudeCliPathMock.mockReturnValue('/resolved/claude-cli.js');
+  });
+
+  it('completes the /clear turn before returning so the next queued prompt can start', async () => {
+    const lifecycle = createSessionTurnLifecycle({
+      sessionId: 'clear-session', enqueueSessionTurn: async () => {},
+    });
+    const accepted: string[] = [];
+    const { claudeRemote } = await import('./claudeRemote');
+    await lifecycle.beginTurn({ provider: 'claude' });
+    try {
+      await claudeRemote(createBaseOptions({
+        nextMessage: async () => ({ message: '/clear', mode: defaultMode(), userMessageLocalIds: ['clear'] }),
+        onPromptAcceptedByProvider: ({ userMessageLocalIds }) => { accepted.push(...userMessageLocalIds); },
+        onReady: async () => {
+          expect(accepted).toEqual(['clear']);
+          await lifecycle.completeTurn({ provider: 'claude' });
+        },
+      }));
+      expect(lifecycle.hasActiveTurn()).toBe(false);
+      expect(mockQuery).not.toHaveBeenCalled();
+    } finally {
+      await lifecycle.endSession();
+    }
+  });
+
+  it('surfaces a failed legacy result before releasing the prompt', async () => {
+    mockQuery.mockReturnValue(messageStream({
+      type: 'result', subtype: 'success', is_error: true, result: 'Tool call retry failed',
+    }));
+    const observed: string[] = [];
+    const onReady = vi.fn();
+    const { claudeRemote } = await import('./claudeRemote');
+    let sent = false;
+    await expect(claudeRemote(createBaseOptions({
+      nextMessage: async () => {
+        if (sent) return null;
+        sent = true;
+        return { message: 'Use a tool', mode: defaultMode() };
+      },
+      onThinkingChange: (thinking) => { if (!thinking) observed.push('idle'); },
+      onProviderTurnFailed: (error: Error) => { observed.push(error.message); },
+      onReady,
+    }))).rejects.toThrow('Tool call retry failed');
+    expect(observed).toEqual(['error_during_execution: Tool call retry failed', 'idle']);
+    expect(onReady).not.toHaveBeenCalled();
   });
 
 
@@ -268,7 +314,7 @@ describe('claudeRemote', () => {
     expect(onMessage).toHaveBeenCalledWith(systemInitMessage('current-session'));
   });
 
-  it('installs the authenticated hook plugin before legacy provider input', async () => {
+  it('keeps legacy activity hooks while the native callback owns permission decisions', async () => {
     mockQuery.mockReturnValue(messageStream(resultMessage()));
     const { claudeRemote } = await import('./claudeRemote');
 
@@ -282,7 +328,8 @@ describe('claudeRemote', () => {
       '--plugin-dir',
       '/tmp/happier-hook-plugin',
     ]);
-    expect((call?.options as any)?.canCallTool).toBeUndefined();
+    expect(call?.options?.env).toMatchObject({ HAPPIER_CLAUDE_NATIVE_PERMISSION_PROMPT: '1' });
+    expect(call?.options?.canCallTool).toBeTypeOf('function');
   });
 
   it('confirms provider acceptance from the legacy native input acknowledgment', async () => {
