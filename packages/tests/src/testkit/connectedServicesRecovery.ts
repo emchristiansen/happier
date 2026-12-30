@@ -19,7 +19,7 @@
 
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { connect } from 'node:net';
@@ -894,6 +894,8 @@ export async function postConnectedServiceQuotaSnapshot(params: Readonly<{
   sessionId: string;
   serviceId: ConnectedServiceId;
   snapshot: ConnectedServiceQuotaSnapshotV1;
+  /** The login the runner measured. Account switching only trusts a snapshot that proves it. */
+  measuredLogin?: Readonly<{ groupId: string; providerAccountId: string; accessToken: string }>;
 }>): Promise<{ status: number; data: { ok?: boolean; result?: unknown } }> {
   return await daemonControlPostJson<{ ok?: boolean; result?: unknown }>({
     port: params.fixture.daemonPort,
@@ -903,6 +905,11 @@ export async function postConnectedServiceQuotaSnapshot(params: Readonly<{
       sessionId: params.sessionId,
       serviceId: params.serviceId,
       snapshot: params.snapshot,
+      ...(params.measuredLogin ? {
+        groupId: params.measuredLogin.groupId,
+        sourceProviderAccountId: params.measuredLogin.providerAccountId,
+        credentialFingerprint: `sha256:${createHash('sha256').update(params.measuredLogin.accessToken).digest('hex').slice(0, 8)}`,
+      } : {}),
     },
     timeoutMs: 20_000,
   });
