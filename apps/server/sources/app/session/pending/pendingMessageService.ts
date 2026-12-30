@@ -1424,7 +1424,7 @@ export async function resolveAcceptedPendingDelivery(params: {
                 ...resolved,
                 didResolve: true,
             };
-        }));
+        }, { sessionId, requestKind: "pending-ack" }));
     } catch (error) {
         if (isTransactionAcquisitionUnavailableError(error)) {
             const underlyingError = error.cause;

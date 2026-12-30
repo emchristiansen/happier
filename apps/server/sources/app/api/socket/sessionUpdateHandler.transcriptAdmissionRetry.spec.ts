@@ -7,7 +7,7 @@ import { createFakeSocket, getSocketHandler } from "../testkit/socketHarness";
 // Only the database and socket transport are doubled: admission classification,
 // local-ID reconciliation, the write service and the ACK handler remain real.
 const tx = createDbMocks({
-    session: ["findUnique"],
+    session: ["findUnique", "findFirstOrThrow"],
     sessionMessage: ["findUnique", "create", "update"],
 });
 const { transaction, wrapDb } = createDbTransactionMock(() => tx.db);
@@ -25,6 +25,7 @@ describe("transcript transaction admission through the socket ACK", () => {
         tx.reset();
         transaction.mockClear();
         tx.db.session.findUnique.mockResolvedValue({ accountId: "owner", encryptionMode: "e2ee" });
+        tx.db.session.findFirstOrThrow.mockResolvedValue({ accountId: "owner", shares: [] });
         tx.db.sessionMessage.findUnique.mockResolvedValue({
             id: "already-committed", seq: 7, localId: "original-id", sidechainId: null,
             messageRole: "assistant", content: { t: "encrypted", c: "original-body" },
@@ -81,7 +82,7 @@ describe("transcript transaction admission through the socket ACK", () => {
     });
 
     it("does not classify acquisition-shaped P2028 after callback entry as no-effect", async () => {
-        tx.db.session.findUnique.mockRejectedValueOnce(acquisitionError());
+        tx.db.sessionMessage.findUnique.mockRejectedValueOnce(acquisitionError());
         expect(await send()).toEqual({ ok: false, error: "internal" });
         expect(transaction).toHaveBeenCalledTimes(1);
     });

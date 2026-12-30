@@ -35,6 +35,9 @@ export async function markAccountChanged(
         kind: ChangeKind;
         entityId: string;
         hint?: unknown;
+        /** Allocated together by reserveAccountCursors in this same transaction. */
+        reservedCursor?: number;
+        changedAt?: Date;
     },
 ): Promise<number> {
     const accountId = typeof params.accountId === 'string' ? params.accountId : '';
@@ -47,7 +50,7 @@ export async function markAccountChanged(
     if (!kind) throw new Error('markAccountChanged: kind is required');
     if (!entityId) throw new Error('markAccountChanged: entityId is required');
 
-    const now = new Date();
+    const now = params.changedAt ?? new Date();
     const fk = (() => {
         if (kind === "session" || kind === "share") {
             return { sessionId: entityId };
@@ -65,15 +68,9 @@ export async function markAccountChanged(
     })();
 
     // Cursor strategy (locked in a.project.md):
-    // - allocate a unique per-account cursor by incrementing Account.seq once per call,
+    // - allocate one cursor per change, individually or in a contiguous range,
     // - write that cursor value into the coalesced AccountChange row.
-    const next = await tx.account.update({
-        where: { id: accountId },
-        data: { seq: { increment: 1 } },
-        select: { seq: true },
-    });
-
-    const cursor = next.seq;
+    const cursor = params.reservedCursor ?? await reserveAccountCursors(tx, accountId, 1);
 
     await tx.accountChange.upsert({
         where: {
@@ -101,4 +98,14 @@ export async function markAccountChanged(
     });
 
     return cursor;
+}
+
+/** Returns the inclusive last cursor in a contiguous range. */
+export async function reserveAccountCursors(tx: Tx, accountId: string, count: number, updatedAt?: Date): Promise<number> {
+    const next = await tx.account.update({
+        where: { id: accountId },
+        data: { seq: { increment: count }, ...(updatedAt ? { updatedAt } : {}) },
+        select: { seq: true },
+    });
+    return next.seq;
 }

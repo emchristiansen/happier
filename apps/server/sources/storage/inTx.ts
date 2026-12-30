@@ -174,6 +174,8 @@ export function afterTx(tx: Tx, callback: AfterTxCallback) {
     callbacks.push({ callback, registration });
 }
 
+type WriteRequest = Readonly<{ sessionId: string | string[]; requestKind: string; queuedAtMs?: number }>;
+
 type CommittedTransaction<T> = Readonly<{ result: T; callbacks: ScheduledAfterTxCallback[] }>;
 
 /**
@@ -190,7 +192,8 @@ type CommittedTransaction<T> = Readonly<{ result: T; callbacks: ScheduledAfterTx
  * Holding the turn across a retry costs nothing: a retryable error means the database refused this
  * process's writer, so no other caller in this process could have written meanwhile.
  */
-export async function inTx<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
+
+export async function inTx<T>(fn: (tx: Tx) => Promise<T>, request?: WriteRequest): Promise<T> {
     const provider = getDbProviderFromEnv(process.env, "postgres");
     const sqliteTransactionConfig = provider === "sqlite" ? readSqliteTransactionConfigFromEnv(process.env) : null;
     // The SQLite write connection is one connection: record who waits for it and who holds it, so
@@ -202,7 +205,7 @@ export async function inTx<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
     let committed: CommittedTransaction<T>;
     if (sqliteTransactionConfig && registration) {
         // The wait for the first attempt starts on arrival, so the slow-wait log covers the wait for a turn.
-        const firstWait = beginWriteConnectionWait(registration);
+        const firstWait = beginWriteConnectionWait(registration, request);
         committed = await sqliteWriteTurns.run({
             bound: { kind: "transaction-start", timeoutMs: sqliteTransactionConfig.timeoutMs },
             callSite: () => writeConnectionActivity.callSiteOf(firstWait.token) ?? readAfterTxCallSite(registration),
@@ -212,6 +215,7 @@ export async function inTx<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
                 sqliteTransactionConfig,
                 registration,
                 firstWait,
+                request,
                 turn,
             }),
         });
@@ -245,10 +249,12 @@ export async function inTx<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
 
 type WriteConnectionWait = Readonly<{
     token: WriteConnectionToken;
+    startedAtMs: number;
     slowWaitLog: ReturnType<typeof setTimeout>;
 }>;
 
-function beginWriteConnectionWait(registration: Error): WriteConnectionWait {
+function beginWriteConnectionWait(registration: Error, request?: WriteRequest): WriteConnectionWait {
+    const startedAtMs = request?.queuedAtMs ?? Date.now();
     const token = writeConnectionActivity.beginWait(registration);
     const slowWaitLog = setTimeout(() => {
         if (!writeConnectionActivity.isWaiting(token)) return;
@@ -257,7 +263,8 @@ function beginWriteConnectionWait(registration: Error): WriteConnectionWait {
             {
                 module: "storage",
                 event: "sqlite-write-connection-slow-wait",
-                waitedMs: WRITE_CONNECTION_SLOW_WAIT_THRESHOLD_MS,
+                ...request,
+                waitedMs: Date.now() - startedAtMs,
                 waiterCallSite: writeConnectionActivity.callSiteOf(token),
                 holders: writeConnectionActivity.holders(),
                 turnHolder: sqliteWriteTurns.holder(),
@@ -265,9 +272,9 @@ function beginWriteConnectionWait(registration: Error): WriteConnectionWait {
             },
             "A transaction has waited for the SQLite write connection past the slow-wait threshold",
         );
-    }, WRITE_CONNECTION_SLOW_WAIT_THRESHOLD_MS);
+    }, Math.max(0, WRITE_CONNECTION_SLOW_WAIT_THRESHOLD_MS - (Date.now() - startedAtMs)));
     slowWaitLog.unref?.();
-    return { token, slowWaitLog };
+    return { token, slowWaitLog, startedAtMs };
 }
 
 function endWriteConnectionWait(wait: WriteConnectionWait): void {
@@ -281,6 +288,7 @@ async function attemptUntilCommitted<T>(params: Readonly<{
     sqliteTransactionConfig: SqliteTransactionConfig | null;
     registration: Error | null;
     firstWait: WriteConnectionWait | null;
+    request?: WriteRequest;
     turn: SqliteWriteTurn | null;
 }>): Promise<CommittedTransaction<T>> {
     const { fn, provider, sqliteTransactionConfig, registration } = params;
@@ -291,15 +299,27 @@ async function attemptUntilCommitted<T>(params: Readonly<{
         ?? readTransactionMaxRetriesFromEnv(process.env, DEFAULT_POSTGRES_TRANSACTION_MAX_RETRIES);
     // On SQLite this is when the caller's turn began: the time spent waiting for a turn spends no retry budget.
     const startedAtMs = Date.now();
+    const waitStartedAtMs = params.firstWait?.startedAtMs ?? startedAtMs;
     let counter = 0;
     let transactionCallbackEntered = false;
     let pendingFirstWait = params.firstWait;
     let writeToken: WriteConnectionToken | null = null;
+    let reportedWait = false;
     let noProgressReported = false;
     let wrapped = async (tx: Tx) => {
         transactionCallbackEntered = true;
         params.turn?.transactionStarted();
         if (writeToken) writeConnectionActivity.acquired(writeToken);
+        if (!reportedWait && registration) {
+            reportedWait = true;
+            const waitedMs = Date.now() - waitStartedAtMs;
+            if (waitedMs >= WRITE_CONNECTION_SLOW_WAIT_THRESHOLD_MS) {
+                warn({
+                    module: "storage", event: "sqlite-write-connection-acquired", ...params.request, waitedMs,
+                    waiterCallSite: readAfterTxCallSite(registration),
+                }, "SQLite write connection acquired after a slow wait");
+            }
+        }
         (tx as any)[symbol] = [];
         // On SQLite the body's statements are timed against the turn, for the write-connection diagnostics.
         let result = await fn(sqliteTransactionConfig ? timeTransactionStatements(tx, sqliteWriteTurns) : tx);
@@ -308,7 +328,7 @@ async function attemptUntilCommitted<T>(params: Readonly<{
     }
     while (true) {
         transactionCallbackEntered = false;
-        const attemptWait = pendingFirstWait ?? (registration ? beginWriteConnectionWait(registration) : null);
+        const attemptWait = pendingFirstWait ?? (registration ? beginWriteConnectionWait(registration, params.request) : null);
         pendingFirstWait = null;
         writeToken = attemptWait?.token ?? null;
         try {
