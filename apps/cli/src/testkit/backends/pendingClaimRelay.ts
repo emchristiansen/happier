@@ -19,14 +19,16 @@ export async function createPendingClaimRelay(ids: readonly string[]) {
         encryptionMode: 'plain', pendingCount: ids.length, pendingVersion: 1, pendingBlockedCount: 0,
     };
     const rows = ids.map(localId => ({
-        localId, messageRole: 'user', status: 'queued', createdAt: now, updatedAt: now, sentAt: null,
+        localId, messageRole: 'user', status: 'queued', createdAt: now, updatedAt: now, sentAt: null, claimedAt: null as Date | null,
         requestedAction: { v: 1, kind: 'enqueue' }, providerAction: null, deliveryState: null,
         content: { t: 'plain', v: { role: 'user', localId, content: { type: 'text', text: localId }, meta: { source: 'ui' } } },
     }));
-    type Filter = { deliveryState?: string | object; localId?: { notIn?: string[] } };
+    type Filter = { deliveryState?: string | object | null; claimedAt?: Date; localId?: string | { notIn?: string[]; in?: string[] } };
     const select = ({ where }: { where: Filter }) => rows.filter(row =>
         (where.deliveryState === undefined || row.deliveryState === where.deliveryState)
-        && !where.localId?.notIn?.includes(row.localId));
+        && (!where.claimedAt || row.claimedAt?.getTime() === where.claimedAt.getTime())
+        && (typeof where.localId === 'string' ? row.localId === where.localId
+            : !where.localId?.notIn?.includes(row.localId) && (!where.localId?.in || where.localId.in.includes(row.localId))));
     const tx = {
         accessKey: { findUnique: () => ({ machine: { revokedAt: null, replacedByMachineId: null }, session }) },
         session: {
@@ -40,9 +42,13 @@ export async function createPendingClaimRelay(ids: readonly string[]) {
             findFirst: (query: { where: Filter }) => select(query)[0] ?? null,
             findMany: select,
             count: (query: { where: Filter }) => select(query).length,
-            updateMany: ({ where, data }: { where: { localId: string | { in: string[] } }; data: object }) => {
-                const keys = typeof where.localId === 'string' ? [where.localId] : where.localId.in;
-                const claimed = rows.filter(row => keys.includes(row.localId) && row.deliveryState === null);
+            update: ({ where, data }: { where: { sessionId_localId: { localId: string } }; data: object }) => {
+                const row = rows.find(row => row.localId === where.sessionId_localId.localId);
+                if (!row) throw new Error('Missing pending row');
+                return Object.assign(row, data);
+            },
+            updateMany: ({ where, data }: { where: Filter; data: object }) => {
+                const claimed = select({ where });
                 for (const row of claimed) Object.assign(row, data);
                 return { count: claimed.length };
             },
