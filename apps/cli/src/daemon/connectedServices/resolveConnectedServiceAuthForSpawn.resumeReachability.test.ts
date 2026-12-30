@@ -21,7 +21,7 @@ import { waitForCondition } from '@/testkit/async/waitFor';
 import { writeExecutableShim } from '@/testkit/fs/executableShim';
 import { resolveConnectedServiceHomeDir } from './homes/resolveConnectedServiceHomeDir';
 import { openSqliteDatabaseSync } from '@/utils/sqlite/sqliteSync';
-import { writeFakeCodexAppServerScript } from '@/backends/codex/appServer/testkit/fakeCodexAppServer';
+import { writeCodexStoreProofFixture } from '@/backends/codex/appServer/testkit/fakeCodexAppServer';
 import { resolveSpawnChildEnvironment } from '@/daemon/spawn/resolveSpawnChildEnvironment';
 
 /**
@@ -172,21 +172,6 @@ async function expectPathRemoved(path: string): Promise<void> {
     intervalMs: 25,
   });
   expect(await pathExists(path)).toBe(false);
-}
-
-function writeCodexStoreProofFixture(dir: string) {
-  return writeFakeCodexAppServerScript({
-    dir,
-    bodyLines: [
-      'for await (const line of rl) {',
-      '  const { id, method } = JSON.parse(line);',
-      '  if (id == null) continue;',
-      '  const result = method === "configRequirements/read" ? { requirements: null }',
-      '    : method === "config/read" ? { config: { sqlite_home: process.env.CODEX_SQLITE_HOME } } : {};',
-      '  process.stdout.write(JSON.stringify({ id, result }) + "\\n");',
-      '}',
-    ],
-  });
 }
 
 describe('resolveConnectedServiceAuthForSpawn post-materialization resume reachability gate', () => {

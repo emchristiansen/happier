@@ -102,7 +102,25 @@ async function admitCodexNativeSource(params: Readonly<{
   };
   if (params.nativeSourceAuthority === 'caller_env') {
     const cwd = process.cwd();
+    const callerHome = resolve(resolveConfiguredCodexHome(params.processEnv));
+    for (const record of [destination, previous]) {
+      if (record?.kind === 'recorded' && record.source.CODEX_HOME !== callerHome) {
+        throw new ConnectedServiceNativeSourceProvenanceError(
+          'connected_service_native_source_conflict', params.destinationCodexHome,
+          `The recorded Codex home ${record.source.CODEX_HOME} differs from the requested home ${callerHome}`,
+        );
+      }
+    }
     const store = await resolveCodexSqliteLaunch({ env: params.processEnv, cwd });
+    if (!store.sqliteHome) {
+      // Report an invalid source before launching a native server that cannot read it.
+      const config = join(callerHome, 'config.toml');
+      const content = await readFile(config, 'utf8').catch((error) => {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+        throw error;
+      });
+      if (content !== null) parseConnectedServiceTomlConfig(content, config);
+    }
     const sqliteHome = store.sqliteHome ?? await withCodexAppServerClient({
       processEnv: params.processEnv, cwd,
       run: async client => await client.readRuntimeSqliteHome?.() ?? null,
@@ -111,7 +129,7 @@ async function admitCodexNativeSource(params: Readonly<{
       'connected_service_native_source_invalid', params.destinationCodexHome, 'Codex did not resolve its SQLite home',
     );
     const requested: CodexAdmittedNativeSource = {
-      CODEX_HOME: resolve(resolveConfiguredCodexHome(params.processEnv)),
+      CODEX_HOME: callerHome,
       CODEX_SQLITE_HOME: resolve(sqliteHome),
     };
     refuseUnless(destination, requested);

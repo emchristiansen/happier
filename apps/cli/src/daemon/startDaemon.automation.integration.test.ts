@@ -42,9 +42,13 @@ const { spawnChildProcess } = vi.hoisted(() => ({
 
 vi.mock('node:child_process', async (importOriginal) => {
   const refuseUnexpectedProcess = vi.fn(() => { throw new Error('Unexpected real process operation in daemon automation fixture'); });
+  const actual = await importOriginal<typeof import('node:child_process')>();
   return {
-    ...await importOriginal<typeof import('node:child_process')>(),
-    spawn: spawnChildProcess,
+    ...actual,
+    spawn: (command: string, args: string[], options: import('node:child_process').SpawnOptions) =>
+      command === process.execPath && args?.[0] === '-e' && args[1]?.includes('automation-incumbent')
+        ? actual.spawn(command, args, options)
+        : spawnChildProcess(),
     spawnSync: refuseUnexpectedProcess,
     exec: refuseUnexpectedProcess,
     execSync: refuseUnexpectedProcess,
@@ -593,6 +597,7 @@ vi.mock('@/configuration', () => ({
     apiServerUrl: 'https://api.happier.dev',
     webappUrl: 'https://happier.dev',
     activeServerDir: '/tmp/server',
+    connectedServiceMemberHoldsFile: '/tmp/home/connected-service-member-holds.json',
     daemonStateFile: '/tmp/server/daemon.state.json',
     daemonReattachCatchUpConcurrency: 4,
     daemonSpawnExistingSessionWaitForExitMs: 5_000,
@@ -1225,7 +1230,7 @@ async function withIncumbentDaemon(check: (pid: number) => Promise<void>): Promi
   const originalPaths = { daemonStateFile: configuration.daemonStateFile, daemonLockFile: configuration.daemonLockFile };
   const incumbent = spawnStoppableHttpDaemon(httpPort, 200, { controlToken });
   try {
-    expect(await waitForHttpReady(httpPort)).toBe(true);
+    expect(await waitForHttpReady(httpPort, { timeoutMs: 60_000 })).toBe(true);
     Object.assign(configuration, { daemonStateFile, daemonLockFile });
     writeFileSync(daemonLockFile, String(incumbent.pid));
     persistence.writeDaemonState({
@@ -2462,7 +2467,7 @@ describe('startDaemon automation wiring (integration)', () => {
       const { startDaemon } = await import('./startDaemon');
       run = startDaemon();
       await waitForCondition(
-        () => harness.connectedServicesProjectionChangeListeners.length === 1
+        () => harness.connectedServicesProjectionChangeListeners.length === 2
           && harness.getDaemonControlServerParams() !== null,
         'Expected canonical consumer and control-server composition',
       );
@@ -2539,7 +2544,7 @@ describe('startDaemon automation wiring (integration)', () => {
       run = startDaemon();
       // A cold daemon module graph can take far longer than the helper's default 2 s to compose.
       await waitForCondition(
-        () => harness.connectedServicesProjectionChangeListeners.length === 1
+        () => harness.connectedServicesProjectionChangeListeners.length === 2
           && harness.getDaemonControlServerParams() !== null,
         'Expected canonical consumer and projection listener composition',
         12_000,

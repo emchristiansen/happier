@@ -744,6 +744,12 @@ const buildCgroupSelfMigratingHappyCliLaunchSpec = vi.hoisted(() => vi.fn(async 
 
 const applySpawnedChildOomScoreAdjustmentMock = vi.hoisted(() => vi.fn(async () => false));
 
+// Synthetic Darwin launches must not run the host Keychain command through the runner spawn stub.
+vi.mock('@/backends/claude/connectedServices/nativeAuth/claudeCodeMacOsKeychain', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/backends/claude/connectedServices/nativeAuth/claudeCodeMacOsKeychain')>(),
+  deleteClaudeCodeMacOsKeychainCredential: vi.fn(async () => {}),
+}));
+
 vi.mock('@/utils/spawnHappyCLI', () => ({
   buildHappyCliSubprocessLaunchSpec: vi.fn<BuildHappyCliSubprocessLaunchSpec>(),
   pruneHappyCliRunnerSnapshots: vi.fn(),
@@ -1900,7 +1906,7 @@ describe('startDaemon spawn resume wiring (integration)', () => {
           flavor: 'codex',
           hostPid: 12345,
           path: '/tmp', host: 'fixture-host', homeDir: '/tmp',
-          happyHomeDir: '/tmp/happy-home', happyLibDir: '/tmp/lib', happyToolsDir: '/tmp/tools',
+          happyHomeDir: (await import('@/configuration')).configuration.happyHomeDir, happyLibDir: '/tmp/lib', happyToolsDir: '/tmp/tools',
           startedBy: 'daemon',
           ...(outcome === 'titled_report' ? { summary: { text: spawnOptions.initialTitle, updatedAt: 8 } } : {}),
         });

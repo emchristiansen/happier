@@ -251,3 +251,18 @@ export async function withFakeCodexAppServerWebSocket<T>(
         }
     });
 }
+
+export function writeCodexStoreProofFixture(dir: string) {
+  return writeFakeCodexAppServerScript({
+    dir,
+    bodyLines: [
+      'for await (const line of rl) {',
+      '  const { id, method } = JSON.parse(line);',
+      '  if (id == null) continue;',
+      '  const result = method === "configRequirements/read" ? { requirements: null }',
+      '    : method === "config/read" ? { config: { sqlite_home: process.env.CODEX_SQLITE_HOME ?? process.env.CODEX_HOME } } : {};',
+      '  process.stdout.write(JSON.stringify({ id, result }) + "\\n");',
+      '}',
+    ],
+  });
+}

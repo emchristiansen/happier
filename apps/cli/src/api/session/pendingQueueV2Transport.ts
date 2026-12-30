@@ -564,6 +564,7 @@ async function fetchPendingQueueV2List(params: {
         `${serverUrl}/v2/sessions/${encodeURIComponent(params.sessionId)}/pending`,
         {
             headers: buildSessionRunnerHttpHeaders(params.token),
+            ...(params.signal ? { signal: params.signal } : {}),
             timeout: 10_000,
         },
     );

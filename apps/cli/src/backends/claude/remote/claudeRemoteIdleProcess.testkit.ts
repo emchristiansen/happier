@@ -18,7 +18,7 @@ export async function createClaudeRemoteIdleProcessFixture(sessionId: string, op
   const transcriptPath = join(directory, `${sessionId}.jsonl`);
   const processesPath = join(directory, 'processes.json');
   await writeFile(transcriptPath, '{"type":"summary"}\n');
-  await writeFile(executablePath, `
+  await writeFile(executablePath, `#!${process.execPath}
     const fs = require('node:fs');
     const mcp = require('node:child_process').spawn(process.execPath,
       ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
@@ -59,7 +59,7 @@ export async function createClaudeRemoteIdleProcessFixture(sessionId: string, op
       }
     });
     setInterval(() => {}, 1000);
-  `);
+  `, { mode: 0o755 });
 
   const readProcesses = async (): Promise<{ provider: number; mcp: number }> => {
     const value: unknown = JSON.parse(await readFile(processesPath, 'utf8'));
@@ -82,11 +82,9 @@ export async function createClaudeRemoteIdleProcessFixture(sessionId: string, op
     directory,
     executablePath,
     transcriptPath,
-    // The test environment's JS runtime resolver is stubbed. Execute its requested SDK arguments
-    // with this test process's actual runtime, preserving the real SDK transport and child owner.
+    // Keep the SDK command and arguments intact so process ownership can be verified.
     spawnClaudeCodeProcess: (options: SpawnOptions) => {
-      const args = options.args[0] === executablePath ? options.args : [executablePath, ...options.args];
-      return spawn(process.execPath, args, {
+      return spawn(options.command, options.args, {
         cwd: options.cwd,
         env: options.env,
         stdio: ['pipe', 'pipe', 'pipe'],

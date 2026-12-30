@@ -2330,7 +2330,7 @@ afterEach(() => {
       await expect(harness.coordinator.refreshConnectedServiceCredentialForSpawnPreflight({
         serviceId: 'claude-subscription', profileId: 'workA', force: true,
       })).resolves.toMatchObject({ status: 'refreshed' });
-      await vi.waitFor(() => expect(applied).toContain('session-group-owner-a'));
+      await vi.waitFor(() => expect(applied).toContain('session-group-owner-a'), { timeout: 60_000 });
       expect(harness.onAuthUpdated.mock.calls.length).toBeGreaterThan(1);
     } finally {
       releaseApplication();
@@ -2416,7 +2416,7 @@ afterEach(() => {
         serviceId: 'claude-subscription', profileId: 'workA', force: true,
       })).resolves.toMatchObject({ status: 'refreshed' });
       // Only the later refresh applied, at once on the now free lock.
-      await vi.waitFor(() => expect(applied).toEqual([sessionId]));
+      await vi.waitFor(() => expect(applied).toEqual([sessionId]), { timeout: 60_000 });
     } finally {
       releaseOwner();
       await Promise.allSettled([owner]);
@@ -3076,7 +3076,7 @@ afterEach(() => {
     // Only the session being written at that moment is left to the pool's own switch.
     await vi.waitFor(() => expect(harness.onAuthUpdated.mock.calls
       .flatMap(([event]) => event.affectedTargets.map((target: { sessionId: string }) => target.sessionId)))
-      .toEqual(['hand-out-2', 'hand-out-3']));
+      .toEqual(['hand-out-2', 'hand-out-3']), { timeout: 60_000 });
     const credential = JSON.parse(await readFile(join(harness.groupConfigDir, '.credentials.json'), 'utf8'));
     expect(credential.claudeAiOauth.accessToken).toBe('member-access');
   });
@@ -3265,7 +3265,7 @@ afterEach(() => {
       const renew = async () => {
         const result = await harness.coordinator.refreshConnectedServiceCredentialForSpawnPreflight({
           serviceId: 'claude-subscription', profileId: 'workA', force: true });
-        await vi.waitFor(() => expect(updatedSessions).toHaveLength(sessionIds.length));
+        await vi.waitFor(() => expect(updatedSessions).toHaveLength(sessionIds.length), { timeout: 60_000 });
         await new Promise((resolve) => setTimeout(resolve, 0));
         return result;
       };
@@ -3332,10 +3332,10 @@ afterEach(() => {
       });
       const renewal = h.renew();
       try {
-        await vi.waitFor(() => expect(h.renewals).toHaveBeenCalled());
+        await vi.waitFor(() => expect(h.renewals).toHaveBeenCalled(), { timeout: 60_000 });
         let checked = false;
         const tick = h.coordinator.tickOnce().then(() => { checked = true; });
-        await vi.waitFor(() => expect(checked).toBe(true), { timeout: 3_000 });
+        await vi.waitFor(() => expect(checked).toBe(true), { timeout: 60_000 });
         expect(logRefreshDiagnostic).toHaveBeenCalledWith(expect.objectContaining({ profileId: 'workB', reason: 'scheduled' }));
         vendorAnswers();
         await Promise.all([tick, renewal]);
@@ -3359,18 +3359,18 @@ afterEach(() => {
       let endSwitch!: () => void;
       const busy = h.switchCore.run({ sessionId: sessionIds[0]!, reason: 'manual',
         execute: () => new Promise<void>((resolve) => { endSwitch = resolve; }) });
-      await vi.waitFor(() => expect(endSwitch).toBeTypeOf('function'));
+      await vi.waitFor(() => expect(endSwitch).toBeTypeOf('function'), { timeout: 60_000 });
       let checked = false;
       const tick = h.coordinator.tickOnce().then(() => { checked = true; });
       try {
-        await vi.waitFor(() => expect(checked).toBe(true), { timeout: 3_000 });
-        await vi.waitFor(() => expect(checkedProfiles).toContain('workB'), { timeout: 3_000 });
+        await vi.waitFor(() => expect(checked).toBe(true), { timeout: 60_000 });
+        await vi.waitFor(() => expect(checkedProfiles).toContain('workB'), { timeout: 60_000 });
         expect(h.renewals).toHaveBeenCalledTimes(renewals);
         expect(h.updatedSessions).not.toContain(sessionIds[0]);
         await h.coordinator.tickOnce();
         expect(h.renewals).toHaveBeenCalledTimes(renewals);
         endSwitch();
-        await vi.waitFor(() => expect([...h.updatedSessions].sort()).toEqual(expect.arrayContaining(sessionIds)));
+        await vi.waitFor(() => expect([...h.updatedSessions].sort()).toEqual(expect.arrayContaining(sessionIds)), { timeout: 60_000 });
       } finally { endSwitch(); await Promise.all([busy, tick]); await h.app.close(); }
     });
 

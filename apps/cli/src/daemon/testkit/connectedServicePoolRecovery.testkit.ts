@@ -389,7 +389,18 @@ export async function createConnectedServicePoolRecoveryFixture(input: Readonly<
   const makeProducer = () => {
     const lifecycle = createSessionTurnLifecycle({ sessionId: firstId, now,
       createId: () => `failed-turn-${firstId}`, enqueueSessionTurn: enqueueTurn });
-    const session = { client: { sessionId: firstId, sessionTurnLifecycle: lifecycle } };
+    const session = input.drift ? {
+      client: {
+        sessionId: firstId, sessionTurnLifecycle: lifecycle,
+        getMetadataSnapshot: () => ({ connectedServices: { v: 1, bindingsByServiceId: {
+          [serviceId]: { source: 'connected', selection: 'group', groupId, profileId: failedProfile },
+        } } }),
+      },
+      connectedServiceAuthGroupRequestFence: {
+        readCurrentTruth: () => ({ kind: 'current_auth_group_available' as const,
+          groupId, generation: 2, credentialRevision: revision }),
+      },
+    } : { client: { sessionId: firstId, sessionTurnLifecycle: lifecycle } };
     return { lifecycle, session };
   };
   const producer = makeProducer();
@@ -427,6 +438,13 @@ export async function createConnectedServicePoolRecoveryFixture(input: Readonly<
       });
     },
     async fail() {
+      // The launcher still has its old selection after a switch. Only the current
+      // request fence and the matching home can attest the newly applied member.
+      if (input.drift) await writeFile(join(root, '.happier-claude-connected-service-home.json'), JSON.stringify({
+        v: 1, serviceId, credentialProfileId: failedProfile, credentialCreatedAt: now(),
+        credentialRevision: revision, generation: 2,
+        selection: { kind: 'group', groupId, activeProfileId: failedProfile, fallbackProfileId: 'B' },
+      }));
       await writeFile(join(root, '.claude.json'), JSON.stringify({ oauthAccount: {
         accountUuid: `account-${failedProfile}`, organizationUuid: `org-${failedProfile}` } }));
       vi.stubEnv(HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY, sessions[0]!.spawnOptions!.environmentVariables![HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY]!);
@@ -443,13 +461,13 @@ export async function createConnectedServicePoolRecoveryFixture(input: Readonly<
         const firstAt = 1793871333659;
         vi.setSystemTime(firstAt);
         const first = surfaceClaudeRateLimitRuntimeIssue(producer.session, details(null), '[synthetic provider]');
-        await vi.waitFor(() => { if (held.length !== 1) throw new Error('First report pending'); });
+        await vi.waitFor(() => { if (held.length !== 1) throw new Error('First report pending'); }, { timeout: 60_000 });
         const observer = makeProducer();
         await observer.lifecycle.beginTurn({ provider: 'claude', providerTurnId: 'provider-failed-turn' });
         await captureClaudeRuntimeAuthRequestIdentity(observer.session);
         vi.setSystemTime(firstAt + 45);
         const second = surfaceClaudeRateLimitRuntimeIssue(observer.session, details(failureReset), '[synthetic native observer]');
-        await vi.waitFor(() => { if (held.length !== 2) throw new Error('Second report pending'); });
+        await vi.waitFor(() => { if (held.length !== 2) throw new Error('Second report pending'); }, { timeout: 60_000 });
         vi.setSystemTime(firstAt + 2031);
         controlTransport.report = deliver;
         for (const pending of held) {

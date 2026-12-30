@@ -3,7 +3,7 @@ import { rmSync } from 'node:fs';
 import { access, chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import * as childProcess from 'node:child_process';
 
@@ -1618,13 +1618,13 @@ describe('runClaude fast-start', () => {
       const launchSpecPath = spawn.spawnArgv.at(-1)!;
       try {
         const { args } = JSON.parse(await readFile(launchSpecPath, 'utf8')) as { args: string[] };
-        const promptIndex = args.indexOf('--append-system-prompt');
+        const promptIndex = args.indexOf('--append-system-prompt-file');
         expect(promptIndex).toBeGreaterThanOrEqual(0);
-        const prompt = args[promptIndex + 1];
+        const prompt = await readFile(args[promptIndex + 1]!, 'utf8');
         expect(prompt.split(codingPrompt)).toHaveLength(2);
         expect(prompt).toContain('Do not create TODO');
       } finally {
-        await rm(dirname(launchSpecPath), { recursive: true, force: true });
+        await spawn.cleanupUnreadArtifacts?.();
       }
     } finally {
       loopExit.resolve(0);

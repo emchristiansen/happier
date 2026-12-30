@@ -1,3 +1,4 @@
+import { writeCodexStoreProofFixture } from '../appServer/testkit/fakeCodexAppServer';
 import { lstat, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 
@@ -718,7 +719,11 @@ describe('syncCodexConnectedServiceHome', () => {
         nativeSourceAuthority: 'caller_env',
         destinationCodexHome,
         accountSettings: settings('linked', 'isolated'),
-        processEnv: { CODEX_HOME: sourceCodexHome },
+        processEnv: {
+          CODEX_HOME: sourceCodexHome,
+          PATH: process.env.PATH,
+          HAPPIER_CODEX_APP_SERVER_BIN: await writeCodexStoreProofFixture(root),
+        },
       });
 
       const copiedConfig = await readFile(join(destinationCodexHome, 'config.toml'), 'utf8');

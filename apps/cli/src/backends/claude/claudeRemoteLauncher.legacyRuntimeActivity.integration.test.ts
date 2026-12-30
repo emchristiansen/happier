@@ -82,7 +82,7 @@ vi.mock('./unifiedTerminal/runClaudeUnifiedTerminalSession', async (importOrigin
 });
 
 vi.mock('@/runtime/js/ensureJavaScriptRuntimeExecutable', () => ({
-  ensureJavaScriptRuntimeExecutable: vi.fn(async () => '/managed/js-runtime'),
+  ensureJavaScriptRuntimeExecutable: vi.fn(async () => process.execPath),
 }));
 
 vi.mock('./utils/resolveClaudeCliPath', () => ({
@@ -1164,7 +1164,8 @@ describe.sequential('claudeRemoteLauncher legacy Runtime Activity subscriber', (
       finishQuery.resolve(undefined);
       await expect(launcher).resolves.toBe('exit');
       expect(infoFile).toHaveBeenCalledWith('[process-tree] Owned process cleanup could not be verified', {
-        code: 'process_tree_termination_incomplete', discoveryFailed: true, probeFailed: false, signallingFailed: false,
+        code: 'process_tree_termination_incomplete', discoveryFailed: true, discoveryErrorCode: undefined,
+        probeFailed: false, signallingFailed: false, groupMembersRemained: false,
       });
       expect(mutations.find(mutation => mutation.action === 'fail')).toMatchObject({
         provider: 'claude', issue: { scope: 'primary_session', status: 'failed', source: 'provider_session_error' },
@@ -1857,8 +1858,9 @@ describe.sequential('claudeRemoteLauncher legacy Runtime Activity subscriber', (
         let firstMessage: string | null = null;
         let processesStopped = false;
         try {
-          await run(fixture, async () => {
-            const next = await opts.nextMessage();
+          await run(fixture, async (selection) => {
+            const next = await opts.nextMessage(selection);
+            if (!next && selection?.signal.aborted) return null;
             if (!readFirst) {
               readFirst = true;
               firstMessage = next?.message ?? null;

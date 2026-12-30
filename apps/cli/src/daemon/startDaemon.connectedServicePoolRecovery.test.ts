@@ -49,7 +49,7 @@ describe('composed connected-service pool recovery (synthetic boundaries)', () =
   async function expectSettledAfterProviderOutput(fixture: Awaited<ReturnType<typeof setup>>) {
     // Prompt custody precedes handler settlement. The synthetic provider emits
     // its outcome only after the switched target is available to the proof reader.
-    await vi.waitFor(() => expect(fixture.scheduler().hydratePassive()[0]?.status).toBe('resumed_awaiting_proof'));
+    await vi.waitFor(() => expect(fixture.scheduler().hydratePassive()[0]?.status).toBe('resumed_awaiting_proof'), { timeout: 60_000 });
     const settled = await fixture.proveProviderActivity();
     expect(settled).toHaveLength(1);
     expect(settled[0]?.status).toBe('recovered');

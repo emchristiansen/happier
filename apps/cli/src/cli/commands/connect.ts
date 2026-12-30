@@ -59,6 +59,11 @@ export async function handleConnectCommand(args: string[]): Promise<void> {
 
     const { includeExperimental, subcommand, profileFlag, target: targetName, help, options } = parseConnectArgs(args);
 
+    if (subcommand?.toLowerCase() === 'status' && profileFlag.kind === 'missing_value') {
+      console.error(chalk.red('Missing value for --profile.'));
+      console.error('Usage: happier connect status --profile <id>');
+      process.exit(1);
+    }
     const allTargets = await loadConnectTargets({ includeExperimental: true });
     const visibleTargets = includeExperimental ? allTargets : allTargets.filter((t) => t.status === 'wired');
 
@@ -73,11 +78,6 @@ export async function handleConnectCommand(args: string[]): Promise<void> {
 
     const normalized = subcommand.toLowerCase();
     if (normalized === 'status') {
-      if (profileFlag.kind === 'missing_value') {
-        console.error(chalk.red('Missing value for --profile.'));
-        console.error('Usage: happier connect status --profile <id>');
-        process.exit(1);
-      }
       await handleConnectStatus(visibleTargets, {
         profileFilter: profileFlag.kind === 'value' ? profileFlag.profileId : null,
       });

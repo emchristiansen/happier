@@ -112,9 +112,10 @@ const { resolveCliFeatureDecision } = await import('@/features/featureDecisionSe
 
 function provideConnectedCredential(serviceId: ConnectedServiceId, profileId: string) {
   vi.spyOn(ApiClient.prototype, 'getAccountEncryptionMode').mockResolvedValue('plain');
-  vi.spyOn(ApiClient.prototype, 'listConnectedServiceProfiles').mockResolvedValue({
-    serviceId, profiles: [{ profileId, status: 'connected' }],
-  });
+  vi.spyOn(ApiClient.prototype, 'readConnectedServiceCredentialHealth').mockImplementation(async (selection) =>
+    selection.serviceId === serviceId && selection.profileId === profileId
+      ? { kind: 'found', status: 'connected', health: null }
+      : { kind: 'not_found' });
   return vi.spyOn(ApiClient.prototype, 'getConnectedServiceCredentialPlain').mockResolvedValue({
     revisionSemantics: 'legacy_unfenced', credentialRevision: null,
     content: { t: 'plain', v: buildConnectedServiceCredentialRecord({
@@ -1022,6 +1023,7 @@ describe('runSessionAgentTransition', () => {
           });
           vi.spyOn(api, 'getConnectedServiceAuthGroup').mockImplementation(getGroup);
           vi.spyOn(api, 'getAccountEncryptionMode').mockResolvedValue('plain');
+          vi.spyOn(api, 'readConnectedServiceCredentialHealth').mockResolvedValue({ kind: 'found', status: 'connected', health: null });
           const readCredential = vi.spyOn(api, 'getConnectedServiceCredentialPlain').mockImplementation(async ({ profileId }) => ({
             revisionSemantics: 'legacy_unfenced', credentialRevision: null,
             content: { t: 'plain', v: buildConnectedServiceCredentialRecord({
