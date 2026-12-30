@@ -188,6 +188,37 @@ describe("a transcript write fenced by its publisher (SQLite)", () => {
         }
     });
 
+    it("advances timestamps for a message arriving during preparation of a full batch", async () => {
+        const { account, session } = await registeredPublisher();
+        const start = Date.now();
+        const append = (index: number, now: number) => {
+            const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+            try {
+                return createSessionMessage({
+                    actorUserId: account.id, sessionId: session.id, ciphertext: "message", localId: String(index),
+                });
+            } finally {
+                clock.mockRestore();
+            }
+        };
+        const writes = Array.from({ length: 16 }, (_, index) => append(index, start));
+        // The drain's earlier immediate has emptied the queue and started the SQLite reads.
+        await new Promise<void>(resolve => setImmediate(resolve));
+        writes.push(append(16, start + 1));
+        const results = await Promise.all(writes);
+        expect(results.every(result => result.ok && result.didWrite)).toBe(true);
+
+        const rows = await db.sessionMessage.findMany({ where: { sessionId: session.id }, orderBy: { seq: "asc" } });
+        const current = await db.session.findUniqueOrThrow({ where: { id: session.id } });
+        const owner = await db.account.findUniqueOrThrow({ where: { id: account.id } });
+        const change = await db.accountChange.findUniqueOrThrow({
+            where: { accountId_kind_entityId: { accountId: account.id, kind: "session", entityId: session.id } },
+        });
+        const next = new Date(rows[15].createdAt.getTime() + 1);
+        expect(rows[16]).toMatchObject({ localId: "16", seq: 17 });
+        expect([rows[16].createdAt, current.updatedAt, owner.updatedAt, change.changedAt]).toEqual([next, next, next, next]);
+    });
+
     it.each(["same account", "different accounts", "three sessions across two accounts"])("timestamps interleaved writes in final order (%s)", async (scenario) => {
         const account = () => db.account.create({ data: { publicKey: randomUUID() } });
         const session = (accountId: string) => db.session.create({

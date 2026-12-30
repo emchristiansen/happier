@@ -130,13 +130,15 @@ type Entry = Request & {
 
 const queue: Entry[] = [];
 let draining = false;
+// A drained queue can still have a batch preparing or committing.
+let lastAssignedMs = Number.NEGATIVE_INFINITY;
 
 export function enqueueMessage(request: Request): Promise<CreateSessionMessageResult> {
     return new Promise((resolve, reject) => {
         // Keep the arrival clock for wait metrics and the logical clock for writes, including retries.
         const queuedAtMs = Date.now();
-        const previous = queue.at(-1)?.timestamp.getTime();
-        const timestamp = new Date(previous === undefined ? queuedAtMs : Math.max(queuedAtMs, previous + 1));
+        lastAssignedMs = Math.max(queuedAtMs, lastAssignedMs + 1);
+        const timestamp = new Date(lastAssignedMs);
         queue.push({ ...request, queuedAtMs, timestamp, resolve, reject });
         if (!draining) {
             draining = true;
