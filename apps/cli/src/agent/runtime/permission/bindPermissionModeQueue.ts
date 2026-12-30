@@ -155,16 +155,30 @@ export function registerPermissionModeMessageQueueBinding(opts: {
     if (!carrier) return;
     const { session, generation } = carrier;
     const steer = opts.inFlightSteer;
-    if (!steer || !isCurrentBinding(session, generation)) return;
+    const custody = members.flatMap(member => member.custody ? [member.custody] : []);
+    const release = () => { for (const claim of custody) claim.dispose(); };
+    if (!steer || !isCurrentBinding(session, generation)) return release();
+    if (carrier.isClaimedSteer && session.pendingInputCustody && custody.length !== members.length) return release();
     const riderLocalIds = members.slice(1).map((member) => member.localId).filter(
       (localId): localId is string => localId !== null,
     );
+    const batch = {
+      custody,
+      providerAcceptancePending: carrier.isClaimedSteer,
+      userMessageLocalIds: carrier.localId ? [carrier.localId] : [],
+      riderLocalIds,
+    };
+    if (!admitPendingBatch(session, batch)) return;
+    if (carrier.localId !== null && riderLocalIds.length > 0) {
+      session.bindPendingBatchRiders?.({ carrierLocalId: carrier.localId, riderLocalIds });
+    }
     const fallBackEachBeforeEffect = async (): Promise<void> => {
+      if (!admitPendingBatch(session, batch)) return;
       if (carrier.localId !== null && riderLocalIds.length > 0) {
         session.bindPendingBatchRiders?.({ carrierLocalId: carrier.localId, riderLocalIds: [] });
       }
       for (const member of members) {
-        if (!isCurrentBinding(member.session, member.generation)) return;
+        if (!isCurrentBinding(member.session, member.generation)) return release();
         await member.queueUnavailableSteer();
       }
     };
@@ -172,19 +186,16 @@ export function registerPermissionModeMessageQueueBinding(opts: {
       await fallBackEachBeforeEffect();
       return;
     }
-    if (carrier.localId !== null && riderLocalIds.length > 0) {
-      session.bindPendingBatchRiders?.({ carrierLocalId: carrier.localId, riderLocalIds });
-    }
     const applyConfigDelta = carrier.didChangePermissionMode ? steer.applyConfigDeltaInFlight : undefined;
     if (applyConfigDelta) {
       let configOutcome: InFlightConfigApplyOutcome;
       try {
-        if (!isCurrentBinding(session, generation)) return;
+        if (!isCurrentBinding(session, generation)) return release();
         configOutcome = await applyConfigDelta({ permissionMode: carrier.queuePermissionMode });
       } catch {
         configOutcome = { status: 'failed', reason: 'config_apply_threw' };
       }
-      if (!isCurrentBinding(session, generation)) return;
+      if (!isCurrentBinding(session, generation)) return release();
       if (configOutcome.status !== 'applied' && configOutcome.status !== 'scheduled_in_turn') {
         // The backend cannot own the config mid-turn: legacy queue path (the mode applies when
         // the queue drains). Not a bounce — the steer was never accepted — so no corrective
@@ -194,16 +205,16 @@ export function registerPermissionModeMessageQueueBinding(opts: {
       }
     }
     try {
-      if (!isCurrentBinding(session, generation)) return;
+      if (!isCurrentBinding(session, generation)) return release();
       await steerReplaySeedRetirement.drain();
-      if (!isCurrentBinding(session, generation)) return;
+      if (!isCurrentBinding(session, generation)) return release();
       let providerText = batchText;
       let providerMetadata: unknown = batchMeta;
       let settleReplaySeedOnProviderAcceptance: (() => Promise<unknown>) | null = null;
       if (typeof session.getMetadataSnapshot === 'function') {
-        if (!isCurrentBinding(session, generation)) return;
+        if (!isCurrentBinding(session, generation)) return release();
         const providerNativeCommand = await steer.isProviderNativeCommand?.(batchText) === true;
-        if (!isCurrentBinding(session, generation)) return;
+        if (!isCurrentBinding(session, generation)) return release();
         // Send and steer share finalization and live catalog resolution. Provider
         // adapters project the resolved metadata according to their native contract.
         const seedResolution = await resolveProviderPromptForDispatch({
@@ -233,7 +244,7 @@ export function registerPermissionModeMessageQueueBinding(opts: {
           ...(batchMeta ? { meta: batchMeta as NonNullable<UserMessage['meta']> } : {}),
           catalogs: steer,
         });
-        if (!isCurrentBinding(session, generation)) return;
+        if (!isCurrentBinding(session, generation)) return release();
         didReplaySeedBootstrapForSteer = true;
         providerText = seedResolution.providerPrompt;
         providerMetadata = seedResolution.meta;
@@ -242,16 +253,12 @@ export function registerPermissionModeMessageQueueBinding(opts: {
         }
       }
 
-      if (!isCurrentBinding(session, generation)) return;
+      if (!isCurrentBinding(session, generation)) return release();
       if (!carrier.canSteerNow()) {
         await fallBackEachBeforeEffect();
         return;
       }
-      if (!admitPendingBatch(session, {
-        providerAcceptancePending: carrier.isClaimedSteer,
-        userMessageLocalIds: carrier.localId ? [carrier.localId] : [],
-        riderLocalIds,
-      })) return;
+      if (!admitPendingBatch(session, batch)) return;
       steerReplaySeedRetirement.register(
         carrier.localId,
         settleReplaySeedOnProviderAcceptance,
@@ -292,8 +299,9 @@ export function registerPermissionModeMessageQueueBinding(opts: {
       }
       return;
     } catch (error) {
-      if (!isCurrentBinding(session, generation)) return;
+      if (!isCurrentBinding(session, generation)) return release();
       if (carrier.isClaimedSteer) {
+        if (!admitPendingBatch(session, batch)) return;
         // Blocking the carrier blocks every rider bound to it, so the whole batch returns to the
         // Pending queue.
         logger.infoFile('[permissionMode] In-flight provider input was rejected', {
@@ -301,16 +309,17 @@ export function registerPermissionModeMessageQueueBinding(opts: {
         });
         if (error instanceof ResolvedMentionContextTooLargeError) {
           await carrier.blockPendingDelivery('payload_too_large', 'none');
-          return;
+          return release();
         }
         await carrier.blockPendingDelivery('steering_unavailable');
-        if (!isCurrentBinding(session, generation)) return;
+        release();
+        if (!isCurrentBinding(session, generation)) return release();
         publishSteerBounceUnavailable(session);
         return;
       }
       logger.infoFile('[permissionMode] In-flight provider input returned to the queue', { error, localId: carrier.localId });
       carrier.pushToQueueBestEffort();
-      if (!isCurrentBinding(session, generation)) return;
+      if (!isCurrentBinding(session, generation)) return release();
       // Lane P (O-design Seam A corrective): a steer the runner accepted just BOUNCED to the
       // queue — tell the UI the window is unsafe so the demotion is not silent.
       publishSteerBounceUnavailable(session);
@@ -402,6 +411,13 @@ export function registerPermissionModeMessageQueueBinding(opts: {
     const deliveryIdentity = resolveInFlightSteerDeliveryIdentity(session, message, deliveryInfo);
     const custody = deliveryIdentity.localId ? session.pendingInputCustody?.(deliveryIdentity.localId) : undefined;
     custody?.bindUntilTransfer(bindingOwner);
+    const ownsAttempt = () => {
+      if (!isCurrentBinding(session, messageBindingGeneration)) return false;
+      if (!custody) return !deliveryInfo?.providerAcceptancePending || !session.pendingInputCustody;
+      if (!custody.outcome && session.pendingInputCustody?.(custody.localId) === custody) return true;
+      custody.dispose();
+      return false;
+    };
     const queueMode = {
       permissionMode: resolvedMode.queuePermissionMode,
       ...resolveAppendSystemPromptModeOverride(message.meta),
@@ -416,7 +432,7 @@ export function registerPermissionModeMessageQueueBinding(opts: {
     //   Without the capability, mode changes keep the queue path (handled by the main loop).
     const steer = opts.inFlightSteer;
     const pushToQueue = (pendingProviderAction?: PendingProviderAction) => {
-      if (!isCurrentBinding(session, messageBindingGeneration)) return;
+      if (!ownsAttempt()) return;
       pushMessageToQueueWithSpecialCommands({
         queue: opts.queue,
         message: { text, localId: deliveryIdentity.localId },
@@ -444,7 +460,7 @@ export function registerPermissionModeMessageQueueBinding(opts: {
       reason: PendingQueueDeliveryBlockedReason,
       providerEffect?: 'none',
     ) => {
-      if (!isCurrentBinding(session, messageBindingGeneration)) return;
+      if (!ownsAttempt()) return;
       await session.blockPendingMessageDelivery?.({
         localIds: deliveryIdentity.queueOptions.userMessageLocalIds,
         reason,
@@ -464,7 +480,7 @@ export function registerPermissionModeMessageQueueBinding(opts: {
     if (claimedProviderAction === 'interrupt_and_send') {
       // Steers held before the interrupt reach the turn before it is cancelled.
       steerSequence = steerSequence.then(() => sendHeldSteers(true)).then(async () => {
-        if (!isCurrentBinding(session, messageBindingGeneration)) return;
+        if (!ownsAttempt()) return;
         try {
           if (!steer?.cancelActiveTurn) {
             throw new Error('active-turn cancellation is unavailable');

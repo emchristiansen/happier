@@ -1,3 +1,4 @@
+import { custodyFaults } from './scripts/vitestCustodyFaults'
 import { configDefaults, defineConfig } from 'vitest/config'
 import { landingVitestReporterConfig } from '../../scripts/testing/landingTestReport.mjs'
 import { resolve } from 'node:path'
@@ -100,5 +101,5 @@ export default defineConfig({
             },
         }],
     },
-    plugins: [workspacePackageSourcesPlugin],
+    plugins: [workspacePackageSourcesPlugin, custodyFaults],
 })

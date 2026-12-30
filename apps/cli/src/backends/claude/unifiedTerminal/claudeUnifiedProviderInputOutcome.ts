@@ -10,11 +10,12 @@ import { readClaudeActiveUnifiedTerminalHost } from '../utils/readClaudeActiveTe
 
 export function resolveClaudePromptDeliveryState(
   client: SessionClientPort,
-  batch: Pick<import('./_types').ClaudeUnifiedPromptBatch, 'userMessageLocalIds' | 'providerAcceptancePending'>,
+  batch: Pick<import('./_types').ClaudeUnifiedPromptBatch, 'userMessageLocalIds' | 'providerAcceptancePending' | 'custody'>,
 ): 'accepted' | 'pending' | 'retired' {
   const ids = batch.userMessageLocalIds;
   const id = ids?.length === 1 ? ids[0] : undefined;
   if (!id) return 'pending';
+  if (batch.custody?.some(claim => claim.canonical && client.pendingInputCustody?.(claim.localId) !== claim)) return 'retired';
   if (client.hasPendingProviderInputAcceptance?.(id)) return 'accepted';
   return client.canDispatchPendingProviderInput?.(id, batch.providerAcceptancePending === true) === false
     || client.hasCanonicalPendingProviderInputDelivery?.(id) === false ? 'retired' : 'pending';

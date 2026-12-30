@@ -79,6 +79,7 @@ export function createClaudeUnifiedPendingQueuePump<Mode = unknown>(opts: Readon
         origin: { kind: 'ui_pending' },
         maxUserMessageSeq: batch.maxUserMessageSeq ?? null,
         userMessageLocalIds: batch.userMessageLocalIds ?? [],
+        ...(batch.custody ? { custody: batch.custody } : {}),
         ...(batch.pendingProviderAction ? { pendingProviderAction: batch.pendingProviderAction } : {}),
         ...(batch.pendingRequestedAction ? { pendingRequestedAction: batch.pendingRequestedAction } : {}),
         ...(batch.providerAcceptancePending === true ? { providerAcceptancePending: true } : {}),

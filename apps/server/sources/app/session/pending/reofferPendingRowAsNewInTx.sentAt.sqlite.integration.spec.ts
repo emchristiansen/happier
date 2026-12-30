@@ -18,7 +18,7 @@ describe("a re-offered Pending row keeps its original send time (SQLite)", () =>
     beforeEach(() => { harness.resetEnv(); });
     afterAll(async () => { await harness.close(); });
 
-    it("reports the first send time on claim while ordering by the re-offer", async () => {
+    it("reports the first send time on claim while preserving position through repeated uncertainty", async () => {
         const account = await db.account.create({ data: { publicKey: `pk-${randomUUID()}` } });
         const session = await db.session.create({
             data: { accountId: account.id, tag: randomUUID(), content: { create: { metadata: "{}" } }, metadataVersion: 0 },
@@ -82,7 +82,7 @@ describe("a re-offered Pending row keeps its original send time (SQLite)", () =>
         await inTx(async tx => { await reofferPendingRowAsNewInTx(tx, session.id, first.localId, new Date()); });
         expect(await db.sessionPendingMessage.findFirstOrThrow({
             where: { sessionId: session.id, status: "queued" },
-        })).toMatchObject({ localId: first.localId, originalLocalId: "original", deliveryState: "blocked" });
+        })).toMatchObject({ originalLocalId: first.localId, deliveryState: null, position: original.position, sentAt: original.createdAt });
     });
 
     it("reports a claim time twelve minutes after the send time of a row left untouched", async () => {

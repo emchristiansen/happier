@@ -122,6 +122,11 @@ export const MACHINE_SESSION_RUNNER_EXITED_EVENT = 'machine-session-runner-exite
 export const MachineSessionRunnerExitedRequestSchema = lazySchema(() => z.object({
   sessionId: z.string().trim().min(1),
   publisherIncarnationId: SessionPublisherIncarnationIdSchema,
+  accepted: z.array(z.object({
+    localId: z.string().min(1),
+    attemptId: z.number().int().nonnegative(),
+    handedOff: z.literal(true).optional(),
+  }).strict()).optional(),
 }).strict());
 
 export const MachineSessionRunnerExitedAckSchema = lazySchema(() => z.union([

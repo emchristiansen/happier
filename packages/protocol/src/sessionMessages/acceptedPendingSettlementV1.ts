@@ -18,6 +18,7 @@ export const AcceptedPendingSettlementRequestV1Schema = lazySchema(() => z.objec
   v: z.literal(1),
   sessionId: AcceptedPendingSettlementIdentitySchema,
   localId: PendingLocalIdSchema,
+  attemptId: z.number().int().nonnegative().optional(),
 }).strict());
 
 export type AcceptedPendingSettlementRequestV1 = z.infer<typeof AcceptedPendingSettlementRequestV1Schema>;

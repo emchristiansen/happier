@@ -50,6 +50,7 @@ export type PendingQueueMaterializedMessage = {
     updatedAt: number | null;
     /** When the server made this claim; absent from a server that does not report it. */
     claimedAt?: number | null;
+    originalLocalId?: string;
     deliveryState?: PendingMaterializationDeliveryState | null;
     deliveryStateMalformed?: boolean;
     requestedAction?: PendingRequestedActionV1;
@@ -782,6 +783,7 @@ function parseMaterializedMessage(value: unknown): PendingQueueMaterializedMessa
             ? null
             : null;
     const localId = readPendingLocalId(record.localId);
+    const originalLocalId = readPendingLocalId(record.originalLocalId);
     const parsedRole = SessionMessageRoleSchema.nullable().safeParse(record.messageRole ?? null);
     const parsedContent = SessionMessageContentSchema.safeParse(record.content);
     const parsedRequestedAction = PendingRequestedActionV1Schema.safeParse(record.requestedAction);
@@ -795,6 +797,7 @@ function parseMaterializedMessage(value: unknown): PendingQueueMaterializedMessa
         content: parsedContent.success ? parsedContent.data : null,
         createdAt: parseMaterializedMessageTimestamp(record.createdAt),
         updatedAt: parseMaterializedMessageTimestamp(record.updatedAt),
+        ...(originalLocalId ? { originalLocalId } : {}),
         ...(typeof record.claimedAt === 'number' ? { claimedAt: parseMaterializedMessageTimestamp(record.claimedAt) } : {}),
         ...(parsedRequestedAction.success ? { requestedAction: parsedRequestedAction.data } : {}),
         ...(parsedProviderAction.success ? { providerAction: parsedProviderAction.data } : {}),
@@ -1156,6 +1159,7 @@ export async function resolveAcceptedPendingQueueV2Delivery(params: {
     socket: Socket<ServerToClientEvents, ClientToServerEvents>;
     sessionId: string;
     localId: string;
+    attemptId?: number;
     delivery?: 'terminal_handoff';
 }): Promise<{ didResolve: boolean; pendingQueueState?: KnownPendingQueueState; message?: PendingQueueMaterializedMessage | null }> {
     const localId = requirePendingLocalId(params.localId);
@@ -1164,6 +1168,7 @@ export async function resolveAcceptedPendingQueueV2Delivery(params: {
         ...(handedOff ? { v: 2, outcome: 'handed_off' } : { v: 1 }),
         sessionId: params.sessionId,
         localId,
+        ...(params.attemptId !== undefined ? { attemptId: params.attemptId } : {}),
     });
     let raw: unknown;
     try {
@@ -1207,6 +1212,7 @@ export async function resolveAcceptedPendingQueueV2Delivery(params: {
 }
 
 export async function blockPendingQueueV2Delivery(params: {
+    attemptId?: number;
     token: string;
     sessionId: string;
     localId: string;
@@ -1219,7 +1225,7 @@ export async function blockPendingQueueV2Delivery(params: {
         const { pendingQueueState } = await postPendingQueueV2DeliveryAction({
             ...params,
             action: 'block',
-            body: { reason: params.reason },
+            body: { reason: params.reason, ...(params.attemptId !== undefined ? { attemptId: params.attemptId } : {}) },
         });
         return pendingQueueState ? { pendingQueueState } : {};
     } catch (error) {
@@ -1233,7 +1239,7 @@ export async function blockPendingQueueV2Delivery(params: {
         const { pendingQueueState } = await postPendingQueueV2DeliveryAction({
             ...params,
             action: 'block',
-            body: { reason: 'steering_unavailable' },
+            body: { reason: 'steering_unavailable', ...(params.attemptId !== undefined ? { attemptId: params.attemptId } : {}) },
         });
         return { ...(pendingQueueState ? { pendingQueueState } : {}), usedLegacySteeringUnavailableFallback: true };
     }

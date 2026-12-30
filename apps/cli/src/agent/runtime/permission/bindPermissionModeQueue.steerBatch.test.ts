@@ -20,6 +20,7 @@ type SentSteer = Readonly<{ text: string; localId: string | null | undefined; lo
  * client does, and the session client's rider fan-out is modelled for blocks and acceptance.
  */
 function steerRunner(rows: readonly Row[], steerOpts?: Readonly<{
+  isProviderNativeCommand?: InFlightSteerController['isProviderNativeCommand'];
   steerText?: InFlightSteerController['steerText'];
   applyConfigDeltaInFlight?: InFlightSteerController['applyConfigDeltaInFlight'];
   /** Runs after the binding received the claimed row `index`, before the claim answers. */
@@ -61,6 +62,7 @@ function steerRunner(rows: readonly Row[], steerOpts?: Readonly<{
     setCurrentPermissionMode: (mode) => { permissionMode = mode; },
     inFlightSteer: {
       isTurnInFlight: () => true,
+      ...(steerOpts?.isProviderNativeCommand ? { isProviderNativeCommand: steerOpts.isProviderNativeCommand } : {}),
       supportsInFlightSteer: () => true,
       steerText: steerOpts?.steerText ?? (async (text, options) => {
         providerCalls.push(`steer ${options?.localId}`);
@@ -115,9 +117,41 @@ function steerRunner(rows: readonly Row[], steerOpts?: Readonly<{
 const allLocalIds = (count: number) => Array.from({ length: count }, (_, index) => `l${index}`);
 
 describe('registerPermissionModeMessageQueueBinding (batched steers)', () => {
+  it('does not submit held steer text under a replacement handle', async () => {
+    const old = new PendingInputCustody('l0', vi.fn(), () => {});
+    const replacement = new PendingInputCustody('l0', vi.fn(), () => {});
+    let current = old;
+    const runner = steerRunner([{ text: 'old' }], { afterClaim: () => { current = replacement; } });
+    Object.assign(runner.session, { pendingInputCustody: () => current, canDispatchPendingProviderInput: () => true });
+    await runner.consumer.drainPending({ reason: 'active-turn' });
+    await vi.waitFor(() => expect(old.outcome || runner.sent.length).toBeTruthy());
+    expect(runner.sent).toEqual([]);
+    expect(replacement.outcome).toBeUndefined();
+  });
+
+  it('does not block a replacement handle when the original steer fails', async () => {
+    const old = new PendingInputCustody('l0', vi.fn(), () => {});
+    const replacement = new PendingInputCustody('l0', vi.fn(), () => {});
+    let current = old;
+    const runner = steerRunner([{ text: 'old' }], { steerText: async () => {
+      current = replacement;
+      throw new Error('old steer failed');
+    } });
+    Object.assign(runner.session, { pendingInputCustody: () => current, canDispatchPendingProviderInput: () => true });
+    await runner.consumer.drainPending({ reason: 'active-turn' });
+    await vi.waitFor(() => expect(old.outcome || runner.blocked.length).toBeTruthy());
+    expect(runner.blocked).toEqual([]);
+    expect(replacement.outcome).toBeUndefined();
+  });
+
   it('releases a claimed steer when its rider was already recovered', async () => {
     const runner = steerRunner([{ text: 'first' }, { text: 'recovered' }]);
-    Object.assign(runner.session, { canDispatchPendingProviderInput: (id: string) => id !== 'l1' });
+    const carrier = new PendingInputCustody('l0', reason => runner.blocked.push({ localId: 'l0', reason }), () => {});
+    const rider = new PendingInputCustody('l1', vi.fn(), () => {});
+    Object.assign(runner.session, {
+      pendingInputCustody: (id: string) => id === 'l0' ? carrier : rider,
+      canDispatchPendingProviderInput: (id: string) => id !== 'l1',
+    });
     await runner.consumer.drainPending({ reason: 'active-turn' });
     await vi.waitFor(() => expect(runner.blocked.length + runner.sent.length).toBeGreaterThan(0));
     expect(runner.sent).toEqual([]);
@@ -249,9 +283,10 @@ describe('registerPermissionModeMessageQueueBinding (batched steers across a reb
   it('drops the previous Session\'s held steers and sends the new Session\'s alone, even under a reused localId', async () => {
     const released = vi.fn();
     const claim = new PendingInputCustody('l0', released);
+    const successor = new PendingInputCustody('l0', vi.fn(), () => {});
     const handlers = new Map<string, (message: any, info?: any) => void | Promise<void>>();
     const makeSession = (name: string) => ({
-      pendingInputCustody: () => name === 'A' ? claim : undefined,
+      pendingInputCustody: () => name === 'A' ? claim : successor,
       onUserMessage: (fn: (message: any, info?: any) => void | Promise<void>) => { handlers.set(name, fn); },
       updateMetadata: vi.fn(async () => {}),
       blockPendingMessageDelivery: vi.fn(async () => true),
@@ -331,4 +366,15 @@ describe('registerPermissionModeMessageQueueBinding (batched steers across a reb
       spy.mockRestore();
     }
   });
+});
+
+it('releases all ACP riders when combined steer preparation throws', async () => {
+  const runner = steerRunner([{ text: 'one' }, { text: 'two' }, { text: 'three' }], {
+    isProviderNativeCommand: async () => { throw new Error('catalog unavailable'); },
+  });
+  Object.assign(runner.session, { getMetadataSnapshot: () => ({}) });
+  await runner.consumer.drainPending({ reason: 'active-turn' });
+  await vi.waitFor(() => expect(runner.blocked.length).toBeGreaterThan(0));
+  expect(runner.blocked.map(row => row.localId)).toEqual(allLocalIds(3));
+  expect(runner.sent).toEqual([]);
 });

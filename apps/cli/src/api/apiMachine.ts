@@ -1,3 +1,4 @@
+import { clearExitedPublisherReceipts, readExitedPublisherReceipts } from './session/pendingAcceptanceReceipts';
 /**
  * WebSocket client for machine/daemon communication with Happy server
  * Similar to ApiSessionClient but for machine-scoped connections
@@ -747,26 +748,34 @@ export class ApiMachineClient {
         await this.getDaemonTerminalSessionMutationOutbox(mutation.sessionId).enqueueExactTurnEnd(mutation);
     }
 
-    /**
-     * Tell the server that this machine observed one exact runner incarnation exit, so the server
-     * retires that runner's publisher fence (only while it is still the current publisher) and the
-     * session stops reading `active`.
-     *
-     * Delivery is deliberately once and live-only: the report only shortens the wait for the
-     * server's presence timeout, which remains the fallback, so it is not buffered while the machine
-     * socket is disconnected. The server's incarnation check, not delivery timing, keeps a report
-     * from retiring a successor runner. A relay that predates the event ignores it, so the report
-     * settles as unacknowledged.
-     */
+    // Presence timeout cannot release a delivery. Keep retrying this exact exit through
+    // relay outages until the relay makes a terminal decision or the machine shuts down.
     async reportSessionRunnerExited(report: MachineSessionRunnerExitedRequest): Promise<SessionRunnerExitReportOutcome> {
+        const outcome = await this.sendRunnerExit(report);
+        if (outcome.kind === 'not_delivered' || outcome.ack.status === 'retryable') {
+            if (!this.projectionSchedulingClosed) {
+                setTimeout(() => {
+                    if (!this.projectionSchedulingClosed) void this.reportSessionRunnerExited(report);
+                }, 30_000).unref();
+            }
+        } else if (outcome.ack.status !== 'rejected' || outcome.ack.reason === 'superseded') {
+            try { clearExitedPublisherReceipts(report); } catch {
+                logger.warn('[API MACHINE] Failed to remove settled runner receipts');
+            }
+        }
+        return outcome;
+    }
+
+    private async sendRunnerExit(report: MachineSessionRunnerExitedRequest): Promise<SessionRunnerExitReportOutcome> {
         const socket = this.socket;
         if (!socket?.connected) return { kind: 'not_delivered', reason: 'socket_not_connected' };
         let answer: unknown;
         try {
+            const accepted = readExitedPublisherReceipts(report);
             answer = await emitSocketWithAck({
                 socket: socket as unknown as EmitWithAckSocket,
                 event: MACHINE_SESSION_RUNNER_EXITED_EVENT,
-                payload: report,
+                payload: accepted.length ? { ...report, accepted } : report,
                 timeoutMs: SESSION_RUNNER_EXIT_REPORT_ACK_TIMEOUT_MS,
             });
         } catch (error) {

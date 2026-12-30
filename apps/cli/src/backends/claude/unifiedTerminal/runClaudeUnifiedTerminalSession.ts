@@ -185,6 +185,7 @@ import {
 } from '@/daemon/sessionRegistry';
 
 type ClaudeUnifiedTerminalQueuedInput<Mode> = Readonly<{
+  custody?: MessageBatch<Mode, string>['custody'];
   message: string;
   mode: Mode;
   /** Owed-delivery watermark attribution (A3-HIGH-1); see ClaudeUnifiedPromptBatch. */
@@ -272,6 +273,7 @@ export type ClaudeUnifiedTerminalSessionOptions<Mode extends EnhancedMode = Enha
    * persist the delivered-user-message watermark here instead of at queue handoff.
    */
   onPromptAcceptedByProvider?: ((input: Readonly<{
+    custody?: MessageBatch<Mode, string>['custody'];
     message: string;
     maxUserMessageSeq: number | null;
     userMessageLocalIds: readonly string[];
@@ -283,6 +285,7 @@ export type ClaudeUnifiedTerminalSessionOptions<Mode extends EnhancedMode = Enha
    * rematerialize the same invalid prompt.
    */
   onPromptTerminallyRejectedBeforeProvider?: ((input: Readonly<{
+    custody?: MessageBatch<Mode, string>['custody'];
     message: string;
     maxUserMessageSeq: number | null;
     userMessageLocalIds: readonly string[];
@@ -826,6 +829,7 @@ function normalizeMessageBatch<Mode>(input: ClaudeUnifiedTerminalQueuedInput<Mod
     hash: 'claude-unified-terminal',
     maxUserMessageSeq: input.maxUserMessageSeq ?? null,
     userMessageLocalIds: input.userMessageLocalIds ?? [],
+    ...(input.custody ? { custody: input.custody } : {}),
     ...(input.providerAcceptancePending === true ? { providerAcceptancePending: true } : {}),
     ...(input.pendingProviderAction ? { pendingProviderAction: input.pendingProviderAction } : {}),
     ...(input.pendingRequestedAction ? { pendingRequestedAction: input.pendingRequestedAction } : {}),
@@ -1677,6 +1681,7 @@ export async function runClaudeUnifiedTerminalSession<Mode extends EnhancedMode 
     const runtimeControlOptions = opts.tuiRuntimeControl;
     let currentInjectionMode: Mode = startupInput.mode;
     let currentInjectionDeliveryUserMessageLocalIds: readonly string[] = startupInput.userMessageLocalIds ?? [];
+    let injectionCustody = startupInput.custody;
     // Lane X (incident cmq8y3nlx): bounded log of texts this runtime wrote into the TUI; the steer
     // evaluator uses it to classify a `user_draft` veto as our own leftover vs a genuine user draft.
     // C11: launchers pass a registry pre-seeded from the persisted prompt store so a RESPAWNED
@@ -1927,6 +1932,7 @@ export async function runClaudeUnifiedTerminalSession<Mode extends EnhancedMode 
           apply.blockedReason,
           {
             userMessageLocalIds: currentInjectionDeliveryUserMessageLocalIds,
+            ...(injectionCustody ? { custody: injectionCustody } : {}),
           },
         );
         return {
@@ -2043,6 +2049,7 @@ export async function runClaudeUnifiedTerminalSession<Mode extends EnhancedMode 
             if (batch) {
               currentInjectionMode = batch.mode;
               currentInjectionDeliveryUserMessageLocalIds = batch.userMessageLocalIds ?? [];
+              injectionCustody = batch.custody;
             }
             return batch;
           },
@@ -2313,6 +2320,7 @@ export async function runClaudeUnifiedTerminalSession<Mode extends EnhancedMode 
                 message: failure.batch.message,
                 maxUserMessageSeq: failure.batch.maxUserMessageSeq ?? null,
                 userMessageLocalIds: failure.batch.userMessageLocalIds ?? [],
+                ...(failure.batch.custody ? { custody: failure.batch.custody } : {}),
                 reason: 'invalid_prompt_text',
               });
               return await notifyTerminalInjectionFailure('[unified]: failed to surface Claude unified terminal invalid prompt text (non-fatal)');
@@ -2332,6 +2340,7 @@ export async function runClaudeUnifiedTerminalSession<Mode extends EnhancedMode 
           endStartupHostLivenessGrace();
           return opts.onTerminalPromptInjected?.({
             userMessageLocalIds: batch.userMessageLocalIds,
+            ...(batch.custody ? { custody: batch.custody } : {}),
             message: batch.message,
             mode: batch.mode,
             acceptedAs: acceptance.acceptedAs,
@@ -2351,6 +2360,7 @@ export async function runClaudeUnifiedTerminalSession<Mode extends EnhancedMode 
             message: batch.message,
             maxUserMessageSeq: batch.maxUserMessageSeq ?? null,
             userMessageLocalIds: batch.userMessageLocalIds ?? [],
+            ...(batch.custody ? { custody: batch.custody } : {}),
           });
           // Exact provider acceptance settles Pending custody even when the hook bridge is
           // unusable. Fail the runtime only after settlement, including evidence received
@@ -2381,6 +2391,7 @@ export async function runClaudeUnifiedTerminalSession<Mode extends EnhancedMode 
               mode: batch.mode,
               maxUserMessageSeq: batch.maxUserMessageSeq ?? null,
               userMessageLocalIds: batch.userMessageLocalIds ?? [],
+              ...(batch.custody ? { custody: batch.custody } : {}),
               ...(batch.providerAcceptancePending === true ? { providerAcceptancePending: true } : {}),
               ...(batch.pendingProviderAction ? { pendingProviderAction: batch.pendingProviderAction } : {}),
               ...(batch.pendingRequestedAction ? { pendingRequestedAction: batch.pendingRequestedAction } : {}),
@@ -2548,6 +2559,7 @@ export async function runClaudeUnifiedTerminalSession<Mode extends EnhancedMode 
             mode: batch.mode,
             maxUserMessageSeq: batch.maxUserMessageSeq ?? null,
             userMessageLocalIds: batch.userMessageLocalIds ?? [],
+            ...(batch.custody ? { custody: batch.custody } : {}),
             ...(batch.providerAcceptancePending === true ? { providerAcceptancePending: true } : {}),
             ...(batch.pendingProviderAction ? { pendingProviderAction: batch.pendingProviderAction } : {}),
             ...(batch.pendingRequestedAction ? { pendingRequestedAction: batch.pendingRequestedAction } : {}),

@@ -1,7 +1,7 @@
 import { reofferRecoverablePendingRowsInTx } from "@/app/session/pending/reofferPendingRowAsNewInTx";
 import type { Tx } from "@/storage/inTx";
 
-/** Registration recovers stranded input before committing the successor publisher fence. */
+/** A confirmed runner exit recovers its claims inside the fenced close transaction. */
 export async function reofferInheritedProviderDeliveryClaims(params: Readonly<{
     tx: Tx;
     sessionId: string;

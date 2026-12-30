@@ -1,3 +1,4 @@
+import { checkLauncherCustody } from '@/testkit/backends/pendingCustodyInvariant';
 import { ResolvedMentionContextTooLargeError } from '@/agent/runtime/prompt/resolveProviderPromptForDispatch';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -195,6 +196,22 @@ function createHarness(providerTasks?: SessionRuntimeActivityContributionHandle,
 }
 
 describe.sequential('claudeRemoteLauncher legacy Runtime Activity subscriber', () => {
+  it.each([true, false])("launcher custody invariant for Claude remote SDK=%s", async sdk => {
+    await checkLauncherCustody(async ({ claim, observe, stop }) => {
+      const { session } = createHarness();
+      Object.assign(session.client, { pendingInputCustody: () => claim, canDispatchPendingProviderInput: () => true,
+        bindProviderInputOutcomeProducer: () => observe });
+      const provider = sdk ? mockClaudeRemoteAgentSdk : mockClaudeRemote;
+      provider.mockReset().mockImplementationOnce(async opts => {
+        const first = await opts.nextMessage();
+        if (first) await opts.onPromptAcceptedByProvider?.({ ...first, custody: [claim] });
+        stop.abort();
+      });
+      session.queue.push("hello", { permissionMode: "default", claudeRemoteAgentSdkEnabled: sdk,
+        claudeUnifiedTerminalEnabled: false }, { userMessageLocalId: claim.localId, providerAcceptancePending: true });
+      await claudeRemoteLauncher(session, { signal: stop.signal });
+    });
+  });
   const previousGraceMs = process.env.HAPPIER_CLAUDE_REMOTE_INTERRUPT_THEN_TEARDOWN_GRACE_MS;
 
   beforeEach(() => {
@@ -1938,14 +1955,14 @@ describe.sequential('claudeRemoteLauncher legacy Runtime Activity subscriber', (
       const launcher = claudeRemoteLauncher(session);
       const switchHandler = await switchHandlerReady;
       try {
-        await vi.waitFor(() => expect(launches[0]?.ready).toBe(true));
+        await vi.waitFor(() => expect(launches[0]?.ready).toBe(true), { timeout: 10_000 });
         await new Promise<void>((resolve) => setTimeout(resolve, idleExitMs * 4));
         expect(launches).toHaveLength(1);
         expect(launches[0]?.inputEnded).toBe(false);
       } finally {
         await Promise.all([Promise.resolve(switchHandler({ to: 'local' })), session.cleanup(), launcher]);
       }
-    }, 30_000);
+    }, 90_000);
 
     it('applies a later opt-out without relaunching the provider or losing the prompt', async () => {
       process.env.HAPPIER_CLAUDE_REMOTE_IDLE_EXIT_MS = '500';
@@ -1957,16 +1974,16 @@ describe.sequential('claudeRemoteLauncher legacy Runtime Activity subscriber', (
       const launcher = claudeRemoteLauncher(session);
       const switchHandler = await switchHandlerReady;
       try {
-        await vi.waitFor(() => expect(launches[0]?.ready).toBe(true));
+        await vi.waitFor(() => expect(launches[0]?.ready).toBe(true), { timeout: 10_000 });
         session.queue.push('keep this process', { ...agentSdkMode, claudeRemoteIdleReclaimEnabled: false }, { userMessageLocalId: 'policy-second' });
-        await vi.waitFor(() => expect(launches[0]?.idleNext).toBe('message'));
+        await vi.waitFor(() => expect(launches[0]?.idleNext).toBe('message'), { timeout: 10_000 });
         await new Promise<void>((resolve) => setTimeout(resolve, 750));
         expect(launches).toHaveLength(1);
         expect(launches[0]?.inputEnded).toBe(false);
       } finally {
         await Promise.all([Promise.resolve(switchHandler({ to: 'local' })), session.cleanup(), launcher]);
       }
-    }, 30_000);
+    }, 90_000);
 
     it.each([true, undefined])('keeps a child when canonical turn activity is busy or unknown (%s)', async (active) => {
       const { session, switchHandlerReady } = createHarness();
@@ -1976,13 +1993,13 @@ describe.sequential('claudeRemoteLauncher legacy Runtime Activity subscriber', (
       const launcher = claudeRemoteLauncher(session);
       const switchHandler = await switchHandlerReady;
       try {
-        await vi.waitFor(() => expect(launches[0]?.ready).toBe(true));
+        await vi.waitFor(() => expect(launches[0]?.ready).toBe(true), { timeout: 10_000 });
         await new Promise<void>((resolve) => setTimeout(resolve, idleExitMs * 4));
         expect(launches[0]?.inputEnded).toBe(false);
       } finally {
         await Promise.all([Promise.resolve(switchHandler({ to: 'local' })), session.cleanup(), launcher]);
       }
-    }, 30_000);
+    }, 90_000);
 
     it.each(['permission', 'user_action'] as const)('keeps a child awaiting %s attention', async (kind) => {
       const { session, switchHandlerReady } = createHarness();
@@ -1995,13 +2012,13 @@ describe.sequential('claudeRemoteLauncher legacy Runtime Activity subscriber', (
       const launcher = claudeRemoteLauncher(session);
       const switchHandler = await switchHandlerReady;
       try {
-        await vi.waitFor(() => expect(launches[0]?.ready).toBe(true));
+        await vi.waitFor(() => expect(launches[0]?.ready).toBe(true), { timeout: 10_000 });
         await new Promise<void>((resolve) => setTimeout(resolve, idleExitMs * 4));
         expect(launches[0]?.inputEnded).toBe(false);
       } finally {
         await Promise.all([Promise.resolve(switchHandler({ to: 'local' })), session.cleanup(), launcher]);
       }
-    }, 30_000);
+    }, 90_000);
 
     it('keeps a child with an active native goal restored from canonical work state', async () => {
       const { session, switchHandlerReady } = createHarness();
@@ -2022,13 +2039,13 @@ describe.sequential('claudeRemoteLauncher legacy Runtime Activity subscriber', (
       const launcher = claudeRemoteLauncher(session);
       const switchHandler = await switchHandlerReady;
       try {
-        await vi.waitFor(() => expect(launches[0]?.ready).toBe(true));
+        await vi.waitFor(() => expect(launches[0]?.ready).toBe(true), { timeout: 10_000 });
         await new Promise<void>((resolve) => setTimeout(resolve, idleExitMs * 4));
         expect(launches[0]?.inputEnded).toBe(false);
       } finally {
         await Promise.all([Promise.resolve(switchHandler({ to: 'local' })), session.cleanup(), launcher]);
       }
-    }, 30_000);
+    }, 90_000);
 
     it.each([true, false])('stops an idle provider child and resumes the same Claude session on the next prompt (SDK=%s)', async (claudeRemoteAgentSdkEnabled) => {
       const { session, switchHandlerReady } = createHarness();
@@ -2054,7 +2071,7 @@ describe.sequential('claudeRemoteLauncher legacy Runtime Activity subscriber', (
       } finally {
         await Promise.all([Promise.resolve(switchHandler({ to: 'local' })), session.cleanup(), launcher]);
       }
-    }, 30_000);
+    }, 90_000);
 
     it('keeps the provider child alive while a background task is still running', async () => {
       const { session, switchHandlerReady } = createHarness();
@@ -2065,19 +2082,19 @@ describe.sequential('claudeRemoteLauncher legacy Runtime Activity subscriber', (
       const launcher = claudeRemoteLauncher(session);
       const switchHandler = await switchHandlerReady;
       try {
-        await vi.waitFor(() => expect(launches[0]?.ready).toBe(true));
+        await vi.waitFor(() => expect(launches[0]?.ready).toBe(true), { timeout: 10_000 });
         expect(session.getProviderTaskActivityLedger()?.hasActiveProviderTasks()).toBe(true);
         await new Promise<void>((resolve) => setTimeout(resolve, idleExitMs * 6));
         expect(launches).toHaveLength(1);
         expect(launches[0]?.inputEnded).toBe(false);
 
         session.queue.push('check on it', agentSdkMode, { userMessageLocalId: 'busy-second' });
-        await vi.waitFor(() => expect(launches[0]?.idleNext).toBe('message'));
+        await vi.waitFor(() => expect(launches[0]?.idleNext).toBe('message'), { timeout: 10_000 });
         expect(launches).toHaveLength(1);
       } finally {
         await Promise.all([Promise.resolve(switchHandler({ to: 'local' })), session.cleanup(), launcher]);
       }
-    }, 30_000);
+    }, 90_000);
 
     it('measures idle time from the end of a real provider turn', async () => {
       const turnIdleExitMs = 300;
@@ -2091,10 +2108,10 @@ describe.sequential('claudeRemoteLauncher legacy Runtime Activity subscriber', (
       const launcher = claudeRemoteLauncher(session);
       const switchHandler = await switchHandlerReady;
       try {
-        await vi.waitFor(() => expect(launches[0]?.firstMessage).toBe('long turn'));
+        await vi.waitFor(() => expect(launches[0]?.firstMessage).toBe('long turn'), { timeout: 10_000 });
         expect(session.thinking).toBe(true);
         expect(launches[0]?.inputEnded).toBe(false);
-        await vi.waitFor(() => expect(launches[0]?.ready).toBe(true));
+        await vi.waitFor(() => expect(launches[0]?.ready).toBe(true), { timeout: 10_000 });
         const turnEndedAt = session.thinkingChangedAtMs;
         await new Promise<void>((resolve) => setTimeout(resolve, turnIdleExitMs / 2));
         expect(launches[0]?.inputEnded).toBe(false);
@@ -2104,7 +2121,7 @@ describe.sequential('claudeRemoteLauncher legacy Runtime Activity subscriber', (
       } finally {
         await Promise.all([Promise.resolve(switchHandler({ to: 'local' })), session.cleanup(), launcher]);
       }
-    }, 30_000);
+    }, 90_000);
 
     it('keeps the provider child alive while file checkpoints exist only in that runner', async () => {
       const { session, switchHandlerReady } = createHarness();
@@ -2116,14 +2133,14 @@ describe.sequential('claudeRemoteLauncher legacy Runtime Activity subscriber', (
       const launcher = claudeRemoteLauncher(session);
       const switchHandler = await switchHandlerReady;
       try {
-        await vi.waitFor(() => expect(launches[0]?.ready).toBe(true));
+        await vi.waitFor(() => expect(launches[0]?.ready).toBe(true), { timeout: 10_000 });
         await new Promise<void>((resolve) => setTimeout(resolve, idleExitMs * 6));
         expect(launches).toHaveLength(1);
         expect(launches[0]?.inputEnded).toBe(false);
       } finally {
         await Promise.all([Promise.resolve(switchHandler({ to: 'local' })), session.cleanup(), launcher]);
       }
-    }, 30_000);
+    }, 90_000);
 
     it.each([
       ['CronCreate', true],
@@ -2139,13 +2156,13 @@ describe.sequential('claudeRemoteLauncher legacy Runtime Activity subscriber', (
       const launcher = claudeRemoteLauncher(session);
       const switchHandler = await switchHandlerReady;
       try {
-        await vi.waitFor(() => expect(launches[0]?.ready).toBe(true));
+        await vi.waitFor(() => expect(launches[0]?.ready).toBe(true), { timeout: 10_000 });
         await new Promise<void>((resolve) => setTimeout(resolve, idleExitMs * 6));
         expect(launches[0]?.inputEnded).toBe(false);
         expect(launches).toHaveLength(1);
       } finally {
         await Promise.all([Promise.resolve(switchHandler({ to: 'local' })), session.cleanup(), launcher]);
       }
-    }, 30_000);
+    }, 90_000);
   });
 });

@@ -59,9 +59,11 @@ describe('ApiMachineClient session runner exit report', () => {
         await expect(outcome).resolves.toEqual({ kind: 'not_delivered', reason: 'unacknowledged' });
     });
 
-    it('does not queue a report for later delivery while the machine socket is disconnected', async () => {
+    it('retries an observed exit when the machine reconnects', async () => {
         const emitWithAck = vi.fn(async () => ({ status: 'closed', sessionId: 'session-offline' }));
-        const client = createClient({ connected: false, timeout: () => ({ emitWithAck }), emitWithAck });
+        vi.useFakeTimers();
+        const socket = { connected: false, timeout: () => ({ emitWithAck }), emitWithAck };
+        const client = createClient(socket);
 
         await expect(client.reportSessionRunnerExited({
             sessionId: 'session-offline',
@@ -71,5 +73,8 @@ describe('ApiMachineClient session runner exit report', () => {
             reason: 'socket_not_connected',
         });
         expect(emitWithAck).not.toHaveBeenCalled();
+        socket.connected = true;
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(emitWithAck).toHaveBeenCalledOnce();
     });
 });

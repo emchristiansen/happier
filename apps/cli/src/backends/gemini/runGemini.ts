@@ -414,6 +414,7 @@ export async function runGemini(opts: {
       replaySeedAllowed: parseSpecialCommand(originalUserMessage).type === null,
     };
     const pendingProviderAction = deliveryInfo?.pendingProviderAction;
+    const custody = deliveryInfo?.providerAcceptancePending && message.localId ? session.pendingInputCustody?.(message.localId) : undefined;
     const rejectPendingQueueInputBeforeProviderEffect = (
       reason: 'provider_rejected_before_acceptance' | 'steering_unavailable',
     ): boolean => {
@@ -452,6 +453,8 @@ export async function runGemini(opts: {
         } catch {
           interrupted = false;
         }
+        if (!admitPendingBatch(session, { userMessageLocalIds: localIds, custody: custody ? [custody] : [],
+          providerAcceptancePending: deliveryInfo?.providerAcceptancePending })) return;
         if (!interrupted) {
           if (!rejectPendingQueueInputBeforeProviderEffect('provider_rejected_before_acceptance') && deliveryInfo?.providerAcceptancePending !== true) {
             await session.blockPendingMessageDelivery?.({

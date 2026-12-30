@@ -453,6 +453,7 @@ export function createSessionProviderInputConsumer<Mode, Message>(
   // is complete. Only extend rows from single-row servers or other local sources.
   let completedClaimIds: readonly string[] = [];
   const admissionTrackedSession: SessionProviderInputConsumerSession = {
+    ...(opts.session.pendingInputCustody ? { pendingInputCustody: opts.session.pendingInputCustody.bind(opts.session) } : {}),
     waitForProviderInputAdmission: (signal) => opts.session.waitForProviderInputAdmission(AbortSignal.any([
       signal, archiveAdmissionAbort.signal,
     ])),
@@ -479,9 +480,7 @@ export function createSessionProviderInputConsumer<Mode, Message>(
           if (localId) {
             for (const id of [localId, ...(result.riderLocalIds ?? [])]) {
               opts.steerClaimPass?.release(id);
-              const claim = opts.session.pendingInputCustody?.(id);
-              if (claim) claim.dispose();
-              else await opts.session.blockPendingMessageDelivery?.({
+              if (!opts.session.pendingInputCustody) await opts.session.blockPendingMessageDelivery?.({
                 localIds: [id], reason: 'runtime_disposed_before_delivery',
               });
             }
@@ -667,6 +666,13 @@ export function createSessionProviderInputConsumer<Mode, Message>(
           if (!batch) return null;
           // Keep the dequeued batch, including isolation and Pending attribution, until a
           // compatible live waiter receives it. Only the serialized wait can move this custody.
+          if (batch.providerAcceptancePending && !batch.custody) {
+            const ids = [...(batch.userMessageLocalIds ?? []), ...(batch.riderLocalIds ?? [])];
+            batch.custody = ids.map(id => opts.session.pendingInputCustody?.(id) ?? new PendingInputCustody(id, reason => {
+              if (opts.session.pendingInputCustody?.(id)) return;
+              void opts.session.blockPendingMessageDelivery?.({ localIds: [id], reason });
+            }));
+          }
           index = retainedBatches.push(batch) - 1;
           if (!providerInputAdmissionOpen) {
             await releaseRetainedClaims();
@@ -682,14 +688,7 @@ export function createSessionProviderInputConsumer<Mode, Message>(
             const lifetime = AbortSignal.any([waitOpts.abortSignal, archiveAdmissionAbort.signal]);
             lifetime.addEventListener('abort', () => owner[Symbol.dispose](), { once: true });
           }
-          const ids = [...(batch.userMessageLocalIds ?? []), ...(batch.riderLocalIds ?? [])];
-          batch.custody = ids.map(id => {
-            const claim = opts.session.pendingInputCustody?.(id) ?? new PendingInputCustody(id, reason => {
-              void opts.session.blockPendingMessageDelivery?.({ localIds: [id], reason });
-            });
-            claim.transfer(owner);
-            return claim;
-          });
+          for (const claim of batch.custody ?? []) claim.transfer(owner);
         }
         providerInputBatchReserved = reservesPendingDelivery(batch);
         return shouldSteer(batch.pendingProviderAction, batch.pendingRequestedAction)
@@ -1050,7 +1049,7 @@ async function materializePendingMessage<Mode, Message>(
       observation: { kind: 'request_failed', errorName: readErrorName(error) },
     });
     const localIds = readPendingDeliveryLocalIdsFromError(error);
-    if (localIds.length === 1 && opts.session.blockPendingMessageDelivery) {
+    if (!opts.session.pendingInputCustody && localIds.length === 1 && opts.session.blockPendingMessageDelivery) {
       await opts.session.blockPendingMessageDelivery({
         localIds,
         reason: 'unknown',

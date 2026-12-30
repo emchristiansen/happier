@@ -385,6 +385,8 @@ export class CodexBoundSteerUnavailableError extends Error {
 }
 
 type CodexAppServerPromptOptions = Readonly<{
+    /** Local attempt fence, never included in a Codex request. */
+    isCurrentAttempt?: () => boolean;
     metadata?: unknown;
     localId?: string | null;
     localIds?: readonly string[] | null;
@@ -429,6 +431,7 @@ type CodexAppServerPendingProviderPromptPhase =
     | Readonly<{ kind: 'accepted' }>;
 
 type CodexAppServerPendingProviderPrompt = CodexAppServerUndeliverablePrompt & {
+    isCurrentAttempt?: () => boolean;
     phase: CodexAppServerPendingProviderPromptPhase;
     providerAcceptanceNotified: boolean;
     appliedModelId?: string;
@@ -513,6 +516,7 @@ function buildCodexAppServerRetryDeliveryIdentityOptions(
         return undefined;
     }
     return {
+        ...(pending.isCurrentAttempt ? { isCurrentAttempt: pending.isCurrentAttempt } : {}),
         ...codexAppServerPromptLocalIdPayload(pending.localIds),
         ...(pending.userMessageSeq === null ? {} : { userMessageSeq: pending.userMessageSeq }),
     };
@@ -1590,6 +1594,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
         options?: CodexAppServerPromptOptions,
     ): CodexAppServerPendingProviderPrompt => {
         const pending: CodexAppServerPendingProviderPrompt = {
+            ...(options?.isCurrentAttempt ? { isCurrentAttempt: options.isCurrentAttempt } : {}),
             ...codexAppServerPromptLocalIdPayload(normalizeCodexAppServerPromptLocalIds(options)),
             text,
             userMessageSeq: typeof options?.userMessageSeq === 'number' ? options.userMessageSeq : null,
@@ -1615,6 +1620,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
         pending: CodexAppServerPendingProviderPrompt,
         providerTurnId: string,
     ): void => {
+        if (pending.isCurrentAttempt?.() === false) return;
         if (pending.providerAcceptanceNotified || !codexAppServerPromptHasDeliveryIdentity(pending)) return;
         pending.providerAcceptanceNotified = true;
         onPromptAcceptedByProvider?.({
@@ -1715,7 +1721,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
         prompts: readonly CodexAppServerPendingProviderPrompt[],
     ): void => {
         if (prompts.length === 0) return;
-        onPromptsEffectMayHaveOccurred?.(prompts.map((pending) => ({
+        onPromptsEffectMayHaveOccurred?.(prompts.filter(pending => pending.isCurrentAttempt?.() !== false).map((pending) => ({
             ...codexAppServerPromptLocalIdPayload(pending.localIds),
             userMessageSeq: pending.userMessageSeq,
         })));
@@ -1748,6 +1754,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
         const effectMayHaveOccurred: CodexAppServerPendingProviderPrompt[] = [];
         for (const pending of prompts) {
             pendingProviderPrompts.delete(pending);
+            if (pending.isCurrentAttempt?.() === false) continue;
             const outcome = resolveAbandonedProviderPromptOutcome(pending.phase);
             switch (outcome) {
                 case 'undeliverable':
@@ -5236,6 +5243,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
             // One native mutation carries the complete structured input and
             // exact active-turn binding. Never retry with reduced content or a
             // legacy parameter after an uncertain effect.
+            if (pendingProviderPrompt.isCurrentAttempt?.() === false) throw new CodexAppServerSteerUnavailableError();
             nativeRequestAttempted = true;
             await client.request('turn/steer', {
                 ...payload,
@@ -5560,6 +5568,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
                     };
                     let response: unknown;
                     const captureRequestIdentity = (): void => {
+                        if (pendingProviderPrompt.isCurrentAttempt?.() === false) throw new Error('Pending input attempt retired');
                         activeTurn = capturePendingTurnRequestIdentity(activeTurn);
                     };
                     try {

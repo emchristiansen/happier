@@ -100,6 +100,7 @@ export type SessionUserMessageDeliveryInfo = Readonly<{
 }>;
 
 export type BoundCodexSteerDelivery = Readonly<{
+  originalLocalId?: string;
   localId: string;
   requestedAction: Extract<PendingRequestedActionV1, { kind: 'steer_now_bound' }>;
   providerAction: 'steer';

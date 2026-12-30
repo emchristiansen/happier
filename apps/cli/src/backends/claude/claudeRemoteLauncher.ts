@@ -1,5 +1,5 @@
 import { PendingInputCustody, PendingInputOwner } from '@/agent/runtime/sessionInput/pendingInputCustody';
-import { admitPendingBatch, releasePendingBatch } from '@/agent/runtime/sessionInput/admitPendingBatch';
+import { admitPendingBatch, ownsPendingAttempts, releasePendingBatch } from '@/agent/runtime/sessionInput/admitPendingBatch';
 import { Session } from "./session";
 import type { Metadata } from '@/api/types';
 import { deriveActivitySummaryFromAgentState } from '@/api/session/deriveActivitySummaryFromAgentState';
@@ -1698,6 +1698,7 @@ export async function claudeRemoteLauncher(
                         mode: batch.mode,
                         maxUserMessageSeq: batch.maxUserMessageSeq,
                         userMessageLocalIds: batch.userMessageLocalIds,
+                        custody: batch.custody,
                         providerAcceptancePending: batch.providerAcceptancePending,
                         pendingProviderAction: batch.pendingProviderAction,
                         pendingRequestedAction: batch.pendingRequestedAction,
@@ -1785,6 +1786,7 @@ export async function claudeRemoteLauncher(
                     options?: Readonly<{ deferAmbiguousRuntimeIssue?: boolean | undefined }>,
                 ): Promise<ClaudeUnifiedTerminalRuntimeIssueSurfaceResult> =>
                     handleClaudeUnifiedTerminalRuntimeIssuePendingDeliveryBlock({
+                        session: session.client,
                         error,
                         providerUnavailableWindow: recentPrimaryProviderUnavailableForPromptDelivery,
                         setProviderUnavailableWindow: (window) => {
@@ -1858,10 +1860,11 @@ export async function claudeRemoteLauncher(
                     },
                     // Returned canonical Pending input remains server-owned. Missing or plural
                     // identity is contract-invalid and cannot authorize a local replay.
-                    returnUnconsumedMessage: ({ userMessageLocalIds }: {
+                    returnUnconsumedMessage: ({ userMessageLocalIds, custody }: {
+                        custody?: readonly PendingInputCustody[];
                         userMessageLocalIds?: readonly string[] | null;
                     }) => {
-                        if (finished) return;
+                        if (finished || !ownsPendingAttempts(session.client, userMessageLocalIds, custody)) return;
                         finishPrompt(userMessageLocalIds);
                         blockUndeliverableProviderPrompt({
                             localIds: userMessageLocalIds,
@@ -1933,7 +1936,11 @@ export async function claudeRemoteLauncher(
                                 return {
                                     message: providerMessage,
                                     mode: msg.mode,
-                                    ...(msg.providerAcceptancePending ? { canSubmit, onSubmitted: () => owner.submitted(msg.userMessageLocalIds) } : {}),
+                                    ...(msg.providerAcceptancePending ? {
+                                        custody: msg.custody,
+                                        canSubmit,
+                                        onSubmitted: () => { for (const claim of msg.custody ?? []) claim.markSubmitted(); },
+                                    } : {}),
                                     ...takeBatchDeliveryAttributionForProvider(msg),
                                 };
                             };
@@ -1955,7 +1962,7 @@ export async function claudeRemoteLauncher(
                                     // pump can consume this error without unwinding the launcher.
                                     const bridge = remoteProviderInputOutcomes ?? unifiedProviderInputOutcomes;
                                     const userMessageLocalIds = msg.userMessageLocalIds ?? [];
-                                    if (!finished && bridge && userMessageLocalIds.length) {
+                                    if (ownsPendingAttempts(session.client, userMessageLocalIds, msg.custody) && !finished && bridge && userMessageLocalIds.length) {
                                         bridge.observeRejectedBeforeEffect({
                                             userMessageLocalIds, reason: claudePromptPreparationFailureReason(error),
                                         });
@@ -2168,14 +2175,16 @@ export async function claudeRemoteLauncher(
                     onTerminalPromptInjected: async (
                         acceptedPrompt: Parameters<NonNullable<ClaudeUnifiedTerminalSessionOptions['onTerminalPromptInjected']>>[0],
                     ) => {
-                        owner.submitted(acceptedPrompt.userMessageLocalIds);
+                        if (acceptedPrompt.custody) {
+                            for (const claim of acceptedPrompt.custody) claim.markSubmitted();
+                        } else if (!session.client.pendingInputCustody) owner.submitted(acceptedPrompt.userMessageLocalIds);
                         await unifiedBinding.sessionOptions.onTerminalPromptInjected?.(acceptedPrompt);
                     },
                     onHostPromptSubmitted: (uuid: string) => {
                         session.client.recordClaudeJsonlMessageConsumed?.({ type: 'user', uuid });
                     },
                     onPromptPulled: (prompt) => {
-                        if (finished || (prompt.providerAcceptancePending && prompt.userMessageLocalIds?.some(
+                        if (finished || prompt.canSubmit?.() === false || (prompt.providerAcceptancePending && prompt.userMessageLocalIds?.some(
                             id => session.client.canDispatchPendingProviderInput?.(id, true) === false,
                         ))) {
                             finishPrompt(prompt.userMessageLocalIds);
@@ -2184,12 +2193,13 @@ export async function claudeRemoteLauncher(
                         }
                         if (!prompt.providerAcceptancePending && activeRuntimeModeKind !== 'unifiedTerminal') owner.submitted(prompt.userMessageLocalIds);
                     },
-                    onPromptAcceptedByProvider: ({ userMessageLocalIds, appliedModelId }: {
+                    onPromptAcceptedByProvider: ({ userMessageLocalIds, appliedModelId, custody }: {
+                        custody?: readonly PendingInputCustody[] | undefined;
                         maxUserMessageSeq: number | null;
                         userMessageLocalIds: readonly string[];
                         appliedModelId?: string;
                     }) => {
-                        if (finished) return;
+                        if (finished || !ownsPendingAttempts(session.client, userMessageLocalIds, custody)) return;
                         remoteProviderInputOutcomes?.observeAccepted(userMessageLocalIds, appliedModelId);
                         finishPrompt(userMessageLocalIds);
                         promptTurn.observeReachedProvider(userMessageLocalIds);
@@ -2197,7 +2207,7 @@ export async function claudeRemoteLauncher(
                         resetUnifiedParkRelaunchBudget();
                     },
                     onPromptTransportFailure: (failure: ClaudeRemoteProviderPromptTransportFailure) => {
-                        if (finished) return;
+                        if (finished || !ownsPendingAttempts(session.client, failure.userMessageLocalIds, failure.custody)) return;
                         finishPrompt(failure.userMessageLocalIds);
                         if (failure.kind === 'rejected_before_effect') {
                             remoteProviderInputOutcomes?.observeRejectedBeforeEffect({
@@ -2299,6 +2309,7 @@ export async function claudeRemoteLauncher(
                             const effectMayHaveOccurred = isClaudeUnifiedTerminalAmbiguousInjectionFailureError(error);
                             if (finished) return;
                             if (effectMayHaveOccurred) {
+                                if (!ownsPendingAttempts(session.client, error.userMessageLocalIds, error.custody)) return;
                                 finishPrompt(error.userMessageLocalIds);
                                 providerInputOutcomes.observeEffectMayHaveOccurred({
                                     userMessageLocalIds: error.userMessageLocalIds,
@@ -2335,6 +2346,7 @@ export async function claudeRemoteLauncher(
                             inFlightSteerCapabilityPublisher.publish(snapshot);
                         };
                         const sustainedPendingDeliveryBlockHandler = createClaudeUnifiedSustainedPendingDeliveryBlockHandler({
+                            session: session.client,
                             blockPendingMessageDelivery: session.client.blockPendingMessageDelivery?.bind(session.client),
                             wakePendingMaterialization: session.client.wakePendingMaterialization?.bind(session.client),
                             logPrefix: '[remote]',
@@ -2347,6 +2359,7 @@ export async function claudeRemoteLauncher(
                                 usageLimitDialogVisible = true;
                                 void sustainedPendingDeliveryBlockHandler.blockForSustainedBlocker({
                                     localIds: observation.userMessageLocalIds,
+                                    custody: observation.custody,
                                     blocker: {
                                         kind: 'provider_unavailable',
                                         source: 'readiness',
@@ -2433,12 +2446,13 @@ export async function claudeRemoteLauncher(
                             onTerminalScreenObserved: observeTerminalScreen,
                             // A3-HIGH-1 root fix: the delivered-user-message watermark persists at
                             // provider acceptance, not when the row entered volatile memory.
-                            onPromptAcceptedByProvider: ({ userMessageLocalIds, appliedModelId }: {
+                            onPromptAcceptedByProvider: ({ userMessageLocalIds, appliedModelId, custody }: {
+                                custody?: readonly PendingInputCustody[] | undefined;
                                 maxUserMessageSeq: number | null;
                                 userMessageLocalIds: readonly string[];
                                 appliedModelId?: string;
                             }) => {
-                                if (finished) return;
+                                if (finished || !ownsPendingAttempts(session.client, userMessageLocalIds, custody)) return;
                                 providerInputOutcomes.observeAccepted({ userMessageLocalIds, appliedModelId });
                                 finishPrompt(userMessageLocalIds);
                                 replaySeedRetirement.confirmProviderAccepted(userMessageLocalIds);

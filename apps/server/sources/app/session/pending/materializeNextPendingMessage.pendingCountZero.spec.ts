@@ -36,6 +36,7 @@ const tx = {
         updateMany: txSessionUpdateMany,
     },
     sessionPendingMessage: {
+        update: vi.fn(),
         findFirst: txSessionPendingMessageFindFirst,
         findMany: txSessionPendingMessageFindMany,
         count: txSessionPendingMessageCount,
@@ -216,16 +217,23 @@ describe("materializeNextPendingMessage current Pending owner", () => {
         txSessionPendingMessageFindFirst.mockResolvedValue(rows[1]);
         txSessionPendingMessageFindMany.mockImplementation(async ({ where }) =>
             where.deliveryState === "delivering"
-                ? rows.filter((row) => !where.localId?.notIn?.includes(row.localId))
+                ? rows.filter((row) => where.claimedAt.getTime() === claimedAt.getTime() && !where.localId?.notIn?.includes(row.localId))
                 : []);
         tx.sessionMessage.findMany.mockResolvedValueOnce([{ localId: "committed" }]);
+        txSessionPendingMessageUpdateMany.mockResolvedValueOnce({ count: 1 });
         const result = await materializeNextPendingMessage({
             actorUserId: "u1", sessionId: "s1", trustedPublisherFence, claimBatch: true, heldLocalIds: ["held"],
         });
         expect(result).toMatchObject({
             ok: true, didMaterialize: true, message: { localId: "first" }, riders: [{ localId: "second" }],
         });
-        expect(txSessionPendingMessageUpdateMany).not.toHaveBeenCalled();
+        if (!result.ok || !result.didMaterialize) throw new Error("expected a group");
+        expect(result.message.claimedAt.getTime()).toBeGreaterThan(claimedAt.getTime());
+        expect(result.riders?.[0]?.claimedAt).toEqual(result.message.claimedAt);
+        expect(txSessionPendingMessageUpdateMany).toHaveBeenCalledExactlyOnceWith({
+            where: expect.objectContaining({ localId: { in: ["second"] }, claimedAt }),
+            data: { claimedAt: result.message.claimedAt },
+        });
     });
 
     it("selects an urgent FIFO action without reading or validating Activity", async () => {

@@ -1,3 +1,4 @@
+import type { PendingInputCustody } from '@/agent/runtime/sessionInput/pendingInputCustody';
 import type { SessionProviderInputRejectedBeforeEffectReason } from '@/api/session/sessionClient';
 import type { EnhancedMode } from '../loop';
 import { hasClaudeQueuedUserTurns, readClaudeResultUserMessageUuids } from './resultTurnBoundary';
@@ -7,12 +8,14 @@ import { readPendingLocalId } from '@happier-dev/protocol';
 import type { PendingProviderAction } from '@/agent/runtime/modeMessageQueue';
 
 export type ClaudeRemoteProviderPromptAcceptance = Readonly<{
+    custody?: readonly PendingInputCustody[] | undefined;
     maxUserMessageSeq: number | null;
     userMessageLocalIds: readonly string[];
     appliedModelId?: string;
 }>;
 
 export type ClaudeRemoteProviderAcceptedPrompt<Mode = EnhancedMode> = Readonly<{
+    custody?: readonly PendingInputCustody[] | undefined;
     message: string;
     mode: Mode;
     maxUserMessageSeq?: number | null;
@@ -26,6 +29,7 @@ export type ClaudeRemoteProviderAcceptedPrompt<Mode = EnhancedMode> = Readonly<{
 }>;
 
 export type ClaudeRemoteProviderPromptAttribution = Readonly<{
+    custody?: readonly PendingInputCustody[] | undefined;
     maxUserMessageSeq: number | null;
     userMessageLocalIds: readonly string[];
     providerAcceptancePending: boolean;
@@ -72,6 +76,7 @@ export function readClaudeRemoteProviderPromptAcceptance(
             ? prompt.maxUserMessageSeq
             : null,
         userMessageLocalIds: localIds,
+        ...(prompt.custody ? { custody: prompt.custody } : {}),
     };
 }
 

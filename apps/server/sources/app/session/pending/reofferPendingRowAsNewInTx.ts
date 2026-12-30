@@ -9,7 +9,6 @@ import {
     reconcilePendingActivationAuthorizationForRemovedRequestInTx,
 } from "@/app/session/pending/pendingActivationAuthorization";
 import { resolvePendingTranscriptCompatibility } from "@/app/session/pending/pendingMessageTranscriptCommit";
-import { reserveNextPendingQueuePosition } from "@/app/session/pending/reserveNextPendingQueuePosition";
 import { afterTx, type Tx } from "@/storage/inTx";
 import { logger } from "@/utils/logging/log";
 
@@ -138,30 +137,29 @@ export async function reofferPendingRowAsNewInTx(
     sessionId: string,
     localId: string,
     now: Date,
-    manualIdentity?: Readonly<{ replacementLocalId: string }>,
+    mode?: Readonly<{ replacementLocalId: string }> | "transcript_collision",
+    expectedUpdatedAt?: Date,
 ) {
+    const collision = mode === "transcript_collision";
+    const manualIdentity = typeof mode === "object" ? mode : undefined;
     const existing = await tx.sessionPendingMessage.findUniqueOrThrow({
         where: { sessionId_localId: { sessionId, localId } },
     });
+    if (expectedUpdatedAt && existing.updatedAt.getTime() !== expectedUpdatedAt.getTime()) throw new Error("pending reoffer lost custody");
     if (existing.status !== "queued") throw new Error("pending reoffer requires a live row");
     if (!manualIdentity) {
         const retired = await retireConsumedPendingRowIfCommittedInTx(tx, sessionId, existing);
         if (retired) return retired;
     }
-    if (!manualIdentity && (existing.originalLocalId !== null || existing.sentAt !== null)) {
-        // sentAt also identifies copies written before originalLocalId was introduced.
-        // Retain an exhausted replay for explicit resolution without stalling later rows.
-        await tx.sessionPendingMessage.update({
-            where: { id: existing.id },
-            data: { deliveryState: "blocked", deliveryBlockedReason: "delivery_outcome_uncertain" },
-        });
-        return await applyPendingSessionStateChange({
-            tx, sessionId, pendingBlockedCountDelta: existing.deliveryState === "blocked" ? 0 : 1,
-        });
-    }
-    // Serialize position and identity allocation with enqueue and transcript writers.
-    const position = await reserveNextPendingQueuePosition(tx, sessionId);
-    let replacementLocalId = manualIdentity?.replacementLocalId ?? derivePendingSendAsNewLocalId(sessionId, localId);
+    // Serialize identity selection with enqueue and transcript writers without
+    // advancing the queue sequence. The replacement inherits this exact slot.
+    await tx.session.update({
+        where: { id: sessionId },
+        data: { pendingQueueSeq: { increment: 0 } },
+        select: { id: true },
+    });
+    let replacementLocalId = collision ? `pending-repaired-${randomUUID()}`
+        : manualIdentity?.replacementLocalId ?? derivePendingSendAsNewLocalId(sessionId, localId);
     if (!manualIdentity) {
         while (
             await tx.sessionPendingMessage.findUnique({
@@ -171,7 +169,7 @@ export async function reofferPendingRowAsNewInTx(
                 where: { sessionId_localId: { sessionId, localId: replacementLocalId } }, select: { id: true },
             })
         ) {
-            replacementLocalId = `send-as-new-${randomUUID()}`;
+            replacementLocalId = collision ? `pending-repaired-${randomUUID()}` : `send-as-new-${randomUUID()}`;
         }
     }
     // Only the transaction that retires this exact live row may publish a replacement.
@@ -188,15 +186,15 @@ export async function reofferPendingRowAsNewInTx(
             messageRole: existing.messageRole,
             content: existing.content as PrismaJson.SessionPendingMessageContent,
             requestedAction: PendingRequestedActionV1Schema.parse(existing.requestedAction),
-            originalLocalId: existing.originalLocalId ?? existing.localId,
+            originalLocalId: collision ? existing.originalLocalId : existing.localId,
             status: "queued",
             deliveryState: null,
             providerAction: null,
-            position,
+            position: existing.position,
             authorAccountId: existing.authorAccountId,
-            // The reader is told when the message was first sent; position and createdAt order it.
-            sentAt: existing.sentAt ?? existing.createdAt,
-            createdAt: now,
+            // Preserve the first send time through any number of independent losses.
+            sentAt: collision ? existing.sentAt : existing.sentAt ?? existing.createdAt,
+            createdAt: collision ? existing.createdAt : now,
             updatedAt: now,
         },
     });
@@ -229,7 +227,7 @@ function pendingReofferDelayMs(): number {
     const raw = process.env.HAPPIER_PENDING_REOFFER_DELAY_MS;
     if (raw === undefined || raw.trim() === "") return 60_000;
     const value = Number(raw);
-    return Number.isSafeInteger(value) && value >= 0 ? value : 60_000;
+    return Number.isSafeInteger(value) && value >= 60_000 ? value : 60_000;
 }
 
 /** Turnover also recovers inherited claims. Ordinary materialization never steals live custody. */
@@ -261,10 +259,15 @@ export async function reofferRecoverablePendingRowsInTx(params: Readonly<{
     const changes: Awaited<ReturnType<typeof reofferPendingRowAsNewInTx>>[] = [];
     const delayMs = pendingReofferDelayMs();
     for (const row of rows) {
+        // A runner change says nothing about the external producer. Only retire proven echoes.
+        if (row.deliveryState === "external_handoff") {
+            const retired = await retireConsumedPendingRowIfCommittedInTx(params.tx, params.sessionId, row);
+            if (retired) changes.push(retired);
+            continue;
+        }
         const reason = normalizePendingDeliveryBlockedReason(row.deliveryBlockedReason) ?? "unknown";
         const tier = row.deliveryState === "delivering" ? "immediate"
-            : row.deliveryState === "external_handoff" ? "delayed"
-                : PENDING_DELIVERY_REOFFER_TIER[reason];
+            : PENDING_DELIVERY_REOFFER_TIER[reason];
         const eligible = tier === "immediate"
             || (tier === "delayed" && params.now.getTime() - row.updatedAt.getTime() >= delayMs);
         if (!eligible) continue;
@@ -273,23 +276,26 @@ export async function reofferRecoverablePendingRowsInTx(params: Readonly<{
             changes.push(retired);
             continue;
         }
-        if (tier === "delayed" && row.deliveryState === "blocked") {
+        if (row.deliveryState === "blocked" && (tier === "delayed" || isUnwrittenPendingRelease(reason))) {
             changes.push(await releasePendingRowInTx(params.tx, params.sessionId, row.localId, row.updatedAt, true));
-        } else if (row.deliveryState !== "blocked" || (row.originalLocalId === null && row.sentAt === null)) {
+        } else {
             changes.push(await reofferPendingRowAsNewInTx(params.tx, params.sessionId, row.localId, params.now));
         }
     }
     return changes;
 }
 
-/** An unwritten input keeps its identity, action and replay allowance. */
+export function isUnwrittenPendingRelease(reason: string): boolean {
+    return reason === "runtime_disposed_before_delivery" || reason === "attempt_expired_before_write" || reason === "steering_unavailable";
+}
+
+/** An unwritten input keeps its identity, position, action and replay allowance. */
 export async function releasePendingRowInTx(tx: Tx, sessionId: string, localId: string, updatedAt: Date, blocked: boolean) {
-    // Serialize position and identity allocation with enqueue and transcript writers.
-    const position = await reserveNextPendingQueuePosition(tx, sessionId);
     const released = await tx.sessionPendingMessage.updateMany({
         where: { sessionId, localId, status: "queued", updatedAt },
         data: {
-            position, deliveryState: null, deliveryBlockedReason: null, providerAction: null, claimedAt: null,
+            deliveryState: null, deliveryBlockedReason: null, providerAction: null, claimedAt: null,
+            updatedAt: new Date(Math.max(Date.now(), updatedAt.getTime() + 1)),
         },
     });
     if (released.count !== 1) throw new Error("pending release lost custody");

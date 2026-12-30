@@ -15,6 +15,7 @@ export type ClaudeUnifiedPromptOrigin = Readonly<{
 }>;
 
 export type ClaudeUnifiedPromptBatch<Mode = unknown> = Readonly<{
+  custody?: readonly import('@/agent/runtime/sessionInput/pendingInputCustody').PendingInputCustody[];
   message: string;
   mode?: Mode | undefined;
   origin: ClaudeUnifiedPromptOrigin;
@@ -89,6 +90,7 @@ export type ClaudeUnifiedDeliveryBlocker = NonNullable<
 
 export type ClaudeUnifiedTerminalScreenObservation = Readonly<{
   screenState: ClaudeScreenState;
+  custody?: ClaudeUnifiedPromptBatch['custody'];
   userMessageLocalIds?: readonly string[] | undefined;
 }>;
 

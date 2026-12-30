@@ -423,6 +423,7 @@ export function registerMachineSessionRunnerExitedSocketEvent(params: Readonly<{
             const retired = await params.presence.retireExitedPublisher({
                 binding: { accountId: params.accountId, machineId: params.machineId, sessionId },
                 publisherIncarnationId,
+                ...(request.data.accepted ? { accepted: request.data.accepted } : {}),
             });
             if (retired.status === 'closed') {
                 await publishSessionPublisherLifecycleUpdate({

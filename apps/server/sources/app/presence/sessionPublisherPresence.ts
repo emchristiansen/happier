@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import type {
+    MachineSessionRunnerExitedRequest,
     PrimaryTurnStatusV1,
     SessionRuntimeActivityProjection,
     SessionRuntimeActivitySnapshot,
@@ -24,6 +25,7 @@ import {
 } from "@/app/session/runtimeActivity/writeProjection";
 import { db } from "@/storage/db";
 import { inTx } from "@/storage/inTx";
+import { settleExitedPublisherReceiptsInTx } from "@/app/session/pending/pendingMessageService";
 import { reofferInheritedProviderDeliveryClaims } from "@/app/session/pending/providerDeliveryClaimStaleness";
 import { applyLatestSessionTurnEndInTx, selectSessionActivityBadgeInputs } from "@/app/session/sessionWriteService";
 import { didSessionActivityBadgeContributionChange } from "@/app/activity/accountActivityBadge";
@@ -181,19 +183,8 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
     const registrationAttempts = new WeakMap<object, RegistrationAttempt>();
     const closeResults = new WeakMap<object, Promise<ClosePublisherResult>>();
     const operationLocks = new WeakMap<object, AsyncLock>();
-    // A runner names its process in its socket handshake. Each successful registration records which
-    // incarnation holds which publisher generation, so a daemon's later exit report can retire
-    // exactly that runner's fence. One entry per session registered on this server process, replaced
-    // by the session's next registration here. The record is in memory: when this process holds no
-    // entry for the incarnation (it registered elsewhere, or before a restart) the report is rejected
-    // as unmatched, and when its entry is stale (a successor registered elsewhere) the close
-    // transaction rejects it as superseded. Either way the presence timeout then applies.
+    // Persist identity with the generation. The socket only supplies handshake input.
     const incarnationsBySocket = new WeakMap<object, string>();
-    const latestIncarnationRegistrationBySession = new Map<string, Readonly<{
-        publisherIncarnationId: string;
-        binding: PublisherBinding;
-        publisherGeneration: bigint;
-    }>>();
     // The socket that most recently registered as each session's publisher on this server process,
     // until it disconnects. It is the server's own knowledge of which publishers are connected now,
     // and the presence timeout consults it before trusting the database fence (see
@@ -217,7 +208,7 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
         return await inTx(async (tx): Promise<RegisterPublisherResult> => {
             const session = await tx.session.findUnique({
                 where: { id: binding.sessionId },
-                select: { archivedAt: true, lastActiveAt: true, publisherGeneration: true, pendingPublisherIncarnationId: true },
+                select: { archivedAt: true, lastActiveAt: true, publisherGeneration: true, pendingPublisherIncarnationId: true, pendingPublisherMachineId: true },
             });
             if (!session) return { status: "rejected", reason: "not_found" };
             if (!await hasCurrentSessionScopedMachineAccessInTx({ tx, ...binding })) {
@@ -226,11 +217,6 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
             if (session.archivedAt !== null) return { status: "rejected", reason: "archived" };
             if (session.publisherGeneration >= MAX_PUBLISHER_GENERATION) {
                 return { status: "rejected", reason: "revision_overflow" };
-            }
-
-            // A new socket fence can belong to the same live runner, even after relay restart.
-            if (!incarnation || incarnation !== session.pendingPublisherIncarnationId) {
-                await reofferInheritedProviderDeliveryClaims({ tx, sessionId: binding.sessionId, now: now() });
             }
 
             const activity = await writeSessionRuntimeActivityProjectionInTx({
@@ -248,10 +234,17 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
                     archivedAt: null,
                     lastActiveAt: session.lastActiveAt,
                     publisherGeneration: session.publisherGeneration,
+                    // Serialize the ownership check with claims made under the previous fence.
+                    // An empty held list only describes the registering runner itself.
+                    ...(incarnation && incarnation === session.pendingPublisherIncarnationId
+                        && binding.machineId === session.pendingPublisherMachineId ? {} : {
+                        pendingMessages: { none: { status: "queued" as const, deliveryState: "delivering" as const } },
+                    }),
                 },
                 data: {
                     active: true,
                     pendingPublisherIncarnationId: incarnation ?? null,
+                    pendingPublisherMachineId: incarnation ? binding.machineId : null,
                     lastActiveAt: committedFence,
                     publisherGeneration,
                     publisherGenerationLastActiveAt: committedFence,
@@ -296,16 +289,6 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
                 committedFence: new Date(result.committedFence.getTime()),
                 publisherGeneration: result.publisherGeneration,
             });
-            const publisherIncarnationId = incarnationsBySocket.get(params.socket);
-            if (publisherIncarnationId) {
-                latestIncarnationRegistrationBySession.set(params.binding.sessionId, {
-                    publisherIncarnationId,
-                    binding: { ...params.binding },
-                    publisherGeneration: result.publisherGeneration,
-                });
-            } else {
-                latestIncarnationRegistrationBySession.delete(params.binding.sessionId);
-            }
             wakeRegistrationWaiters(params.socket);
         }
         return result;
@@ -353,6 +336,7 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
     const closeBinding = async (params: Readonly<{
         binding: PublisherBinding;
         authority: PublisherCloseAuthority;
+        accepted?: MachineSessionRunnerExitedRequest["accepted"];
         /** Ends the session's latest turn with this mutation id; `null` ends no turn. */
         latestTurnEnd: Readonly<{ mutationId: string }> | null;
         /**
@@ -398,10 +382,20 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
         ) {
             return { status: "superseded" };
         }
+        const recoverStoppedRunner = async () => {
+            // Only a machine-confirmed exit or explicit stop proves the producer is gone.
+            // A disconnected socket, presence timeout or replacement registration does not.
+            if (params.authority.kind !== "heartbeat") {
+                if (params.accepted?.length) {
+                    await settleExitedPublisherReceiptsInTx(tx, params.binding, params.accepted);
+                }
+                await reofferInheritedProviderDeliveryClaims({ tx, sessionId: params.binding.sessionId, now: now() });
+            }
+        };
         if (!session.active) {
             if (
                 params.authority.kind !== "legacy-heartbeat"
-                && session.publisherGenerationLastActiveAt !== null
+                && (session.publisherGenerationLastActiveAt !== null || params.authority.kind === "generation")
             ) {
                 const terminalized = await tx.session.updateMany({
                     where: {
@@ -410,12 +404,13 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
                         archivedAt: session.archivedAt,
                         lastActiveAt: session.lastActiveAt,
                         publisherGeneration: params.authority.publisherGeneration,
-                        publisherGenerationLastActiveAt: session.lastActiveAt,
+                        publisherGenerationLastActiveAt: session.publisherGenerationLastActiveAt,
                     },
                     data: { publisherGenerationLastActiveAt: null },
                 });
                 if (terminalized.count === 0) return { status: "superseded" };
             }
+            await recoverStoppedRunner();
             return { status: "already_inactive" };
         }
         const updated = await tx.session.updateMany({
@@ -436,6 +431,7 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
             data: { active: false, publisherGenerationLastActiveAt: null },
         });
         if (updated.count === 0) return { status: "superseded" };
+        await recoverStoppedRunner();
         const turnResult = params.latestTurnEnd
             ? await applyLatestSessionTurnEndInTx({
                 tx,
@@ -549,20 +545,23 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
     const retireExitedPublisher = async (params: Readonly<{
         binding: PublisherBinding;
         publisherIncarnationId: string;
+        accepted?: MachineSessionRunnerExitedRequest["accepted"];
     }>): Promise<RetireExitedPublisherResult> => {
-        const registration = latestIncarnationRegistrationBySession.get(params.binding.sessionId);
-        if (!registration || registration.publisherIncarnationId !== params.publisherIncarnationId) {
-            return { status: "rejected", reason: "unmatched" };
-        }
-        if (
-            registration.binding.accountId !== params.binding.accountId
-            || registration.binding.machineId !== params.binding.machineId
-        ) {
+        // Read from the writer. closeBinding revalidates machine access and fences the
+        // transaction by this generation even if another relay registers a successor.
+        const registration = await inTx(tx => tx.session.findUnique({
+            where: { id: params.binding.sessionId },
+            select: { pendingPublisherIncarnationId: true, pendingPublisherMachineId: true, publisherGeneration: true },
+        }));
+        if (!registration?.pendingPublisherIncarnationId) return { status: "rejected", reason: "unmatched" };
+        if (registration.pendingPublisherIncarnationId !== params.publisherIncarnationId) return { status: "superseded" };
+        if (registration.pendingPublisherMachineId !== params.binding.machineId) {
             return { status: "rejected", reason: "machine_control_unavailable" };
         }
         return await closeBinding({
-            binding: registration.binding,
+            binding: params.binding,
             authority: { kind: "generation", publisherGeneration: registration.publisherGeneration },
+            accepted: params.accepted,
             latestTurnEnd: null,
             wakeWaitingActivation: true,
         });

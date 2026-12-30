@@ -70,7 +70,7 @@ import {
 } from '@/agent/runtime/sessionInput/pendingQueueDrainPolicy';
 import { connectionState } from '@/api/offline/serverConnectionErrors';
 import type { ApiSessionClient, SessionProviderInputRejectedBeforeEffectReason } from '@/api/session/sessionClient';
-import type { BoundCodexSteerDelivery, PendingInputSteerNowAdmission, SessionUserMessageDeliveryInfo } from '@/api/session/sessionClientPort';
+import type { SessionClientPort, BoundCodexSteerDelivery, PendingInputSteerNowAdmission, SessionUserMessageDeliveryInfo } from '@/api/session/sessionClientPort';
 import type { SessionRuntimeControls } from '@/rpc/handlers/sessionControls';
 import { createCurrentSessionTranscriptPort } from '@/api/session/createCurrentSessionTranscriptPort';
 import {
@@ -355,15 +355,32 @@ type CodexPendingBoundSteerAttempt = Readonly<{
 }>;
 
 export function createCodexPendingInputBoundSteerHandler(opts: Readonly<{
+    pendingInputCustody?: SessionClientPort['pendingInputCustody'];
     turnBindings: Map<string, CodexPendingExactSteerTurnBinding>;
+    getDispatchSignal?: () => AbortSignal;
     getRuntime: () => CodexPendingExactSteerTurnBinding['runtime'] | null;
     isAdmissionOpen: () => boolean;
     steer: (message: UserMessage, info: SessionUserMessageDeliveryInfo, attempt: CodexPendingBoundSteerAttempt) => Promise<void>;
     refuse: (localId: string, seq: number | null) => Promise<void>;
 }>): (message: UserMessage, delivery: BoundCodexSteerDelivery) => Promise<void> {
     return async (message, delivery) => {
-        const binding = opts.turnBindings.get(delivery.localId);
-        const isCurrentBinding = (): boolean => binding !== undefined
+        const claim = opts.pendingInputCustody?.(delivery.localId);
+        const current = () => !opts.pendingInputCustody || (!!claim && !claim.outcome && opts.pendingInputCustody(delivery.localId) === claim);
+        let binding = opts.turnBindings.get(delivery.localId);
+        // Only relay-confirmed replays may establish a new binding. Ordinary stale
+        // commands retain the original turn constraint, regardless of ID spelling.
+        if (!binding && delivery.originalLocalId && delivery.originalLocalId !== delivery.localId
+            && message.localId === delivery.localId && delivery.isCurrentRegistration() && opts.isAdmissionOpen()) {
+            const runtime = opts.getRuntime();
+            const dispatchSignal = opts.getDispatchSignal?.() ?? new AbortController().signal;
+            const turnId = await runtime?.getActiveSteerableTurnId();
+            if (current() && runtime && turnId && !dispatchSignal.aborted && runtime === opts.getRuntime() && opts.isAdmissionOpen()
+                && delivery.isCurrentRegistration() && !opts.turnBindings.has(delivery.localId)) {
+                binding = { runtime, turnId, bindingId: delivery.requestedAction.bindingId, dispatchSignal };
+                opts.turnBindings.set(delivery.localId, binding);
+            }
+        }
+        const isCurrentBinding = (): boolean => current() && binding !== undefined
             && !binding.dispatchSignal.aborted
             && binding.bindingId === delivery.requestedAction.bindingId
             && message.localId === delivery.localId
@@ -373,6 +390,7 @@ export function createCodexPendingInputBoundSteerHandler(opts: Readonly<{
         if (!binding || !isCurrentBinding()
             || await binding.runtime.getActiveSteerableTurnId() !== binding.turnId
             || !isCurrentBinding()) {
+            if (!current()) return;
             await opts.refuse(delivery.localId, delivery.seq);
             if (binding && binding.bindingId === delivery.requestedAction.bindingId
                 && opts.turnBindings.get(delivery.localId) === binding) {
@@ -608,9 +626,13 @@ export async function runCodex(opts: {
     };
     const providerPromptIdentityOption = (
         localIds: readonly string[],
-    ): { localId?: string; localIds?: readonly string[] } => {
+        custody?: readonly import('@/agent/runtime/sessionInput/pendingInputCustody').PendingInputCustody[],
+    ): { isCurrentAttempt?: () => boolean; localId?: string; localIds?: readonly string[] } => {
         if (localIds.length === 1) {
-            return { localId: localIds[0] };
+            const claim = custody?.find(candidate => candidate.localId === localIds[0]);
+            return { localId: localIds[0], ...(useCodexAppServer && claim?.canonical ? {
+                isCurrentAttempt: () => session.pendingInputCustody?.(claim.localId) === claim,
+            } : {}) };
         }
         return localIds.length > 1 ? { localIds } : {};
     };
@@ -1245,6 +1267,12 @@ export async function runCodex(opts: {
 
     const handleUserMessage = async (message: UserMessage, info?: SessionUserMessageDeliveryInfo, boundSteer?: CodexPendingBoundSteerAttempt): Promise<void> => {
         const userMessageSeq = info?.seq ?? null;
+        const custody = info?.providerAcceptancePending && message.localId ? session.pendingInputCustody?.(message.localId) : undefined;
+        const admit = () => admitPendingBatch(session, {
+            userMessageLocalIds: message.localId ? [message.localId] : [],
+            providerAcceptancePending: info?.providerAcceptancePending,
+            custody: custody ? [custody] : [],
+        });
         // Resolve permission mode (accept all modes, will be mapped in switch statement)
         const activeTurnPermissionModeBeforeMessage = currentPermissionMode ?? initialPermissionMode;
         const activeTurnPermissionModeUpdatedAtBeforeMessage = currentPermissionModeUpdatedAt;
@@ -1307,6 +1335,7 @@ export async function runCodex(opts: {
             await (async () => {
                 try {
                     await runtime.cancel();
+                    if (!admit()) return;
                     pushMessageToQueueWithSpecialCommands({
                         queue: messageQueue,
                         message: text,
@@ -1326,6 +1355,7 @@ export async function runCodex(opts: {
                         errorName: error instanceof Error ? error.name : typeof error,
                         errorMessage: error instanceof Error ? error.message : formatErrorForUi(error),
                     });
+                    if (!admit()) return;
                     await blockProviderPromptDeliveryBeforeAcceptance({
                         localIds,
                         reason: 'provider_rejected_before_acceptance',
@@ -1353,7 +1383,6 @@ export async function runCodex(opts: {
                 };
                 const exactSteerLocalId = boundSteer ? message.localId ?? undefined : undefined;
                 const exactSteerBinding = boundSteer?.binding;
-                const custody = message.localId ? session.pendingInputCustody?.(message.localId) : undefined;
                 let attempted = false;
                 try {
                     const inputConsumer = providerInputConsumer;
@@ -1399,11 +1428,9 @@ export async function runCodex(opts: {
                         ? () => liveSteerReplaySeedRetirement.confirmProviderAccepted(localIds)
                         : null;
                     await dispatchProviderInputOrThrow(async () => {
-                        if (!admitPendingBatch(session, {
-                            userMessageLocalIds: localIds, providerAcceptancePending: info?.providerAcceptancePending,
-                        })) return;
+                        if (!admit()) return;
                         const steerOptions = {
-                            ...providerPromptIdentityOption(localIds),
+                            ...providerPromptIdentityOption(localIds, custody ? [custody] : []),
                             metadata: providerPromptMetadata,
                             userMessageSeq,
                             ...(useCodexAcp
@@ -1435,6 +1462,7 @@ export async function runCodex(opts: {
                             permissionModeUpdatedAt: activeTurnPermissionModeUpdatedAtBeforeMessage,
                         });
                     }
+                    if (!admit()) return;
                     if (boundSteer) {
                         const beforeEffect = error instanceof CodexBoundSteerUnavailableError && error.providerEffect === 'none';
                         await blockProviderPromptDeliveryBeforeAcceptance({
@@ -1508,7 +1536,9 @@ export async function runCodex(opts: {
     };
     session.onUserMessage(handleUserMessage, {
         onBoundCodexSteer: createCodexPendingInputBoundSteerHandler({
+            pendingInputCustody: session.pendingInputCustody?.bind(session),
             turnBindings: pendingExactSteerTurnIdByLocalId,
+            getDispatchSignal: () => boundSteerDispatchAbortController.signal,
             getRuntime: () => codexAppServerRuntime && getCodexRemoteRuntime() === codexAppServerRuntime ? codexAppServerRuntime : null,
             isAdmissionOpen: () => !providerInputAdmissionClosed && providerInputConsumer !== null && !abortController.signal.aborted,
             steer: handleUserMessage,
@@ -2946,6 +2976,7 @@ export async function runCodex(opts: {
                         providerAction: message.pendingProviderAction,
                     });
                     if (isConditionalSteer && !canUseInFlightSteerForQueuedMessage) {
+                        if (!admitPendingBatch(session, message)) continue;
                         await blockProviderPromptDeliveryBeforeAcceptance({
                             localIds, reason: 'steering_unavailable',
                             userMessageSeq: message.maxUserMessageSeq ?? null, providerEffect: 'none',
@@ -2961,9 +2992,9 @@ export async function runCodex(opts: {
                             await dispatchProviderInputOrThrow(async () => {
                                 if (!admitPendingBatch(session, message)) throw retiredPendingInput;
                                 didAttemptProviderSend = true;
-                        owner.submitted(message.userMessageLocalIds);
+                        for (const claim of message.custody ?? []) claim.markSubmitted();
                                 await codexRuntime.steerPrompt(providerDispatch.text, {
-                                    ...providerPromptIdentityOption(localIds),
+                                    ...providerPromptIdentityOption(localIds, message.custody),
                                     metadata: providerDispatch.metadata,
                                     userMessageSeq: message.maxUserMessageSeq ?? null,
                                 });
@@ -2981,6 +3012,7 @@ export async function runCodex(opts: {
                                 throw error;
                             }
                             if (isConditionalSteer) {
+                                if (!admitPendingBatch(session, message)) continue;
                                 await blockProviderPromptDeliveryBeforeAcceptance({
                                     localIds, reason: 'steering_unavailable',
                                     userMessageSeq: message.maxUserMessageSeq ?? null, providerEffect: 'none',
@@ -3130,7 +3162,7 @@ export async function runCodex(opts: {
                             logger.debug('[CodexACP] compactContext begin');
                         }
                         if (!admitPendingBatch(session, message)) continue;
-                        owner.submitted(message.userMessageLocalIds);
+                        for (const claim of message.custody ?? []) claim.markSubmitted();
                         didAttemptProviderSend = true;
                         await codexRuntime.compactContext(specialCommand.originalMessage ?? message.message.trim());
                         if (shouldLogAcpDebug) {
@@ -3181,7 +3213,7 @@ export async function runCodex(opts: {
                         ? sessionModelState.currentModelId
                         : message.mode.model ?? null;
                     const promptOptions = {
-                        ...providerPromptIdentityOption(localIds),
+                        ...providerPromptIdentityOption(localIds, message.custody),
                         metadata: providerDispatch.metadata,
                         userMessageSeq: message.maxUserMessageSeq ?? null,
                         appliedModelId: appliedModelIdForPrompt,
@@ -3199,7 +3231,7 @@ export async function runCodex(opts: {
                     await dispatchProviderInputOrThrow(async () => {
                         if (!admitPendingBatch(session, message)) throw retiredPendingInput;
                         didAttemptProviderSend = true;
-                        owner.submitted(message.userMessageLocalIds);
+                        for (const claim of message.custody ?? []) claim.markSubmitted();
                         if (useCodexAcp) {
                             if (codexRuntime.sendPromptWithMeta) {
                                 await codexRuntime.sendPromptWithMeta({
@@ -3272,13 +3304,13 @@ export async function runCodex(opts: {
                     const startResponse = await dispatchProviderInputOrThrow(async () => {
                         if (!admitPendingBatch(session, message)) throw retiredPendingInput;
                         didAttemptProviderSend = true;
-                        owner.submitted(message.userMessageLocalIds);
+                        for (const claim of message.custody ?? []) claim.markSubmitted();
                         return await mcpClient.startSession(startConfig, { signal: abortController.signal });
                     });
                     const startError = extractCodexToolErrorText(startResponse);
                     if (startError) {
                         forwardCodexErrorToUi(startError);
-                        await blockProviderPromptDeliveryBeforeAcceptance({ localIds, userMessageSeq: providerDeliveryUserMessageSeq, reason: 'delivery_outcome_uncertain' });
+                        if (admitPendingBatch(session, message)) await blockProviderPromptDeliveryBeforeAcceptance({ localIds, userMessageSeq: providerDeliveryUserMessageSeq, reason: 'delivery_outcome_uncertain' });
                         mcpClient.clearSession();
                         wasCreated = false;
                         continue;
@@ -3293,14 +3325,14 @@ export async function runCodex(opts: {
                     const response = await dispatchProviderInputOrThrow(async () => {
                         if (!admitPendingBatch(session, message)) throw retiredPendingInput;
                         didAttemptProviderSend = true;
-                        owner.submitted(message.userMessageLocalIds);
+                        for (const claim of message.custody ?? []) claim.markSubmitted();
                         return await mcpClient.continueSession(providerPromptText, { signal: abortController.signal });
                     });
                     logger.debug('[Codex] continueSession response:', response);
                     const continueError = extractCodexToolErrorText(response);
                     if (continueError) {
                         forwardCodexErrorToUi(continueError);
-                        await blockProviderPromptDeliveryBeforeAcceptance({ localIds, userMessageSeq: providerDeliveryUserMessageSeq, reason: 'delivery_outcome_uncertain' });
+                        if (admitPendingBatch(session, message)) await blockProviderPromptDeliveryBeforeAcceptance({ localIds, userMessageSeq: providerDeliveryUserMessageSeq, reason: 'delivery_outcome_uncertain' });
                         mcpClient.clearSession();
                         wasCreated = false;
                         continue;
@@ -3327,7 +3359,7 @@ export async function runCodex(opts: {
                 }
             } catch (error) {
                 if (error === retiredPendingInput) continue;
-                if (shouldBlockProviderDeliveryOnTurnFailure) {
+                if (shouldBlockProviderDeliveryOnTurnFailure && admitPendingBatch(session, message)) {
                     await blockProviderPromptDeliveryBeforeAcceptance({
                         localIds: providerDeliveryLocalIds,
                         userMessageSeq: providerDeliveryUserMessageSeq,
