@@ -1294,6 +1294,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
     let currentCollaborationMode: NonNullable<ReturnType<typeof resolveCodexAppServerCollaborationModeSelection>>['payload'] | null = null;
     let currentModelId: string | null = null;
     let currentReasoningEffort: string | null = null;
+    let observedReasoningEffort: string | null = null;
     let currentServiceTier: string | null = null;
     let hasServiceTierOverride = false;
     let pendingTurnStartSeqInclusive: number | null = null;
@@ -2019,6 +2020,9 @@ export function createCodexAppServerRuntime(params: Readonly<{
         void publishThreadId(true);
     };
 
+    const resolveCurrentReasoningEffort = (): string | null =>
+        currentReasoningEffort ?? currentCollaborationMode?.settings.reasoning_effort ?? observedReasoningEffort;
+
     const publishSessionControls = async (
         client: DisposableCodexAppServerClient,
         shouldPublish?: () => boolean,
@@ -2031,7 +2035,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
             authMethod: environmentAuth.method,
             currentModeId,
             currentModelId,
-            currentReasoningEffort,
+            currentReasoningEffort: resolveCurrentReasoningEffort(),
             currentServiceTier,
             shouldPublish,
         }).catch(() => undefined);
@@ -4565,6 +4569,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
         const activeProviderTurn = pendingTurn;
         threadId = nextThreadId;
         currentModelId = readModelId(startOrLoadResponse) ?? currentModelId;
+        observedReasoningEffort = trimStringValue(readRecord(startOrLoadResponse)?.reasoningEffort);
         const serviceTierFromResponse = readServiceTier(startOrLoadResponse);
         // Codex app-server may omit `serviceTier` from thread/start responses even when an explicit
         // override was sent. Do not clear an explicit override based on a missing/empty response.
@@ -5252,6 +5257,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
             currentCollaborationMode = null;
             currentModelId = null;
             currentReasoningEffort = null;
+            observedReasoningEffort = null;
             currentServiceTier = null;
             permissionSupport = 'unknown';
             managedScalarFallback = false;
@@ -5275,7 +5281,6 @@ export function createCodexAppServerRuntime(params: Readonly<{
                 modesResponse,
                 modeId: nextModeId,
                 currentModelId,
-                currentReasoningEffort,
             });
             if (!selection) {
                 selection = resolveCodexAppServerCollaborationModeSelection({
@@ -5283,7 +5288,6 @@ export function createCodexAppServerRuntime(params: Readonly<{
                     modelsResponse: await client.request('model/list', {}),
                     modeId: nextModeId,
                     currentModelId,
-                    currentReasoningEffort,
                 });
             }
             if (!selection) {
@@ -5298,7 +5302,9 @@ export function createCodexAppServerRuntime(params: Readonly<{
             publishInFlightSteerAvailabilityIfChanged();
         },
         setSessionModel: async (model: string) => {
-            currentModelId = trimSessionId(model);
+            const nextModelId = trimSessionId(model);
+            if (nextModelId !== currentModelId) observedReasoningEffort = null;
+            currentModelId = nextModelId;
             const controlsProjectionGeneration = ++sessionControlsProjectionGeneration;
             const client = await ensureClient();
             // Apply model changes per-turn via `turn/start` (we always pass `model` there).
@@ -5404,9 +5410,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
                             settings: {
                                 ...currentCollaborationMode.settings,
                                 model: currentModelId ?? currentCollaborationMode.settings.model,
-                                reasoning_effort:
-                                    currentReasoningEffort
-                                    ?? currentCollaborationMode.settings.reasoning_effort,
+                                reasoning_effort: resolveCurrentReasoningEffort(),
                             },
                         }
                         : null;
