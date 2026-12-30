@@ -25,6 +25,10 @@ export async function getSessionParticipantUserIds(params: {
         return [];
     }
 
+    return participantIds(session);
+}
+
+export function participantIds(session: { accountId: string; shares: { sharedWithUserId: string }[] }): string[] {
     const ids = new Set<string>();
     ids.add(session.accountId);
     for (const share of session.shares) {

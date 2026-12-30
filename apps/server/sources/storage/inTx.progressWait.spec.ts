@@ -136,7 +136,7 @@ describe("inTx waits for the SQLite write connection by progress, not by a clock
             return await fn({} as any);
         });
 
-        const waiting = inTx(async () => "eventually");
+        const waiting = inTx(async () => "eventually", { sessionId: "s", requestKind: "pending-claim" });
         clockMs += WRITE_CONNECTION_SLOW_WAIT_THRESHOLD_MS;
         await vi.advanceTimersByTimeAsync(WRITE_CONNECTION_SLOW_WAIT_THRESHOLD_MS);
 
@@ -157,10 +157,14 @@ describe("inTx waits for the SQLite write connection by progress, not by a clock
         expect(logged.waiterCallSite).toEqual(expect.stringContaining("inTx.progressWait.spec.ts"));
 
         writeConnectionActivity.settled(holder);
+        clockMs += 37;
         grant();
         await expect(waiting).resolves.toBe("eventually");
         await vi.advanceTimersByTimeAsync(WRITE_CONNECTION_SLOW_WAIT_THRESHOLD_MS);
-        expect(warnMock).toHaveBeenCalledTimes(1);
+        expect(warnMock).toHaveBeenLastCalledWith(expect.objectContaining({
+            event: "sqlite-write-connection-acquired", sessionId: "s", requestKind: "pending-claim",
+            waitedMs: WRITE_CONNECTION_SLOW_WAIT_THRESHOLD_MS + 37,
+        }), expect.any(String));
     });
 });
 
