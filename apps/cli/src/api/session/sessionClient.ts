@@ -651,6 +651,7 @@ const SESSION_CLIENT_TOOL_CALL_CACHE_MAX_ENTRIES = 1_000;
 // alone cannot invalidate the claim of a producer that can still accept the input.
 const PENDING_REOFFER_DELAY_MS = 60_000;
 const MAX_PENDING_OUTCOME_WRITES = 4;
+// Eric requires at least 60 s even for overrides. A shorter watchdog could re-offer input before a slow provider answers.
 const PENDING_CUSTODY_OUTCOME_TIMEOUT_MS = 120_000;
 // Keep equal to apps/server/sources/app/session/pending/pendingMessageService.ts
 // UNCERTAIN_DELIVERY_TOMBSTONE_REASONS: both retain identity for exact late acceptance.
@@ -4674,24 +4675,34 @@ export class ApiSessionClient extends EventEmitter {
             && !this.runtimeTerminationStarted && !this.closeStarted && !this.closed;
     }
 
-    private async handOffPendingInput(localId: string | null, deliver: () => unknown): Promise<void> {
-        if (localId && !this.canDispatchPendingProviderInput(localId)) return;
+    private async handOffPendingInput(localId: string | null, deliver: () => unknown): Promise<boolean> {
+        if (localId && !this.canDispatchPendingProviderInput(localId)) return false;
         const claim = localId ? this.canonicalPendingDeliveryByLocalId.get(localId) : undefined;
         try {
             await deliver();
+            return true;
         } catch (error) {
             if (!localId || !claim) throw error;
-            // A callback may fail after the consumer already took custody or settled.
-            if (this.canonicalPendingDeliveryByLocalId.get(localId) !== claim
-                || !this.canDispatchPendingProviderInput(localId)) return;
-            claim.custody.dispose();
+            // Never release a successor attempt or undo a recorded provider outcome.
+            if (this.pendingInputCustody(localId) === claim.custody && this.canDispatchPendingProviderInput(localId)) {
+                if (claim.custody.submitted || claim.providerAction !== 'send') {
+                    claim.custody.dispose();
+                } else {
+                    // Keep the unsubmitted send in the relay's delivering prefix. Releasing
+                    // only this row to queued would let the relay rejoin its riders first.
+                    claim.custody.settle('runtime_disposed_before_delivery');
+                    this.clearAgentQueueDeliveryAttempt(localId);
+                    this.clearCanonicalPendingDeliveryLocalState(localId);
+                }
+            }
+            return false;
         }
     }
 
     private async deliverPendingQueueMessage(
         message: PendingQueueMaterializedMessage | null | undefined,
         opts: Readonly<{ providerAcceptancePending: boolean }>,
-    ): Promise<boolean> {
+    ): Promise<boolean | 'handoff_failed'> {
         const claimedUserMessage = this.readPendingQueueUserMessage(message);
         if (!claimedUserMessage) return false;
         // A message claimed late says so, once, on every delivery path (batch, alone, steer).
@@ -4717,7 +4728,7 @@ export class ApiSessionClient extends EventEmitter {
                 return true;
             }
             const requestedAction = message.requestedAction;
-            await this.handOffPendingInput(localId, () => boundHandler(userMessage, {
+            const delivered = await this.handOffPendingInput(localId, () => boundHandler(userMessage, {
                 localId,
                 requestedAction,
                 ...(message.originalLocalId ? { originalLocalId: message.originalLocalId } : {}),
@@ -4728,7 +4739,7 @@ export class ApiSessionClient extends EventEmitter {
                     && !this.closed && !this.runtimeTerminationStarted
                     && this.canonicalPendingDeliveryByLocalId.get(localId)?.requestedAction === message.requestedAction,
             }));
-            return true;
+            return delivered || 'handoff_failed';
         }
         if (localId) {
             if (this.hasAgentQueueDeliveredLocalId(localId)) {
@@ -4745,7 +4756,8 @@ export class ApiSessionClient extends EventEmitter {
         };
         if (this.pendingMessageRegistration) {
             const { ordinary } = this.pendingMessageRegistration;
-            await this.handOffPendingInput(opts.providerAcceptancePending ? localId : null, () => ordinary(userMessage, deliveryInfo));
+            const delivered = await this.handOffPendingInput(opts.providerAcceptancePending ? localId : null, () => ordinary(userMessage, deliveryInfo));
+            if (!delivered) return 'handoff_failed';
         } else {
             this.pendingMessages.push({ message: userMessage, deliveryInfo, custody: localId ? this.pendingInputCustody(localId) : undefined });
         }
@@ -5361,6 +5373,7 @@ export class ApiSessionClient extends EventEmitter {
         requestedAction: PendingRequestedActionV1;
         firstInputSignal?: AbortSignal;
     }): Promise<void> {
+        const producerGeneration = this.providerInputOutcomeProducerGeneration;
         const body = buildPendingSessionUserMessageBody({
             mode: this.sessionEncryptionMode,
             ctx: { encryptionKey: this.encryptionKey, encryptionVariant: this.encryptionVariant },
@@ -5381,7 +5394,7 @@ export class ApiSessionClient extends EventEmitter {
         // existing immediacy while leaving the row durable if the runtime cannot accept it yet.
         if (!await this.reconcileCanonicalPendingDeliveriesBeforeMaterialization()) return;
         params.firstInputSignal?.throwIfAborted();
-        const materialization = await this.runMaterializeNextPendingMessageInner();
+        const materialization = await this.runMaterializeNextPendingMessageInner(producerGeneration);
         if (materialization.result.type === 'retryable_transport') {
             // The durable row is now present, but startup/reconnect may have raced the
             // negotiated contract or session socket. Reuse the canonical wake path so it
@@ -7902,7 +7915,8 @@ export class ApiSessionClient extends EventEmitter {
      * acceptance rows are claimed without a transcript commit, delivered directly to the runtime,
      * and resolved into the transcript only when the provider proves custody.
      */
-    private async runMaterializeNextPendingMessageInner(opts: {
+    private async runMaterializeNextPendingMessageInner(producerGeneration: number, opts: {
+        claimBatch?: boolean;
         custodyOwner?: MaterializeNextPendingOptions['custodyOwner'];
         requestedLocalId?: string;
         expectedPendingVersion?: number;
@@ -7959,7 +7973,9 @@ export class ApiSessionClient extends EventEmitter {
             && !this.closed
             && !this.runtimeTerminationStarted
         );
-        if (!isServerContractCurrent()) {
+        const isClaimCurrent = () => producerGeneration === this.providerInputOutcomeProducerGeneration
+            && isServerContractCurrent();
+        if (!isClaimCurrent()) {
             return { didMaterialize: false, result: { type: 'retryable_transport' } };
         }
         if (serverContract.mode === 'auth_failed') {
@@ -8024,6 +8040,7 @@ export class ApiSessionClient extends EventEmitter {
                     requireAuth: true,
                     requireOnline: false,
                     request: async () => materializeNextPendingQueueV2Message({
+                        claimBatch: opts.claimBatch,
                         token: this.token,
                         sessionId: this.sessionId,
                         requestedLocalId: opts.requestedLocalId,
@@ -8054,7 +8071,7 @@ export class ApiSessionClient extends EventEmitter {
                     }),
                 });
             } catch (error) {
-                if (!isServerContractCurrent()) {
+                if (!isClaimCurrent()) {
                     return { didMaterialize: false, result: { type: 'retryable_transport' } };
                 }
                 if (isAuthenticationError(error)) {
@@ -8102,11 +8119,24 @@ export class ApiSessionClient extends EventEmitter {
             }
             // Success closes only the recovery observation owned by this request. A later
             // refusal/reclaim must retain its state and deadline, even on the same contract.
-            if (isServerContractCurrent() && this.pendingPublisherRecovery === recoveryBeforeRequest) {
+            if (isClaimCurrent() && this.pendingPublisherRecovery === recoveryBeforeRequest) {
                 this.setPendingPublisherRecovery({ state: 'current' });
             }
         }
-        if (!isServerContractCurrent()) {
+        // The relay rejoins delivering rows absent from heldLocalIds under their original
+        // IDs. Wake the next owner without transferring custody or minting replacements.
+        const rejoinUnhandedClaims = () => {
+            if (this.closed || this.runtimeTerminationStarted) return;
+            this.clearPendingReofferTimer();
+            this.pendingReofferDue = true;
+            this.publishPendingEligibilityWake();
+        };
+        // The released relay already committed this row. It cannot rejoin a claim.
+        // Deliver through the current registration while retaining the exact socket fence.
+        const released = serverContract.pendingInput === 'released_server_v0_2_1';
+        const canHandoff = released && materializeResult.didWrite ? isServerContractCurrent : isClaimCurrent;
+        if (!canHandoff()) {
+            if (materializeResult.didMaterialize && !materializeResult.didWrite) rejoinUnhandedClaims();
             return {
                 didMaterialize: false,
                 result: {
@@ -8168,6 +8198,32 @@ export class ApiSessionClient extends EventEmitter {
             );
         }
 
+        const group = materializeResult.riders ?? [];
+        const riderLocalIds: string[] = [];
+        try {
+            const first = await this.handoffPendingClaim(materializeResult, opts, canHandoff, released, producerGeneration);
+            if (!materializeResult.riders || first.result.type !== 'materialized') return first;
+            for (const message of group) {
+                if (!isClaimCurrent() || !this.pendingMessageRegistration) break;
+                const rider = await this.handoffPendingClaim({
+                    didMaterialize: true, didWrite: false, localId: message.localId, message,
+                }, opts, isClaimCurrent, false, producerGeneration);
+                if (rider.result.type !== 'materialized') break;
+                riderLocalIds.push(rider.result.localId);
+            }
+            return { didMaterialize: true, result: { ...first.result, riderLocalIds } };
+        } finally {
+            if (riderLocalIds.length < group.length) rejoinUnhandedClaims();
+        }
+    }
+
+    private async handoffPendingClaim(
+        materializeResult: PendingQueueMaterializeNextResult,
+        opts: Pick<MaterializeNextPendingOptions, 'onDiagnosticPhase' | 'custodyOwner'>,
+        isClaimCurrent: () => boolean,
+        released: boolean,
+        producerGeneration: number,
+    ): Promise<{ didMaterialize: boolean; result: MaterializeNextPendingResult }> {
         const materializedLocalId = materializeResult.message?.localId ?? materializeResult.localId ?? null;
         const materializedMessage = materializeResult.message && !materializeResult.message.localId && materializedLocalId
             ? { ...materializeResult.message, localId: materializedLocalId }
@@ -8251,7 +8307,7 @@ export class ApiSessionClient extends EventEmitter {
                 {
                     custody,
                     state: unresolvedProviderDeliveryState,
-                    producerGeneration: this.providerInputOutcomeProducerGeneration,
+                    producerGeneration,
                     ...(materializedMessage.requestedAction
                         ? { requestedAction: materializedMessage.requestedAction }
                         : {}),
@@ -8313,14 +8369,15 @@ export class ApiSessionClient extends EventEmitter {
 
         const isProviderDeliveryHandoff =
             unresolvedProviderDeliveryState?.unresolved === true;
-        if (!isServerContractCurrent()) {
+        reportPendingMaterializationDiagnosticPhase(opts.onDiagnosticPhase, 'materialize.provider_handoff');
+        if (!isClaimCurrent()) {
             if (isProviderDeliveryHandoff && materializedLocalId) {
-                await this.blockPendingMessageDelivery({ localIds: [materializedLocalId], reason: 'runtime_disposed_before_delivery' });
+                this.clearCanonicalPendingDeliveryLocalState(materializedLocalId);
             }
             return {
                 didMaterialize: false,
                 result: {
-                    type: serverContract.pendingInput === 'released_server_v0_2_1'
+                    type: released
                         ? 'no_pending'
                         : 'retryable_transport',
                 },
@@ -8329,10 +8386,12 @@ export class ApiSessionClient extends EventEmitter {
         if (materializedLocalId) {
             this.pendingQueueMaterializedLocalIds.add(materializedLocalId);
         }
-        reportPendingMaterializationDiagnosticPhase(opts.onDiagnosticPhase, 'materialize.provider_handoff');
         const deliveredMaterializedMessage = await this.deliverPendingQueueMessage(materializedMessage, {
             providerAcceptancePending: isProviderDeliveryHandoff,
         });
+        if (deliveredMaterializedMessage === 'handoff_failed') {
+            return { didMaterialize: false, result: { type: 'retryable_transport' } };
+        }
         if (shouldClearResolvedCanonicalDelivery && materializedMessage?.localId) {
             this.clearCanonicalPendingDeliveryLocalState(materializedMessage.localId);
         }
@@ -8412,6 +8471,7 @@ export class ApiSessionClient extends EventEmitter {
     }
 
     async materializeNextPendingMessageSafely(opts: MaterializeNextPendingOptions = {}): Promise<MaterializeNextPendingResult> {
+        const producerGeneration = this.providerInputOutcomeProducerGeneration;
         if (this.pendingDiscoveryArchived) return { type: 'no_pending' };
         if (opts.requestedLocalId !== undefined && readPendingLocalId(opts.requestedLocalId) === null) {
             return { type: 'no_pending' };
@@ -8473,11 +8533,14 @@ export class ApiSessionClient extends EventEmitter {
         if (opts.requestedLocalId === undefined && !this.hasPendingMaterializationWork()) {
             return { type: 'no_pending' };
         }
-        opts.expectedPendingVersion ??= this.pendingQueueState.pendingVersion;
+        // The server selects and conditionally claims the current eligible row in one transaction.
+        // Treat our snapshot as a hint so tail appends cannot invalidate that selection.
+        // Preserve a version precondition only when the caller explicitly supplied one.
 
-        const inner = await this.runMaterializeNextPendingMessageInner({
+        const inner = await this.runMaterializeNextPendingMessageInner(producerGeneration, {
             custodyOwner: opts.custodyOwner,
             requestedLocalId: opts.requestedLocalId,
+            claimBatch: opts.claimBatch,
             expectedPendingVersion: opts.expectedPendingVersion,
             expectedRuntimeActivityRevision: opts.expectedRuntimeActivityRevision,
             pendingQueueDeliveryTiming: opts.pendingQueueDeliveryTiming,
@@ -8508,6 +8571,7 @@ export class ApiSessionClient extends EventEmitter {
     }
 
     async popPendingMessage(): Promise<boolean> {
+        const producerGeneration = this.providerInputOutcomeProducerGeneration;
         if (this.pendingDiscoveryArchived) return false;
         if (!await this.reconcileCanonicalPendingDeliveriesBeforeMaterialization()) {
             return false;
@@ -8525,7 +8589,7 @@ export class ApiSessionClient extends EventEmitter {
         if (!this.hasPendingMaterializationWork()) {
             return false;
         }
-        const inner = await this.runMaterializeNextPendingMessageInner({
+        const inner = await this.runMaterializeNextPendingMessageInner(producerGeneration, {
             foregroundState: this.resolvePendingForegroundState(),
         });
         if (inner.result.type === 'auth_failure') {

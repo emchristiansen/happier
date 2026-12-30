@@ -434,7 +434,7 @@ describe('ApiSessionClient session socket setup retry', () => {
 
     // The second pass uses the adopted version; the matching broadcast never arrives.
     await vi.waitFor(() => expect(materializeNextMock).toHaveBeenCalledTimes(2), { timeout: 5_000 });
-    expect(materializeNextMock.mock.calls[1]?.[0]).toMatchObject({ expectedPendingVersion: 2 });
+    expect(materializeNextMock.mock.calls[1]?.[0]).toMatchObject({ knownPendingVersion: 2 });
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(materializeNextMock).toHaveBeenCalledTimes(2);
 

@@ -205,6 +205,7 @@ export interface ClientToServerEvents {
   }) => void
   'session-end': (data: { sid: string, time: number }, cb?: (answer: SessionEndAckResponse) => void) => void,
   'pending-materialize-next': (data: {
+    claimBatch?: boolean;
     sid: string;
     pendingVersion?: number;
     expectedPendingVersion?: number;
@@ -215,6 +216,7 @@ export interface ClientToServerEvents {
   }, cb?: (answer: {
     ok: boolean;
     didMaterialize?: boolean;
+    riders?: readonly unknown[];
 	    didWrite?: boolean;
 	    pendingCount?: number;
 	    pendingBlockedCount?: number;
