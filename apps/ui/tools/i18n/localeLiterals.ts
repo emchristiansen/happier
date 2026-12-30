@@ -164,10 +164,16 @@ export function applyTranslations(
         }
         edits.push({ start: literal.start, end: literal.end, text: escapeForSite(literal.raw, literal.delim, replacement) });
     }
-    // Right-to-left so earlier offsets stay valid as the string grows or shrinks.
-    edits.sort((left, right) => right.start - left.start);
-    let output = source;
-    for (const edit of edits) output = output.slice(0, edit.start) + edit.text + output.slice(edit.end);
+    // Keep offsets relative to the original source and copy each unchanged span once.
+    edits.sort((left, right) => left.start - right.start);
+    const parts: string[] = [];
+    let cursor = 0;
+    for (const edit of edits) {
+        parts.push(source.slice(cursor, edit.start), edit.text);
+        cursor = edit.end;
+    }
+    parts.push(source.slice(cursor));
+    const output = parts.join('');
     return { output, applied: edits.length, untouched };
 }
 

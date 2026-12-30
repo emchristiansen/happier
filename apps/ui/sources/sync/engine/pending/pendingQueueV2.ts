@@ -1565,6 +1565,7 @@ async function fetchAndApplyPendingMessagesV2Owned(
     try {
     const sessionEncryption = refreshToken.sessionEncryptionAtCapture;
 
+    const response = await request(`/v2/sessions/${sessionId}/pending?includeDiscarded=1`, { method: 'GET', cache: 'no-store' });
     // This refresh may apply only while it is BOTH the latest registered refresh and unsuperseded by
     // a local write.
     const isRefreshTokenAuthoritative = (): boolean =>
@@ -1583,14 +1584,6 @@ async function fetchAndApplyPendingMessagesV2Owned(
         }
         return isScopeCurrent && isRefreshTokenAuthoritative();
     };
-    let response: Response;
-    try {
-        response = await request(`/v2/sessions/${sessionId}/pending?includeDiscarded=1`, { method: 'GET', cache: 'no-store' });
-    } catch (error) {
-        // A retired owner can reject an in-flight read before it returns a response.
-        if (!await isRefreshScopeCurrent()) return;
-        throw error;
-    }
     if (!await isRefreshScopeCurrent()) return;
     if (!response.ok) {
         throwAuthenticationResponseErrorIfNeeded(response.status);
