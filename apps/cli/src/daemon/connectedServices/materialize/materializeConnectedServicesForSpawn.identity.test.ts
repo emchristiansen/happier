@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -137,6 +137,29 @@ describe('materializeConnectedServicesForSpawn materialization identity', () => 
     await expect(readFile(join(result!.env.PI_CODING_AGENT_DIR, 'auth.json'), 'utf8')).resolves.toContain('sk-ant-test');
   });
 
+  it('retires empty staging after failed validation without touching the account home', async () => {
+    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-validation-'));
+    const activeServerDir = join(baseDir, 'server');
+    const record = buildConnectedServiceCredentialRecord({
+      now: 10, serviceId: 'openai-codex', profileId: 'work', kind: 'oauth', expiresAt: null,
+      oauth: { accessToken: 'access', refreshToken: 'refresh', idToken: 'id',
+        scope: null, tokenType: null, providerAccountId: 'acct', providerEmail: null },
+    });
+    await expect(materializeConnectedServicesForSpawn({
+      nativeSourceAuthority: 'caller_env',
+      agentId: 'codex',
+      materializationKey: 'validation',
+      activeServerDir,
+      baseDir,
+      recordsByServiceId: new Map([['openai-codex', record]]),
+      processEnv: { HOME: baseDir },
+      validatePromotedMaterialization: () => { throw new Error('rejected'); },
+    })).rejects.toThrow('rejected');
+    await expect(readdir(join(baseDir, '.attempts'))).resolves.toEqual([]);
+    const account = resolveConnectedServiceHomeDir({ activeServerDir, serviceId: 'openai-codex', profileId: 'work', agentId: 'codex' });
+    await expect(stat(join(account, 'codex-home'))).resolves.toBeDefined();
+  });
+
   it('reuses the account home across Codex sessions and never releases durable state with session cleanup', async () => {
     const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-codex-identity-'));
     const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-codex-identity-'));
@@ -217,6 +240,7 @@ describe('materializeConnectedServicesForSpawn materialization identity', () => 
     expect(second!.env.CODEX_HOME).toBe(first!.env.CODEX_HOME);
     expect(first!.materializationRoot).toBe(accountRoot);
     expect(second!.materializationRoot).toBe(accountRoot);
+    await expect(readdir(join(baseDir, '.attempts'))).resolves.toEqual([]);
     expect(first!.env[HAPPIER_CONNECTED_SERVICE_TARGET_MATERIALIZED_ROOT_ENV_KEY]).toBe(
       accountRoot,
     );
