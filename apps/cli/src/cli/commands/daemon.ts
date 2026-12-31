@@ -1,3 +1,4 @@
+import { handleDaemonList } from './daemonList';
 import chalk from 'chalk';
 import { dirname } from 'node:path';
 
@@ -6,7 +7,6 @@ import { createServerUrlComparableKey, type RestartSessionRunnerResultV1 } from 
 import {
   checkIfDaemonRunningAndCleanupStaleState,
   inspectDaemonRunningStateAndCleanupStaleState,
-  listDaemonSessions,
   requestDaemonSessionRunnerRestart,
   requestDaemonSessionPendingQueueWake,
   DaemonSessionPendingQueueWakeError,
@@ -195,16 +195,7 @@ export async function handleDaemonCliCommand(context: CommandContext): Promise<v
   }
 
   if (daemonSubcommand === 'list') {
-    const sessions = await listDaemonSessions();
-
-    if (sessions.length === 0) {
-      console.log(
-        'This daemon has no tracked active sessions. Use `happier session list --active` to list active sessions on the relay.',
-      );
-    } else {
-      console.log('Active sessions:');
-      await writeJsonStdout(sessions, { pretty: true });
-    }
+    await handleDaemonList();
     return;
   }
 

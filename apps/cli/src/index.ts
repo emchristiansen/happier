@@ -6,7 +6,6 @@
  * Simple argument parsing without any CLI framework dependencies
  */
 
-import { dispatchCli } from '@/cli/dispatch';
 import { readCliProcessArgs, parseCliArgs } from '@/cli/parseArgs';
 import { initToolTraceIfEnabled } from '@/agent/tools/trace/toolTrace';
 import axios from 'axios';
@@ -56,6 +55,12 @@ async function main() {
     env: process.env,
     publicReleaseRing: configuration.publicReleaseRing,
   });
+  // Only the exact polling command needs no registry, provider or prefix routing.
+  if (normalizedArgv.length === 2 && normalizedArgv[0] === 'daemon' && normalizedArgv[1] === 'list') {
+    const { handleDaemonList } = await import('@/cli/commands/daemonList');
+    return handleDaemonList();
+  }
+  const { dispatchCli } = await import('@/cli/dispatch');
   const { args, terminalRuntime } = parseCliArgs(normalizedArgv);
   await dispatchCli({ args, terminalRuntime, rawArgv: process.argv });
 }
