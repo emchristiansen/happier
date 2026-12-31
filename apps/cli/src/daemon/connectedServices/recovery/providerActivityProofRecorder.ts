@@ -4,7 +4,7 @@ import { listMatchingRuntimeAuthRecoveryIntents } from '../runtimeAuth/matchRunt
 import { buildRuntimeAuthRecoveryKey } from '../runtimeAuth/recoveryKey/runtimeAuthRecoveryKey';
 import type { RuntimeAuthRecoveryIntent } from '../runtimeAuth/RuntimeAuthRecoveryScheduler';
 import type { ProviderOutcomeProofKind } from './providerOutcomeProof';
-import type { TrackedSessionTurnLifecycleResult } from '../../sessions/applyTrackedSessionTurnLifecycle';
+import type { TrackedSessionTurnLifecycleResult } from '../connectedServiceTurnLifecycleContract';
 
 /**
  * Whether the activity was proven to belong to the session's current exact turn. Only the exact

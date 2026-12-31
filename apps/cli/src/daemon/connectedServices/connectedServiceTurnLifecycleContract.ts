@@ -1,13 +1,7 @@
-import { ConnectedServiceIdSchema, PendingRequestedActionV1Schema } from '@happier-dev/protocol';
+import { ConnectedServiceIdSchema, lazySchema, PendingRequestedActionV1Schema } from '@happier-dev/protocol';
 import { z } from 'zod';
 import { resolveAgentIdFromSessionMetadata, resolveVendorResumeIdFromSessionMetadata } from '@happier-dev/agents';
 import { getRunnerPublisherIncarnationId, nextNativeProviderObservationSequence } from '@/api/session/publisherIncarnation';
-
-import {
-  TrackedSessionTurnLifecycleResultSchema,
-  type TrackedSessionTurnLifecycleResult,
-} from '../sessions/applyTrackedSessionTurnLifecycle';
-import { lazySchema } from '@happier-dev/protocol';
 
 export const RUNNER_BOUNDARY_SOURCE_HEADER = 'x-happier-runner-boundary-source';
 export type RunnerBoundarySource = 'acp' | 'runner';
@@ -84,6 +78,22 @@ export const ConnectedServiceTurnLifecycleRequestBodySchema = lazySchema(() => z
 
 export type ConnectedServiceTurnLifecycleRequestBody =
   z.infer<typeof ConnectedServiceTurnLifecycleRequestBodySchema>;
+
+export const TrackedSessionTurnLifecycleResultSchema = lazySchema(() => z.object({
+  status: z.enum([
+    'recorded',
+    'ignored_missing_exact_turn',
+    'ignored_session_not_found',
+    'ignored_session_ambiguous',
+    'ignored_turn_mismatch',
+    'ignored_missing_prompt_completion',
+    'ignored_marker_not_updated',
+  ]),
+  activeTurnId: z.string().nullable(),
+}).strict());
+
+export type TrackedSessionTurnLifecycleResult =
+  z.infer<typeof TrackedSessionTurnLifecycleResultSchema>;
 
 export const ConnectedServiceTurnLifecycleResultSchema =
   lazySchema(() => z.discriminatedUnion('status', [

@@ -115,9 +115,10 @@ const buildConfig = {
   }],
 };
 
-export async function buildBunBinary({ assets = [] } = {}) {
+export async function buildBunBinary({ assets = [], splitting = false } = {}) {
   const result = await Bun.build({
     ...buildConfig,
+    splitting,
     compile: { ...buildConfig.compile, assets },
   });
   if (!result.success) {
@@ -126,4 +127,5 @@ export async function buildBunBinary({ assets = [] } = {}) {
   }
 }
 
-if (import.meta.main) await buildBunBinary();
+// Keep lazy CLI commands in separate embedded chunks so Bun can skip parsing them.
+if (import.meta.main) await buildBunBinary({ splitting: true });

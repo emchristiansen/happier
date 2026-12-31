@@ -2,29 +2,11 @@ import type { StopReason } from '@agentclientprotocol/sdk';
 import { hasBuiltInAcpConfig } from '@happier-dev/agents';
 import { logger } from '@/ui/logger';
 import { resolveTrackedSessionCatalogAgentId } from './resolveTrackedSessionCatalogAgentId';
-import type { RunnerBoundarySource } from '../connectedServices/connectedServiceTurnLifecycleContract';
+import type { RunnerBoundarySource, TrackedSessionTurnLifecycleResult } from '../connectedServices/connectedServiceTurnLifecycleContract';
 import type { TrackedSession } from '../types';
 import { updateSessionMarkerActiveTurn } from '../sessionRegistry';
-import { z } from 'zod';
-import { lazySchema } from '@happier-dev/protocol';
 
 type TurnLifecycleEvent = 'prompt_or_steer' | 'task_started' | 'assistant_message_end' | 'turn_cancelled' | 'acp_prompt_completed' | 'acp_turn_settled';
-
-export const TrackedSessionTurnLifecycleResultSchema = lazySchema(() => z.object({
-  status: z.enum([
-    'recorded',
-    'ignored_missing_exact_turn',
-    'ignored_session_not_found',
-    'ignored_session_ambiguous',
-    'ignored_turn_mismatch',
-    'ignored_missing_prompt_completion',
-    'ignored_marker_not_updated',
-  ]),
-  activeTurnId: z.string().nullable(),
-}).strict());
-
-export type TrackedSessionTurnLifecycleResult =
-  z.infer<typeof TrackedSessionTurnLifecycleResultSchema>;
 
 export async function applyTrackedSessionTurnLifecycle(input: Readonly<{
   trackedSessions: Iterable<TrackedSession>;
