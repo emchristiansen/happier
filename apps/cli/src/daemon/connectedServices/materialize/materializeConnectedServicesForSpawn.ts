@@ -1,7 +1,8 @@
 import { notifyProviderAccountSettingsMaterialized } from '@/daemon/lifecycle/providerAccountSettingsMaterializations';
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, rename } from 'node:fs/promises';
+import { lstat, mkdir, rmdir } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import type {
   AccountSettings,
@@ -121,6 +122,25 @@ function retireMaterializedHome(
       if (currentRoot.dev !== expectedRoot.dev || currentRoot.ino !== expectedRoot.ino) return;
     }
     await deleteConnectedServiceHomeCredentials({ rootDir, agentId, kind });
+    if (kind === 'materialized_attempt') {
+      // Promotion consumes staging by rename. Durable homes bypass promotion and
+      // leave an empty UUID directory. Never recursively remove retained state.
+      const maxRetries = 2;
+      for (let retry = 0; ; retry++) {
+        try {
+          await rmdir(rootDir);
+          return;
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          if (code === 'ENOENT' || code === 'ENOTEMPTY' || code === 'EEXIST') return;
+          if (retry === maxRetries) {
+            logger.warn('Could not remove empty connected-service staging directory', { path: rootDir, code });
+            return;
+          }
+          await delay(10);
+        }
+      }
+    }
   };
   // A late callback belongs to its promoted directory, not a successor using the same key.
   return retryableRelease(() => expectedRoot ? runSerializedPromotion(rootDir, revoke) : revoke());
