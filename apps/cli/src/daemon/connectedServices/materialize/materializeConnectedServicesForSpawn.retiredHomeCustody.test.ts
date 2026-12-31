@@ -168,9 +168,11 @@ describe('retired connected-service home credential custody', () => {
     expect((await fs.readdir(dirname(home))).filter((name) => name.includes('.previous-') || name.includes('.rejected-'))).toEqual([]);
     expect(await readSuccessor(home)).toEqual(liveBefore);
     const attempts = join(params.baseDir, '.attempts');
-    for (const attempt of await exists(attempts) ? await fs.readdir(attempts) : []) {
-      expect(await exists(join(attempts, attempt, 'codex-home', 'auth.json'))).toBe(false);
-    }
+    const retained = await fs.readdir(attempts);
+    expect(retained).toHaveLength(1);
+    const stagedHome = join(attempts, retained[0]!, 'codex-home');
+    expect(await exists(stagedHome)).toBe(true);
+    expect(await exists(join(stagedHome, 'auth.json'))).toBe(false);
 
     await materializeConnectedServicesForSpawn(params);
     await reconstructedScheduler(params.baseDir).reconcileMaterializedHomes();

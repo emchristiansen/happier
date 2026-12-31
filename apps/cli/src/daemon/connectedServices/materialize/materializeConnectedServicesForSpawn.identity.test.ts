@@ -1,13 +1,19 @@
-import { mkdir, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rmdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { buildConnectedServiceCredentialRecord } from '@happier-dev/protocol';
 
+import { logger } from '@/ui/logger';
 import { materializeConnectedServicesForSpawn } from './materializeConnectedServicesForSpawn';
 import { HAPPIER_CONNECTED_SERVICE_TARGET_MATERIALIZED_ROOT_ENV_KEY } from '../connectedServiceChildEnvironment';
 import { resolveConnectedServiceHomeDir } from '../homes/resolveConnectedServiceHomeDir';
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs/promises')>();
+  return { ...fs, rmdir: vi.fn(fs.rmdir) };
+});
 
 describe('materializeConnectedServicesForSpawn materialization identity', () => {
   it('adopts only the resumed rollout on an isolated account-change without copying unrelated account state', async () => {
@@ -137,6 +143,70 @@ describe('materializeConnectedServicesForSpawn materialization identity', () => 
     await expect(readFile(join(result!.env.PI_CODING_AGENT_DIR, 'auth.json'), 'utf8')).resolves.toContain('sk-ant-test');
   });
 
+  it('logs persistent staging removal errors without failing a durable spawn', async () => {
+    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-validation-'));
+    const activeServerDir = join(baseDir, 'server');
+    const record = buildConnectedServiceCredentialRecord({
+      now: 10, serviceId: 'openai-codex', profileId: 'work', kind: 'oauth', expiresAt: null,
+      oauth: { accessToken: 'access', refreshToken: 'refresh', idToken: 'id',
+        scope: null, tokenType: null, providerAccountId: 'acct', providerEmail: null },
+    });
+    const attempts = join(baseDir, '.attempts');
+    const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+    let removalAttempts = 0;
+    // Simulate a busy directory only at the staging filesystem boundary.
+    vi.mocked(rmdir).mockImplementation(async (path) => {
+      if (dirname(String(path)) !== attempts) return fs.rmdir(path);
+      removalAttempts++;
+      throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+    });
+    try {
+      const result = await materializeConnectedServicesForSpawn({
+        nativeSourceAuthority: 'caller_env',
+        agentId: 'codex',
+        materializationKey: 'validation',
+        activeServerDir,
+        baseDir,
+        recordsByServiceId: new Map([['openai-codex', record]]),
+        processEnv: { HOME: baseDir },
+      });
+      const account = resolveConnectedServiceHomeDir({ activeServerDir, serviceId: 'openai-codex', profileId: 'work', agentId: 'codex' });
+      expect(result?.env.CODEX_HOME).toBe(join(account, 'codex-home'));
+      expect(removalAttempts).toBeGreaterThan(1);
+      const [attempt] = await readdir(attempts);
+      logger.flushSync();
+      const diagnostic = await readFile(logger.getLogPath(), 'utf8');
+      const warning = diagnostic.split('\n').find(line => line.includes('EBUSY') && line.includes(attempts));
+      expect(warning).toContain(join(attempts, attempt!));
+    } finally {
+      vi.mocked(rmdir).mockReset();
+      await rm(baseDir, { recursive: true, force: true });
+    }
+  });
+
+  it('retires empty staging after failed validation without touching the account home', async () => {
+    const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-validation-'));
+    const activeServerDir = join(baseDir, 'server');
+    const record = buildConnectedServiceCredentialRecord({
+      now: 10, serviceId: 'openai-codex', profileId: 'work', kind: 'oauth', expiresAt: null,
+      oauth: { accessToken: 'access', refreshToken: 'refresh', idToken: 'id',
+        scope: null, tokenType: null, providerAccountId: 'acct', providerEmail: null },
+    });
+    await expect(materializeConnectedServicesForSpawn({
+      nativeSourceAuthority: 'caller_env',
+      agentId: 'codex',
+      materializationKey: 'validation',
+      activeServerDir,
+      baseDir,
+      recordsByServiceId: new Map([['openai-codex', record]]),
+      processEnv: { HOME: baseDir },
+      validatePromotedMaterialization: () => { throw new Error('rejected'); },
+    })).rejects.toThrow('rejected');
+    await expect(readdir(join(baseDir, '.attempts'))).resolves.toEqual([]);
+    const account = resolveConnectedServiceHomeDir({ activeServerDir, serviceId: 'openai-codex', profileId: 'work', agentId: 'codex' });
+    await expect(stat(join(account, 'codex-home'))).resolves.toBeDefined();
+  });
+
   it('reuses the account home across Codex sessions and never releases durable state with session cleanup', async () => {
     const baseDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-codex-identity-'));
     const activeServerDir = await mkdtemp(join(tmpdir(), 'happier-connected-services-server-codex-identity-'));
@@ -217,6 +287,7 @@ describe('materializeConnectedServicesForSpawn materialization identity', () => 
     expect(second!.env.CODEX_HOME).toBe(first!.env.CODEX_HOME);
     expect(first!.materializationRoot).toBe(accountRoot);
     expect(second!.materializationRoot).toBe(accountRoot);
+    await expect(readdir(join(baseDir, '.attempts'))).resolves.toEqual([]);
     expect(first!.env[HAPPIER_CONNECTED_SERVICE_TARGET_MATERIALIZED_ROOT_ENV_KEY]).toBe(
       accountRoot,
     );
