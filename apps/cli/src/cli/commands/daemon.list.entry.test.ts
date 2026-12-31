@@ -11,7 +11,7 @@ import { projectPath } from '@/projectPath';
 import { withTempDir } from '@/testkit/fs/tempDir';
 import { CANONICAL_DAEMON_STATE_BASENAME } from '@/daemon/ownership/daemonOwnershipPaths';
 
-async function list(home: string, extraArgs: string[]) {
+async function list(home: string, extraArgs: string[], debug = '') {
   // Observe module loads without replacing the registry or any of its commands.
   const marker = join(home, extraArgs.length ? 'regular' : 'plain');
   const observer = `
@@ -29,7 +29,7 @@ async function list(home: string, extraArgs: string[]) {
       cwd: projectPath(), encoding: 'buffer', timeout: 60_000,
       env: {
         ...process.env, HAPPIER_HOME_DIR: home, HAPPIER_DAEMON_LIFECYCLE_SCOPE_ID: 'list-test',
-        HAPPIER_CLI_UPDATE_CHECK: '0', HAPPIER_CLI_RUNTIME_DISABLE: '1', DEBUG: '',
+        HAPPIER_CLI_UPDATE_CHECK: '0', HAPPIER_CLI_RUNTIME_DISABLE: '1', DEBUG: debug,
       },
     }, (error, stdout, stderr) => {
       const code = error ? error.code : 0;
@@ -78,3 +78,12 @@ it('lists fresh sessions without loading the command registry and preserves regu
     }
   });
 }, 180_000);
+
+it('preserves the full dispatch stack when DEBUG is enabled and the daemon is down', async () => {
+  await withTempDir('daemon-list-', async (home) => {
+    const regular = await list(home, ['--'], '1');
+    expect(regular.code).toBe(1);
+    expect(regular.stderr.toString()).toContain('dispatchCli');
+    expect(await list(home, [], '1')).toEqual(regular);
+  });
+}, 120_000);
