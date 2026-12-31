@@ -58,6 +58,7 @@ import {
 } from '@/session/agentTransition/sessionContinuationInspection';
 import { buildReplaySeededSpawnRecipe } from '@/session/replay/buildReplaySeededSpawnRecipe';
 import { resolveReplaySourceContextAuthority } from '@/session/replay/resolveReplaySourceContextAuthority';
+import { recoverInitialSessionTitle } from '@/session/services/setSessionTitle';
 import { readReplaySeededCreationFailure } from '@/session/replay/replaySeededCreationFailure';
 import {
   createSpawnedSession,
@@ -165,6 +166,7 @@ import { buildTrackedSessionHandoffMachineCall } from '@/session/handoff/tracked
 import { callMachineRpc } from '@/session/transport/rpc/machineRpc';
 import {
   normalizeSpawnSessionDirectory,
+  SpawnInitialTitleSchema,
   SpawnSessionExecutionAuthorizationSchema,
 } from '@/rpc/handlers/spawnSessionOptionsContract';
 import {
@@ -526,6 +528,7 @@ export function registerMachineRpcHandlers(params: Readonly<{
       };
     }
     const agentId = args.backendTarget.agentId;
+    const { initialTitle, ...attachSpawnOptions } = args.baseSpawnOptions;
 
     const credentials = await readCredentials().catch(() => null);
     if (!credentials) {
@@ -576,7 +579,10 @@ export function registerMachineRpcHandlers(params: Readonly<{
           errorMessage: 'Existing Session was created from a different source recipe',
         };
       }
-      return { type: 'success', sessionId };
+      if (initialTitle) {
+        await recoverInitialSessionTitle({ credentials, session: child, title: initialTitle });
+      }
+      return { type: 'success', sessionId, ...(initialTitle ? { initialTitleAccepted: true } : {}) };
     };
 
     // The caller-owned nonce is the existing creation identity. Resolve it
@@ -657,15 +663,14 @@ export function registerMachineRpcHandlers(params: Readonly<{
     // `existingSessionId`, so it — not this ingress — owns the fresh materialization identity
     // a connected-service binding needs on a brand-new row. Hand it the bindings this spawn
     // actually carries so it can make that decision.
-    const connectedServices = ConnectedServiceBindingsV1Schema.safeParse(
-      args.baseSpawnOptions.connectedServices,
-    );
+    const connectedServices = ConnectedServiceBindingsV1Schema.safeParse(attachSpawnOptions.connectedServices);
 
     try {
       const created = await createSpawnedSession({
         credentials,
         directory: args.directory,
         backendTarget: args.backendTarget,
+        title: initialTitle,
         ...(connectedServices.success ? { connectedServices: connectedServices.data } : {}),
         ...(args.spawnNonce ? { spawnNonce: args.spawnNonce } : {}),
         // The public RPC already parsed this input. Keep it host-private below
@@ -683,7 +688,7 @@ export function registerMachineRpcHandlers(params: Readonly<{
         },
         directTransport: {
           spawn: async (request) => await spawnSession({
-            ...args.baseSpawnOptions,
+            ...attachSpawnOptions,
             existingSessionId: request.existingSessionId,
             ...(request.connectedServiceMaterializationIdentityV1
               ? { connectedServiceMaterializationIdentityV1: request.connectedServiceMaterializationIdentityV1 }
@@ -692,7 +697,11 @@ export function registerMachineRpcHandlers(params: Readonly<{
           } satisfies SpawnSessionOptions),
         },
       });
-      return { type: 'success', sessionId: created.sessionId };
+      return {
+        type: 'success',
+        sessionId: created.sessionId,
+        ...(initialTitle ? { initialTitleAccepted: true } : {}),
+      };
     } catch (error) {
       if (isAuthenticationError(error)) throw error;
       const failure = readReplaySeededCreationFailure(error);
@@ -727,6 +736,7 @@ export function registerMachineRpcHandlers(params: Readonly<{
       directory,
       spawnNonce,
       pendingFirstInput,
+      initialTitle,
       sessionId,
       machineId,
       approvedNewDirectoryCreation,
@@ -826,6 +836,7 @@ export function registerMachineRpcHandlers(params: Readonly<{
       ? environmentVariables as Record<string, string>
       : undefined;
     const normalizedResume = typeof resume === 'string' ? resume : undefined;
+    const parsedInitialTitle = initialTitle === undefined ? undefined : SpawnInitialTitleSchema.safeParse(initialTitle);
     const normalizedPendingFirstInput = (() => {
       const parsed = PendingFirstInputV1Schema.safeParse(pendingFirstInput);
       return parsed.success ? parsed.data : undefined;
@@ -938,6 +949,7 @@ export function registerMachineRpcHandlers(params: Readonly<{
       directory: spawnDirectory,
       spawnNonce: normalizedSpawnNonce,
       pendingFirstInput: normalizedPendingFirstInput,
+      initialTitle: parsedInitialTitle?.success ? parsedInitialTitle.data : undefined,
       machineId,
       backendTarget: normalizedBackendTarget,
       environmentVariables: normalizedEnvironmentVariables,
@@ -1131,7 +1143,6 @@ export function registerMachineRpcHandlers(params: Readonly<{
     });
     if (settled.type === 'success') {
       logger.debug(`[API MACHINE] Spawned session ${settled.sessionId}`);
-      return { type: 'success' as const, sessionId: settled.sessionId };
     }
     return settled;
   });

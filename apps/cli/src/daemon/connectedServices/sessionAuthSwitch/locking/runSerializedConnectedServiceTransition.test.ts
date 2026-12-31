@@ -22,11 +22,11 @@ describe('runSerializedConnectedServiceTransition', () => {
   it('does not let a legacy boolean skip the session transition lock', async () => {
     const calls: string[] = [];
     const core: ConnectedServiceSessionAuthSwitchCore = {
+      clearSession() {},
       async run({ execute }) {
         calls.push('lock');
         return await execute();
       },
-      clearSession() {},
     };
     const input = {
       core,
@@ -44,11 +44,11 @@ describe('runSerializedConnectedServiceTransition', () => {
   it('allows only explicit test-only mode to bypass the session transition lock', async () => {
     const calls: string[] = [];
     const core: ConnectedServiceSessionAuthSwitchCore = {
+      clearSession() {},
       async run() {
         calls.push('lock');
         throw new Error('test-only mode should bypass the core lock');
       },
-      clearSession() {},
     };
     const input = {
       core,
@@ -69,11 +69,11 @@ describe('runSerializedConnectedServiceTransition', () => {
   it('rejects fabricated production group lease bypass data', async () => {
     const calls: string[] = [];
     const core: ConnectedServiceSessionAuthSwitchCore = {
+      clearSession() {},
       async run({ execute }) {
         calls.push('lock');
         return await execute();
       },
-      clearSession() {},
     };
     const input = {
       core,

@@ -48,6 +48,11 @@ type ActiveSessionLockOwner = Readonly<{
 
 const activeSessionLockOwners = new AsyncLocalStorage<ReadonlyArray<ActiveSessionLockOwner>>();
 
+/** Distribution runs independently of the session operation that triggered credential rotation. */
+export function runOutsideActiveSessionAuthSwitchLocks<T>(operation: () => T): T {
+  return activeSessionLockOwners.exit(operation);
+}
+
 export class ConnectedServiceSessionAuthSwitchLockRegistry {
   private readonly locksBySessionId = new Map<string, SessionLock>();
 
@@ -179,12 +184,12 @@ export class ConnectedServiceSessionAuthSwitchLockRegistry {
 }
 
 export type ConnectedServiceSessionAuthSwitchCore = Readonly<{
+  clearSession(sessionId: string): void;
   run<T>(params: Readonly<{
     sessionId: string;
     reason: ConnectedServiceSessionAuthSwitchReason;
     execute: () => Promise<T>;
   }>): Promise<T>;
-  clearSession(sessionId: string): void;
 }>;
 
 export function createConnectedServiceSessionAuthSwitchCore(params?: Readonly<{
@@ -192,6 +197,7 @@ export function createConnectedServiceSessionAuthSwitchCore(params?: Readonly<{
 }>): ConnectedServiceSessionAuthSwitchCore {
   const locks = params?.locks ?? new ConnectedServiceSessionAuthSwitchLockRegistry();
   return {
+    clearSession: (sessionId) => locks.clearSession(sessionId),
     async run<T>(input: Readonly<{
       sessionId: string;
       reason: ConnectedServiceSessionAuthSwitchReason;
@@ -199,9 +205,6 @@ export function createConnectedServiceSessionAuthSwitchCore(params?: Readonly<{
     }>): Promise<T> {
       void input.reason;
       return await locks.runExclusive(input.sessionId, input.execute);
-    },
-    clearSession(sessionId: string): void {
-      locks.clearSession(sessionId);
     },
   };
 }

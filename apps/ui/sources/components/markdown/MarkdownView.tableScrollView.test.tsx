@@ -125,6 +125,23 @@ describe('MarkdownView (tables)', () => {
         }
     }, 60_000);
 
+    it('uses the table selection setting for formatted text and links on web', async () => {
+        mockPlatform('web');
+        const { MarkdownView } = await import('./MarkdownView');
+        const markdown = '| **Item** | Link |\n| --- | --- |\n| **Website** | [Happier](https://happier.dev) |';
+
+        for (const selectable of [true, false]) {
+            const screen = await renderScreen(
+                <MarkdownView markdown={markdown} selectable={selectable} onLinkPress={() => true} />,
+            );
+
+            for (const text of ['Item', 'Website', 'Happier']) {
+                const span = screen.findAllByType('Text').find((node) => node.props.children === text);
+                expect(span?.props.selectable, text).toBe(selectable);
+            }
+        }
+    }, 60_000);
+
     it('copies the table as markdown from its copy button, preserving alignment, escaped pipes and the rendered column count', async () => {
         mockPlatform('android');
         setStringAsyncSpy.mockClear();
@@ -176,6 +193,35 @@ describe('MarkdownView (tables)', () => {
             vi.unstubAllGlobals();
         }
     }, 60_000);
+
+    it('opens whole code URLs in table cells and honors an explicit destination', async () => {
+        mockPlatform('web');
+        const { MarkdownView } = await import('./MarkdownView');
+        const onLinkPress = vi.fn(() => true);
+        const markdown = [
+            '| Endpoint |',
+            '| --- |',
+            '| http://localhost:5173 |',
+            '| `http://localhost:3000` |',
+            '| [`www.example.com`](https://happier.dev) |',
+            '| `curl http://localhost:3000` |',
+        ].join('\n');
+        const screen = await renderScreen(<MarkdownView markdown={markdown} profile="transcript" onLinkPress={onLinkPress} />);
+        const text = (value: string) => screen.findAllByType('Text').find((node) => node.props.children === value);
+
+        for (const label of ['http://localhost:3000', 'www.example.com']) {
+            const link = text(label);
+            expect(link?.props.accessibilityRole).toBe('link');
+            expect(flattenTestStyle(link?.props.style).fontFamily).toBe('IBMPlexMono-Regular');
+            await pressTestInstanceAsync(link, label);
+        }
+        expect(text('http://localhost:5173')?.props.accessibilityRole).toBe('link');
+        expect(text('curl http://localhost:3000')?.props.accessibilityRole).toBeUndefined();
+        expect(onLinkPress.mock.calls).toEqual([
+            ['http://localhost:3000'],
+            ['https://happier.dev'],
+        ]);
+    });
 
     it('keeps unmatched inline delimiters visible inside a finished table cell', async () => {
         mockPlatform('web');

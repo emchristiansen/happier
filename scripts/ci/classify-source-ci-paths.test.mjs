@@ -212,6 +212,7 @@ test('workspace dependency closure selects only product consumers of changed pac
     server: false,
     cli: false,
     stack: false,
+    tests: false,
     sharedPackages: true,
     unknownWorkspacePaths: [],
   });
@@ -224,6 +225,7 @@ test('workspace dependency closure selects only product consumers of changed pac
     server: true,
     cli: false,
     stack: false,
+    tests: false,
     sharedPackages: true,
     unknownWorkspacePaths: [],
   });
@@ -243,6 +245,7 @@ test('workspace dependency closure fails closed for a new unmapped package direc
     server: false,
     cli: false,
     stack: false,
+    tests: false,
     sharedPackages: false,
     unknownWorkspacePaths: ['packages/new-runtime/src/index.ts'],
   });

@@ -1,3 +1,4 @@
+import { attachTransactionState, readTransactionState } from "@/storage/transactionState";
 import { TIMEOUT_FLOOR_MS } from "@happier-dev/protocol";
 
 import { delay } from "@/utils/runtime/delay";
@@ -9,7 +10,7 @@ import {
     type SqliteTransactionConfig,
 } from "@/storage/sqliteTransactionConfig";
 import { db } from "@/storage/db";
-import { getDbProviderFromEnv, isPrismaErrorCode, type TransactionClient } from "@/storage/prisma";
+import { getActiveDbProvider, prismaRuntime, getDbProviderFromEnv, isPrismaErrorCode, type TransactionClient } from "@/storage/prisma";
 import { isRetryableSqliteWriteError } from "@/storage/sqliteRetryClassifier";
 import { warn } from "@/utils/logging/log";
 import {
@@ -41,7 +42,56 @@ export class TransactionAcquisitionUnavailableError extends Error {
     }
 }
 
-const symbol = Symbol();
+export type InTxOptions = Readonly<{
+    deadlineAtMs?: number;
+    postgresIsolationLevel?: "ReadCommitted";
+}>;
+
+export class TransactionDeadlineExceededError extends Error {
+    readonly cause: unknown;
+
+    constructor(cause: unknown) {
+        super("Database transaction request deadline expired");
+        this.name = "TransactionDeadlineExceededError";
+        this.cause = cause;
+    }
+}
+
+function resolveBoundedTransactionOptions(params: Readonly<{
+    deadlineAtMs: number;
+    maxWaitMs: number;
+    timeoutMs: number;
+}>): Readonly<{ maxWait: number; timeout: number }> {
+    const remainingMs = Math.floor(params.deadlineAtMs - Date.now());
+    if (remainingMs < 2) throw new TransactionDeadlineExceededError(null);
+    const maxWait = Math.max(1, Math.min(params.maxWaitMs, Math.floor(remainingMs / 3)));
+    return {
+        maxWait,
+        timeout: Math.max(1, Math.min(params.timeoutMs, remainingMs - maxWait)),
+    };
+}
+
+export function isTransactionDeadlineExceededError(error: unknown): error is TransactionDeadlineExceededError {
+    return error instanceof TransactionDeadlineExceededError;
+}
+
+async function applyPostgresStatementBudget(tx: Tx, timeoutMs: number): Promise<void> {
+    const expiresAt = Date.now() + timeoutMs;
+    // Utility statements leave the caller in charge of the first Serializable snapshot.
+    const [setting] = await tx.$queryRaw<{ statement_timeout: string }[]>`SHOW statement_timeout`;
+    const configured = /^(\d+)(ms|s|min|h|d)?$/.exec(setting.statement_timeout);
+    if (!configured) throw new Error("Invalid PostgreSQL statement_timeout setting");
+    const units = { ms: 1, s: 1_000, min: 60_000, h: 3_600_000, d: 86_400_000 } as const;
+    const unit = configured[2] as keyof typeof units | undefined;
+    const configuredMs = Number(configured[1]) * units[unit ?? "ms"];
+    const remainingMs = Math.floor(expiresAt - Date.now());
+    if (remainingMs < 1) throw new TransactionDeadlineExceededError(null);
+    const budgetMs = configuredMs === 0 ? remainingMs : Math.min(configuredMs, remainingMs);
+    // PostgreSQL SET does not take bind parameters. The value is an integer from the attempt budget or database.
+    await tx.$executeRawUnsafe(`SET LOCAL statement_timeout = ${budgetMs}`);
+}
+
+
 
 const DEFAULT_POSTGRES_TRANSACTION_MAX_RETRIES = 3;
 const POSTGRES_TRANSACTION_RETRY_BASE_DELAY_MS = 100;
@@ -77,16 +127,60 @@ function canStartAnotherSqliteTransactionAttempt(params: Readonly<{
     return elapsedMs + params.retryDelayMs + nextAttemptBudgetMs <= params.config.totalRetryBudgetMs;
 }
 
+export class PostgresWriteReplayRequiredError extends Error {
+    constructor(message: string, cause?: unknown) {
+        super(message, { cause });
+        this.name = "PostgresWriteReplayRequiredError";
+    }
+}
+
+/** Retry the transaction when an explicit NOWAIT row lock must yield to another writer. */
+export async function tryPostgresWriteLockInTx<T>(lock: () => Promise<T>): Promise<T> {
+    try {
+        return await lock();
+    } catch (error) {
+        if (readPostgresQueryError(error)?.code === "55P03") {
+            throw new PostgresWriteReplayRequiredError("PostgreSQL write lock unavailable", error);
+        }
+        throw error;
+    }
+}
+
 export function isRetryableTransactionError(params: Readonly<{ provider: string; err: unknown }>): boolean {
     // Acquisition-shaped P2028 requires callback-entry context, which only inTx owns.
     if (isTransactionAcquisitionTimeout(params.err)) return false;
     if (isPrismaErrorCode(params.err, "P2034")) return true;
+    if (params.provider === "postgres") {
+        if (params.err instanceof PostgresWriteReplayRequiredError) return true;
+        const sqlState = readPostgresQueryError(params.err)?.code;
+        if (sqlState === "40001" || sqlState === "40P01") return true;
+    }
 
     if (params.provider === "sqlite") {
         if (isRetryableSqliteWriteError(params.err)) return true;
     }
 
     return false;
+}
+
+function readPostgresQueryError(error: unknown): { code: string; message?: string } | undefined {
+    if (isPrismaErrorCode(error, "P2010")) {
+        const meta = (error as { meta?: { code?: unknown; message?: unknown } }).meta;
+        if (typeof meta?.code === "string") {
+            return { code: meta.code, message: typeof meta.message === "string" ? meta.message : undefined };
+        }
+    }
+    // Prisma 6 exposes the PostgreSQL diagnostic from some model queries in an opaque connector error.
+    if (error instanceof prismaRuntime.PrismaClientUnknownRequestError) {
+        const match = /kind: QueryError\(PostgresError \{ code: "([0-9A-Z]{5})", message: "([^"]*)"/.exec(error.message);
+        if (match?.[1]) return { code: match[1], message: match[2] };
+    }
+    return undefined;
+}
+
+function isPostgresStatementTimeout(error: unknown): boolean {
+    const queryError = readPostgresQueryError(error);
+    return queryError?.code === "57014" && queryError.message?.includes("canceling statement due to statement timeout") === true;
 }
 
 function readTransactionErrorMessage(error: unknown): string {
@@ -114,7 +208,7 @@ export function isTransactionAcquisitionUnavailableError(
  */
 export type AfterTxCallback = () => void | Promise<void>;
 
-type ScheduledAfterTxCallback = Readonly<{
+export type ScheduledAfterTxCallback = Readonly<{
     callback: AfterTxCallback;
     // Captured where `afterTx` was called, so a failure log names the call site without a label at each caller.
     // V8 formats `stack` only when it is first read, which is only when the callback fails.
@@ -165,7 +259,7 @@ export function afterTx(tx: Tx, callback: AfterTxCallback) {
     // - Instead, schedule them with afterTx so they only fire after commit.
     //
     // `afterTx` is only valid for transactions created via `inTx()`.
-    const callbacks = (tx as any)[symbol] as ScheduledAfterTxCallback[] | undefined;
+    const callbacks = readTransactionState(tx)?.afterCommit;
     if (!callbacks) {
         throw new Error('afterTx(tx, ...) called outside inTx() transaction');
     }
@@ -193,7 +287,8 @@ type CommittedTransaction<T> = Readonly<{ result: T; callbacks: ScheduledAfterTx
  * process's writer, so no other caller in this process could have written meanwhile.
  */
 
-export async function inTx<T>(fn: (tx: Tx) => Promise<T>, request?: WriteRequest): Promise<T> {
+export async function inTx<T>(fn: (tx: Tx) => Promise<T>, options: InTxOptions & Partial<WriteRequest> = {}): Promise<T> {
+    const request = options.sessionId !== undefined && options.requestKind !== undefined ? options as WriteRequest : undefined;
     const provider = getDbProviderFromEnv(process.env, "postgres");
     const sqliteTransactionConfig = provider === "sqlite" ? readSqliteTransactionConfigFromEnv(process.env) : null;
     // The SQLite write connection is one connection: record who waits for it and who holds it, so
@@ -224,6 +319,7 @@ export async function inTx<T>(fn: (tx: Tx) => Promise<T>, request?: WriteRequest
             fn,
             provider,
             sqliteTransactionConfig: null,
+            options,
             registration: null,
             firstWait: null,
             turn: null,
@@ -289,6 +385,7 @@ async function attemptUntilCommitted<T>(params: Readonly<{
     registration: Error | null;
     firstWait: WriteConnectionWait | null;
     request?: WriteRequest;
+    options?: InTxOptions;
     turn: SqliteWriteTurn | null;
 }>): Promise<CommittedTransaction<T>> {
     const { fn, provider, sqliteTransactionConfig, registration } = params;
@@ -299,6 +396,9 @@ async function attemptUntilCommitted<T>(params: Readonly<{
         ?? readTransactionMaxRetriesFromEnv(process.env, DEFAULT_POSTGRES_TRANSACTION_MAX_RETRIES);
     // On SQLite this is when the caller's turn began: the time spent waiting for a turn spends no retry budget.
     const startedAtMs = Date.now();
+    const options = params.options ?? {};
+    const postgresReadCommitted = provider === "postgres" && options.postgresIsolationLevel === "ReadCommitted";
+    const usePostgresStatementBudget = options.deadlineAtMs !== undefined && getActiveDbProvider() === "postgres";
     const waitStartedAtMs = params.firstWait?.startedAtMs ?? startedAtMs;
     let counter = 0;
     let transactionCallbackEntered = false;
@@ -320,10 +420,10 @@ async function attemptUntilCommitted<T>(params: Readonly<{
                 }, "SQLite write connection acquired after a slow wait");
             }
         }
-        (tx as any)[symbol] = [];
-        // On SQLite the body's statements are timed against the turn, for the write-connection diagnostics.
-        let result = await fn(sqliteTransactionConfig ? timeTransactionStatements(tx, sqliteWriteTurns) : tx);
-        let callbacks = (tx as any)[symbol] as ScheduledAfterTxCallback[];
+        const client = sqliteTransactionConfig ? timeTransactionStatements(tx, sqliteWriteTurns) : tx;
+        const callbacks: ScheduledAfterTxCallback[] = [];
+        attachTransactionState(client, { afterCommit: callbacks, postgresReadCommitted });
+        const result = await fn(client);
         return { result, callbacks };
     }
     while (true) {
@@ -340,14 +440,25 @@ async function attemptUntilCommitted<T>(params: Readonly<{
                     maxWait: sqliteTransactionConfig.maxWaitMs,
                 }
                 : {
-                    isolationLevel: "Serializable" as const,
+                    isolationLevel: postgresReadCommitted ? "ReadCommitted" as const : "Serializable" as const,
                     // Eric, 2026-12-09: timeouts are at least 60 s. The timeout was 10 s and the acquisition wait
                     // was Prisma's default of 2 s; both now wait the floor before failing.
                     timeout: TIMEOUT_FLOOR_MS,
                     maxWait: TIMEOUT_FLOOR_MS,
                 };
             try {
-                return await db.$transaction(wrapped, txOpts);
+                if (options.deadlineAtMs !== undefined) {
+                    Object.assign(txOpts, resolveBoundedTransactionOptions({
+                        deadlineAtMs: options.deadlineAtMs,
+                        timeoutMs: txOpts.timeout,
+                        maxWaitMs: txOpts.maxWait,
+                    }));
+                }
+                return await db.$transaction(async tx => {
+                    transactionCallbackEntered = true;
+                    if (usePostgresStatementBudget) await applyPostgresStatementBudget(tx, txOpts.timeout);
+                    return await wrapped(tx);
+                }, txOpts);
             } finally {
                 if (attemptWait) endWriteConnectionWait(attemptWait);
                 params.turn?.transactionSettled();
@@ -355,6 +466,10 @@ async function attemptUntilCommitted<T>(params: Readonly<{
         } catch (e) {
             const acquisitionTimeout = isTransactionAcquisitionTimeout(e) && !transactionCallbackEntered;
             const retryable = acquisitionTimeout || isRetryableTransactionError({ provider, err: e });
+            if (options.deadlineAtMs !== undefined && transactionCallbackEntered && (
+                Date.now() >= options.deadlineAtMs || isPrismaErrorCode(e, "P2028")
+                || (usePostgresStatementBudget && isPostgresStatementTimeout(e))
+            )) throw new TransactionDeadlineExceededError(e);
             if (acquisitionTimeout && sqliteTransactionConfig) {
                 writeConnectionActivity.recordAcquisitionTimeout();
                 // Waiting for the write connection is a wait, not a failure: nothing fails on elapsed time.

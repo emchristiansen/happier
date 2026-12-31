@@ -297,6 +297,7 @@ const acpCatalogTranslationExtension = {
     acpCatalogCapabilities: 'Возможности',
     acpCatalogTransportProfile: 'Профиль транспорта',
     acpCatalogSupportsLoadSession: 'Поддержка возобновления сеансов',
+    acpCatalogSupportsInFlightSteer: 'Поддержка сообщений во время хода',
     acpCatalogSupportsModes: 'Поддержка режимов',
     acpCatalogSupportsModels: 'Поддержка моделей',
     acpCatalogSupportsConfigOptions: 'Поддержка параметров конфигурации',
@@ -858,6 +859,8 @@ export const ru: TranslationStructure = {
         codeNotFound: 'Мы пока не нашли этот код. Если вы только что завершили оформление, попробуйте ещё раз через минуту.',
         codeConflict: 'У этого аккаунта уже есть другой код сторонника.',
         thanksTitle: 'Спасибо.',
+        thanksAgainTitle: 'Спасибо ещё раз.',
+        thanksNumberPending: 'Ваш номер появится на карте, как только магазин подтвердит покупку.',
         thanksNumberLine: ({ number }: { number: string }) => `Сторонник № ${number}`,
         thanksBody: ({ number }: { number: string }) => `Ваш номер сторонника — ${number}. Набор остаётся у вас навсегда.`,
         contributorHeadline: 'Участник Happier',
@@ -1563,6 +1566,11 @@ export const ru: TranslationStructure = {
     moreActions: "Другие действия",
     moreActionsHint: "Открывает меню с другими действиями",
     cancel: "Отмена",
+    primaryModifierBypassWarning: {
+        title: 'Предупреждение',
+        body: ({ modifier }: { modifier: string }) => `Если удерживать ${modifier} при нажатии на этот элемент, подтверждение будет пропущено. Это нужно подтвердить только один раз на этом устройстве. Это относится к остановке сеансов, удалению сообщений и немедленной отправке сообщений.`,
+        acknowledge: 'Понятно',
+    },
     close: "Закрыть",
     minimizeWindow: "Свернуть окно",
     maximizeWindow: "Развернуть окно",
@@ -2367,6 +2375,7 @@ export const ru: TranslationStructure = {
     systemTaskCurrentStepLabel: "Текущий шаг",
     systemTaskLatestUpdateLabel: "Последнее обновление",
     systemTaskBridgeUnavailable: "Системные задачи пока недоступны в этой сборке.",
+    desktopSetupHelperMissing: "Happier Desktop не нашёл встроенную программу настройки (hsetup). Откройте установленное приложение. Если ошибка повторится, запустите официальный установщик ещё раз.",
     systemTaskStartFailed: "Не удалось запустить системную задачу.",
     appearance: "Внешний вид",
     appearanceSubtitle: "Настройка внешнего вида приложения",
@@ -2768,8 +2777,8 @@ export const ru: TranslationStructure = {
         subtitle: ({ settings, resolved }: { settings: string; resolved: string }) => `settings.json: ${settings} • resolved: ${resolved}`,
       },
       accountMismatch: {
-        title: "Несоответствие аккаунта (UI vs демон)",
-        subtitle: ({ ui, machine }: { ui: string; machine: string }) => `UI: ${ui} • Демон: ${machine}`,
+        title: "Приложение и CLI используют разные учётные записи",
+        subtitle: ({ ui, machine }: { ui: string; machine: string }) => `Приложение: ${ui} • CLI: ${machine}`,
         steps: {
           signInSameAccount: "Убедитесь, что UI и CLI входят в один и тот же аккаунт на одном сервере.",
           cliReauth: "В CLI: выйдите и заново выполните авторизацию на нужном сервере.",
@@ -2822,6 +2831,7 @@ export const ru: TranslationStructure = {
       toggleSubtitleDefaultOn: "Показывает квоту и время сброса для аккаунтов этого сервиса.",
       noticeTitle: "О статусе аккаунта",
       noticeBody: "Считывает использование из сервиса аккаунтов Google. Google официально не поддерживает доступ третьих сторон к этим сервисам; включайте это на своё усмотрение.",
+      devinNoticeBody: "Отправляет учётные данные Devin CLI в службу аккаунтов Devin для получения лимитов использования.",
       learnMore: "Подробнее",
     },
     importAccounts: {
@@ -3278,9 +3288,9 @@ export const ru: TranslationStructure = {
       openGithubTokenTemplateTitle: "Создать токен GitHub",
       openGithubTokenTemplateSubtitle: "Открыть GitHub с уже заполненными разрешениями, нужными Happier",
       disconnectConfirmBody: ({ service, profileId }: { service: string; profileId: string }) =>
-        `Отключить ${service} (${profileId})?`,
+        `Удалить ${service} (${profileId})?`,
       disconnectGroupCleanupConfirmBody: ({ service, profileId, groups }: { service: string; profileId: string; groups: string }) =>
-        `Отключить ${service} (${profileId}) и удалить из ${groups}?`,
+        `Удалить ${service} (${profileId}) и убрать из ${groups}?`,
       prompts: {
         profileIdTitle: "ID профиля",
         profileIdBody: "Используйте короткую метку, например work, personal, alt.",
@@ -3329,8 +3339,8 @@ export const ru: TranslationStructure = {
         runtimeCooldownOverrideConfirm: "Все равно переключиться",
         disconnectGroupCleanupRetryTitle: "Удалить из пулов?",
         disconnectGroupCleanupRetryBody: ({ service, profileId }: { service: string; profileId: string }) =>
-          `${service} (${profileId}) все еще используется пулом аккаунтов. Удалить из пулов и отключить?`,
-        disconnectGroupCleanupRetryConfirm: "Удалить и отключить",
+          `${service} (${profileId}) все еще используется пулом аккаунтов. Убрать из пулов и удалить?`,
+        disconnectGroupCleanupRetryConfirm: "Убрать и удалить",
       },
       profiles: {
         empty: "Профилей пока нет.",
@@ -3903,6 +3913,7 @@ export const ru: TranslationStructure = {
 
   settingsDesktop: {
     nativeTitleBarTitle: 'Использовать строку заголовка Windows',
+    windowControlsLoadFailed: 'Не удалось загрузить настройки управления окном.',
     nativeTitleBarSubtitle: 'Показывать стандартную рамку и кнопки управления окном Windows.',
     nativeTitleBarChangeFailed: 'Не удалось изменить строку заголовка. Попробуйте ещё раз.',
     nativeTitleBarPersistenceFailed: 'Не удалось загрузить или сохранить настройку строки заголовка. Измените её снова, чтобы повторить попытку.',
@@ -4799,6 +4810,7 @@ export const ru: TranslationStructure = {
             fx: { title: "FX" },
             droid: { title: "Factory Droid" },
             codebuddy: { title: "CodeBuddy" },
+            goose: { title: "goose" },
             grok: {
                 title: "Grok Build"
             },
@@ -5102,6 +5114,8 @@ export const ru: TranslationStructure = {
       large: "Большой",
       xlarge: "Очень большой",
       xxlarge: "Очень очень большой",
+      huge: "Огромный",
+      giant: "Гигантский",
     },
     itemDensity: "Плотность элементов",
     itemDensityDescription: "Выберите размер строк списков и настроек во всём приложении",
@@ -5980,10 +5994,11 @@ export const ru: TranslationStructure = {
         selectionTagsPromptMessage: 'Разделяйте теги запятыми.',
         selectionTagsPlaceholder: 'тег-один, тег-два',
         selectionCancelA11yLabel: 'Отменить выбор сессий',
-        selectionProgress: ({ completed, total }: { completed: number; total: number }) => `${completed} of ${total} complete`,
+        selectionProgress: ({ action, completed, total }: { action: string; completed: number; total: number }) => `${action} · ${completed} из ${total}`,
         selectionCancelRunningA11yLabel: 'Отменить действие с выбранными сессиями',
-        selectionResult: ({ succeeded, failed, skipped }: { succeeded: number; failed: number; skipped: number }) => `${succeeded} succeeded, ${failed} failed, ${skipped} skipped`,
-        selectionDismissResultA11yLabel: 'Скрыть результат действия с выбранными сессиями',
+        selectionResult: ({ action, succeeded, failed, skipped, cancelled }: { action: string; succeeded: number; failed: number; skipped: number; cancelled: number }) => [action, ...[succeeded > 0 ? `${succeeded} готово` : null, failed > 0 ? `${failed} с ошибкой` : null, skipped > 0 ? `${skipped} пропущено` : null, cancelled > 0 ? `${cancelled} отменено` : null].filter(Boolean)].join(' · '),
+        selectionStop: 'Остановить',
+        selectionSelectFailed: 'Выбрать неудачные',
         selectionConfirm: ({ action, count }: { action: string; count: number }) => `${action} ${count} selected ${count === 1 ? 'session' : 'sessions'}?`,
         selectionConfirmA11yLabel: ({ action }: { action: string }) => `Confirm ${action}`,
         selectionMoveSheetSourceLabel: ({ count }: { count: number }) => `${count} selected ${count === 1 ? 'session' : 'sessions'}`,
@@ -6052,6 +6067,7 @@ export const ru: TranslationStructure = {
         browseNoSearchResults: "Ни одна сессия пока не соответствует этому поиску.",
     browseLoadMore: "Загрузить ещё сессии",
     browseFailedToLoad: "Не удалось загрузить сессии провайдера.",
+    browseRequiresDaemonUpgrade: "Обновите Happier на этом компьютере, чтобы просматривать сессии провайдера.",
     browseLinkFailed: "Не удалось привязать выбранную сессию провайдера.",
     deleteCandidateActionsAccessibilityLabel: ({ title }: { title: string }) => `Другие действия для ${title}`,
     deleteCandidateConfirmTitle: "Удалить сессию провайдера?",
@@ -6129,8 +6145,10 @@ export const ru: TranslationStructure = {
     fxSessionIdCopied: "ID сессии FX скопирован в буфер обмена",
     droidSessionId: "ID сессии Factory Droid",
     codebuddySessionId: "ID сессии CodeBuddy",
+    gooseSessionId: "ID сессии goose",
     droidSessionIdCopied: "ID сессии Factory Droid скопирован в буфер обмена",
     codebuddySessionIdCopied: "ID сессии CodeBuddy скопирован в буфер обмена",
+    gooseSessionIdCopied: "ID сессии goose скопирован в буфер обмена",
     customAcpSessionId: "ID пользовательской ACP-сессии",
     grokSessionId: "ID сессии Grok",
     grokSessionIdCopied: "ID сессии Grok скопирован в буфер обмена",
@@ -6205,6 +6223,7 @@ export const ru: TranslationStructure = {
     pendingRequests: "Ожидающие запросы",
     activity: "Активность",
     thinking: "Думает",
+    thinkingGroupCount: ({ count }: { count: number }) => `Размышления ×${count}`,
     thinkingSince: "Думает с",
     thinkingLevel: "Уровень размышлений",
     peerReportFrom: ({ name }: { name: string }) => `Отчёт от ${name}`,
@@ -6306,6 +6325,10 @@ export const ru: TranslationStructure = {
     working: "работаю...",
     workingRetained: "работает, ожидание обновлений…",
     keptInAttention: "оставлено в разделе внимания",
+    lastTurnFailed: 'Последний ход не удался',
+    lastTurnFailedBecause: ({ reason }: { reason: string }) => `Последний ход не удался: ${reason}`,
+    failureSignInRequired: 'требуется вход',
+    failureUsageLimit: 'достигнут лимит использования',
     archiving: "архивация…",
     backgroundActive: ({ count }: { count: number }) => `${count} выполняется в фоне`,
     activityUnknown: "статус активности недоступен",
@@ -7016,7 +7039,6 @@ export const ru: TranslationStructure = {
             viewLess: "Показать меньше",
           steerNow: "Направить сейчас",
           sendNow: "Отправить сейчас",
-          sendToAgentNow: "Отправить агенту сейчас",
           sendNowInterrupt: "Отправить сейчас (прервать)",
           interruptAndRunNow: "Прервать и запустить сейчас",
           continueWaiting: "Продолжить ожидание",
@@ -7053,9 +7075,7 @@ export const ru: TranslationStructure = {
         sendConfirm: {
           title: "Отправить сейчас?",
           interruptTitle: "Отправить сейчас (прервать)?",
-          backgroundTitle: "Отправить агенту сейчас?",
           body: "Это остановит текущий ход и отправит сообщение немедленно.",
-          backgroundBody: "Агент получит это сообщение сейчас. Фоновая работа продолжится.",
           resumeBody: "Это возобновит сеанс и немедленно отправит сообщение.",
         },
         discarded: {
@@ -7100,7 +7120,7 @@ export const ru: TranslationStructure = {
       viewOnlyMode: "Только просмотр (общая сессия)",
       noEditPermission: "У вас доступ только для чтения к этой сессии.",
       canEdit: "Можно редактировать",
-      canEditDescription: "Можно отправлять сообщения.",
+      canEditDescription: "Можно отправлять сообщения. Агент выполняет их на вашем компьютере с вашим доступом, поэтому делитесь только с теми, кому доверяете.",
       canManage: "Можно управлять",
       canManageDescription: "Можно управлять настройками общего доступа.",
       manageSharingDenied:
@@ -7426,8 +7446,20 @@ export const ru: TranslationStructure = {
     },
     permissionMode: {
       title: "РЕЖИМ РАЗРЕШЕНИЙ",
+      approvalPresets: {
+        manualApproval: {
+          label: "Запрашивать разрешение",
+          description: "Агент спрашивает разрешение перед вызовом инструментов, если оно требуется. Собственные правила агента остаются в силе.",
+        },
+        smartApproval: {
+          label: "Умное одобрение",
+          description: "Агент оценивает, какие вызовы инструментов требуют разрешения. Собственные правила агента остаются в силе.",
+        },
+      },
       effectiveLabel: ({ label }: { label: string }) => `Эффективно: ${label}`,
       nativeModeOverrides: ({ mode }: { mode: string }) => `Режим агента ${mode} имеет приоритет над этой настройкой разрешений. Сбросьте выбор режима, чтобы использовать настройку разрешений.`,
+      planModeGuidance: "Если провайдер поддерживает режим планирования, выберите его в отдельном меню «Режим».",
+      agentDefaultPermissions: ({ agent }: { agent: string }) => `В режиме по умолчанию используются настройки подтверждения ${agent}.`,
       default: "По умолчанию",
       readOnly: "Только чтение",
       acceptEdits: "Принимать правки",
@@ -7459,6 +7491,7 @@ export const ru: TranslationStructure = {
       fx: "FX",
       droid: "Factory Droid",
       codebuddy: "CodeBuddy",
+      goose: "goose",
       customAcp: "Пользовательский АКП",
       pi: "Pi",
       copilot: "Copilot",
@@ -7625,6 +7658,9 @@ export const ru: TranslationStructure = {
       more: ({ count }: { count: number }) => `+${count} ещё`,
       elapsedSeconds: ({ seconds }: { seconds: string }) => `${seconds}с`,
       unknownToolTitle: "Инструмент",
+      autoApproved: "одобрено автоматически",
+      autoReviewAsked: "автопроверка запросила подтверждение",
+      autoReviewAskedNoRule: "запрошено: нет подходящего правила автопроверки",
     },
     taskOutputView: {
       waitingForTask: "Ожидание завершения фоновой задачи.",
@@ -7722,6 +7758,7 @@ export const ru: TranslationStructure = {
       more: ({ count }: { count: number }) => `+${count} ещё`,
     },
     taskLikeSummary: {
+        submitted: 'Отправлено',
       createTaskWithSubject: ({ subject }: { subject: string }) => `Создать субагента: ${subject}`,
       createTask: "Создать субагента",
       listTasks: "Показать субагентов",
@@ -7840,6 +7877,7 @@ export const ru: TranslationStructure = {
         question: "Claude показывает диалог. Откройте терминал, чтобы проверить его и выбрать, как продолжить.",
         openTerminal: "Открыть терминал",
         description: "Проверьте диалог и ответьте на него в терминале Claude.",
+        closedInTerminal: "Закрыто в терминале Claude",
       },
       multipleQuestions: ({ count }: { count: number }) =>
         `${count} ${plural({ count, one: "вопрос", few: "вопроса", many: "вопросов" })}`,
@@ -10381,6 +10419,12 @@ settingsSession: {
     crashReportsEnabled: "Отчёты о сбоях отправляются",
     dangerZone: "Опасная зона",
     logout: "Выйти",
+    signOutEverywhere: "Выйти везде",
+    signOutEverywhereSubtitle: "Завершает вход на всех других устройствах и компьютерах. Это устройство останется в аккаунте.",
+    signOutEverywhereBody: "На всех других телефонах, в браузерах и на компьютерах, включая Happier CLI на этом компьютере, вход будет завершён, и там придётся войти снова. Это устройство останется в аккаунте.\n\nЕсли у вашего аккаунта есть секретный ключ, сначала сохраните его: устройства после выхода его забывают. Любой, у кого есть ключ, по-прежнему сможет войти.",
+    signOutEverywhereDone: "Вход завершён на остальных устройствах",
+    signOutEverywhereDoneBody: "В аккаунте осталось только это устройство.",
+    signOutEverywhereFailed: "Не удалось подтвердить выход на других устройствах. Проверьте подключение и попробуйте ещё раз.",
     logoutSubtitle: "Выйти из аккаунта и очистить локальные данные",
     logoutConfirm:
       "Вы уверены, что хотите выйти? Убедитесь, что вы сохранили резервную копию секретного ключа!",
@@ -10393,12 +10437,6 @@ settingsSession: {
     restoreRequiredTitle: "Требуется восстановление",
     restoreRequiredBody:
       "У этого аккаунта есть зашифрованная история. Чтобы снова включить шифрование на этом устройстве, восстановите секретный ключ. Если вы потеряли ключ, можно сбросить аккаунт и начать заново (старую зашифрованную историю восстановить нельзя).",
-  },
-
-  connectButton: {
-    authenticate: "Авторизация терминала",
-    authenticateWithUrlPaste: "Авторизация терминала через URL",
-    pasteAuthUrl: "Вставьте авторизационный URL из терминала",
   },
 
   updates: {
@@ -10506,7 +10544,7 @@ settingsSession: {
       checking: "Проверка…",
       failedGeneric: "Обновление не завершилось. Попробуйте ещё раз.",
       remoteUnsupported: "Эта машина не может обновить командную строку удалённо. Обновите её на самой машине.",
-      archiveExpandedByteLimit: "Загруженная среда превышает ограничение размера распаковки. Обновите Happier перед повторной попыткой.",
+      archiveExpandedByteLimit: "Загруженная среда превышает ограничение размера распаковки.",
       updateNotVerified: "Обновление выполнилось, но версия не изменилась.",
       rolledBackLocal: "Обновление не запустилось, поэтому на этом компьютере восстановлена предыдущая версия.",
       smokeFailed: "Новая версия не заработала на этом компьютере, поэтому ничего не изменилось.",
@@ -10769,6 +10807,7 @@ settingsSession: {
   },
 
     navigation: {
+        sessionDocumentTitle: ({ name }: { name: string }) => `Happier - ${name}`,
       // Navigation titles and screen headers
       connectTerminal: "Подключить терминал",
       linkNewDevice: "Связать новое устройство",
@@ -11185,10 +11224,14 @@ settingsSession: {
       renameFailed: "Не удалось переименовать машину",
       actions: {
         removeMachine: "Удалить машину",
-        removeMachineSubtitle:
-          "Отзывает доступ этой машины и удаляет её из вашего аккаунта.",
-        removeMachineConfirmBody:
-          "Это отзовёт доступ с этой машины (включая ключи доступа и назначения автоматизаций). Вы сможете подключиться позже, снова войдя через CLI.",
+        removeMachineSubtitle: "Завершает вход на этом компьютере и удаляет его из вашего аккаунта.",
+        removeMachineConfirmBody: "Вход в ваш аккаунт на этом компьютере будет завершён, а его ключи доступа и назначения автоматизаций удалены. Уже скачанное останется на нём. Чтобы снова им пользоваться, войдите через CLI.",
+        removeMachineSubtitleStaysSignedIn: "Удаляет эту машину из вашего списка. Вход на ней сохраняется.",
+        removeMachineConfirmBodyStaysSignedIn: "Компьютер будет удалён из вашего списка вместе с ключами доступа и назначениями автоматизаций. Вход на нём не завершится, и он может снова появиться здесь. Чтобы завершить вход, сначала выполните на нём \"happier auth logout\".",
+        removeMachineStillSignedIn: "Вход ещё не завершён",
+        removeMachineReplacedBody: "Этот компьютер также есть в вашем списке как машина, заменившая эту. Чтобы завершить на нём вход, удалите и ту машину.",
+        removeMachineMaybeSignedIn: "Возможно, вход на этом компьютере ещё активен",
+        removeMachineUnknownBody: "Он удалён из вашего списка, но мы не можем определить, какие входы он использует. Для надёжности выйдите везде: на всех других телефонах, в браузерах и на компьютерах придётся войти снова, а это устройство останется в аккаунте.\n\nЕсли у вашего аккаунта есть секретный ключ, сначала сохраните его.",
         removeMachineAlreadyRemoved:
           "Эта машина уже удалена из вашего аккаунта.",
       },
@@ -11305,6 +11348,7 @@ settingsSession: {
         connectedServiceRuntimeAuthRecoveryStopped: "Восстановление провайдера остановлено; автоматических повторов не будет",
         eventActionOpenLink: "Открыть ссылку",
         eventActionVerifyAccount: "Подтвердить аккаунт",
+        eventActionContinueWithHistory: "Продолжить с историей",
     runtimeConfigOutcomeAppliesBeforeNextMessage: "Применится перед вашим следующим сообщением",
     runtimeConfigOutcomeQueuedUntilReady: "В очереди до готовности",
     runtimeConfigOutcomeAlreadySet: "Уже установлено",
@@ -11422,6 +11466,13 @@ settingsSession: {
       codeCopied: "Код скопирован",
       copyFailed: "Ошибка копирования",
       mermaidRenderFailed: "Не удалось отобразить диаграмму mermaid",
+      mermaidViewer: {
+          title: "Диаграмма Mermaid",
+          open: "Развернуть диаграмму",
+          fit: "Вписать диаграмму в экран",
+          zoomIn: "Увеличить",
+          zoomOut: "Уменьшить",
+      },
       table: {
           open: "Открыть таблицу",
           copyCsv: "Копировать как CSV",
@@ -11906,6 +11957,7 @@ settingsSession: {
       fxSubtitleExperimental: "FX CLI (экспериментально)",
       droidSubtitleExperimental: "Factory Droid CLI (экспериментально)",
       codebuddySubtitleExperimental: "CodeBuddy Code CLI (экспериментально)",
+      gooseSubtitleExperimental: "goose CLI (экспериментально)",
       customAcpSubtitleExperimental: "Пользовательский ACP CLI (экспериментально)",
       grokSubtitleExperimental: "Grok Build CLI (экспериментально)",
       piSubtitleExperimental: "Pi CLI (экспериментально)",

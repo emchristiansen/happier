@@ -7,7 +7,7 @@ import { isPerSessionConnectedServiceAuthGroupStrategy } from '@happier-dev/prot
 import type { ApiClient } from '@/api/api';
 import type { Credentials } from '@/persistence';
 
-import { resolveConnectedServiceCredentialsWithRevisions } from '@/cloud/connectedServices/resolveConnectedServiceCredentials';
+import { resolveConnectedServiceCredentialsWithRevisions, type ResolvedConnectedServiceCredential } from '@/cloud/connectedServices/resolveConnectedServiceCredentials';
 import type { ConnectedServiceSharedGenerationMutationCurrentness } from './lifecycleTypes';
 
 /** A write to a home of the pool or one of its members (group home, refresh distribution, shared generation). */

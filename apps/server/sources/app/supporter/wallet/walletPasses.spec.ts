@@ -54,7 +54,7 @@ it("packages a generic Apple pass with PNG icons and a detached signature over t
         expect(verified).toEqual(manifest);
         const cms = openssl(["cms", "-cmsout", "-print", "-inform", "DER", "-in", "signature.der"]).toString();
         expect(cms).toMatch(/eContent:\s*<ABSENT>/);
-        expect(cms).toContain("subject: CN=Wallet Test CA");
+        expect(cms).toMatch(/subject:\s+CN\s*=\s*Wallet Test CA/);
         expect(cms).toContain("signingTime");
     } finally {
         await rm(directory, { recursive: true, force: true });

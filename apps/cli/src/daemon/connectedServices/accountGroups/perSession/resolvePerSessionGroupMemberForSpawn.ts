@@ -235,7 +235,7 @@ export async function resolvePerSessionGroupMemberForSpawn(input: Readonly<{
 
   // Direct pool resumes use the same local draw with the available quota and no ledger counts.
   const deps = input.deps;
-  if (!deps && !(input.resumingPersistedAssignment && redraw)) {
+  if (!deps && !(input.resumingPersistedAssignment && (redraw || input.selection.initialProfileId))) {
     throw new ConnectedServicePerSessionSpawnError('per_session_assignment_host_unsupported',
       `this daemon cannot host per-session assignments (${input.serviceId}/${input.groupId})`);
   }

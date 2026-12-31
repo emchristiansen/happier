@@ -20,6 +20,7 @@ import { createSerializedWorkQueueDiagnostics, type SerializedWorkDiagnosticCont
 import { recordRuntimeAuthProviderCompletion } from '@/daemon/connectedServices/runtimeAuth/reportConnectedServiceRuntimeAuthFailureToDaemon';
 import {
     isConditionalPendingSteerClaim,
+    type PendingForegroundState,
     normalizeSessionMetadataForRead,
     projectSessionMetadataForWire,
     readPendingLocalId,
@@ -254,6 +255,7 @@ import {
     PendingQueueMaterializationTransportAmbiguousError,
     isAcceptedPendingQueueV2DeliveryNotFound,
     resolveAcceptedPendingQueueV2Delivery,
+    readAcceptedPendingQueueV2DeliveryRetryDirective,
     type PendingMaterializationDeliveryState,
     type PendingQueueDeliveryBlockedReason,
     type PendingQueueMaterializedMessage,
@@ -289,6 +291,7 @@ import {
     type SessionTurnLifecycleObserverEvent,
 } from './sessionTurnStatusSnapshot';
 import type { ACPMessageData, ACPProvider, SessionEventMessage } from './sessionMessageTypes';
+import type { StreamedTranscriptEnqueueOptions } from './streamedTranscriptWriter/types';
 import {
     createTurnAssistantTextSnapshotStore,
     extractTurnAssistantTextFromSessionContent,
@@ -343,6 +346,7 @@ import type {
     MaterializeNextPendingResult,
     PendingMaterializationDiagnosticPhase,
     PendingInputSteerNowAdmission,
+    ClaudeTranscriptObservation,
     RecoveredClaudeTranscriptMessage,
     SessionUserMessageDeliveryInfo,
 } from './sessionClientPort';
@@ -401,11 +405,21 @@ function reportPendingMaterializationDiagnosticPhase(
     }
 }
 
+/** A runtime-owned transcript order: runs a commit after the rows the runtime produced before it. */
+export type SessionTranscriptCommitOrder = Readonly<{
+    runInOrder: <T>(commit: () => Promise<T>) => Promise<T>;
+}>;
+
 export type SessionProviderInputOutcomeProducer = Readonly<{
     providerId: CatalogAgentId;
     mode: string;
     /** Provider-owned proof that this producer is the active runtime tuple for this session. */
     matchesCurrentSession: (session: Readonly<{ metadata: Metadata | null }>) => boolean;
+    /**
+     * Commits an accepted input's transcript row in the runtime's order, after the output the
+     * runtime produced before accepting it. Without it, the row commits as soon as it is accepted.
+     */
+    transcriptCommitOrder?: SessionTranscriptCommitOrder;
 }>;
 
 /** Why a provider input outcome producer was not bound to this session. */
@@ -1162,7 +1176,16 @@ export class ApiSessionClient extends EventEmitter {
             sidechainId?: string | null;
         },
     ): void {
-        const extracted = extractTurnAssistantTextFromSessionContent(content);
+        this.observeExtractedTurnAssistantText(extractTurnAssistantTextFromSessionContent(content), params);
+    }
+
+    private observeExtractedTurnAssistantText(
+        extracted: ReturnType<typeof extractTurnAssistantTextFromSessionContent>,
+        params: Omit<TurnAssistantTextCandidate, 'text' | 'provider' | 'sidechainId'> & {
+            provider?: string | null;
+            sidechainId?: string | null;
+        },
+    ): void {
         if (!extracted) return;
         this.turnAssistantTextSnapshotStore.observe({
             ...params,
@@ -1390,7 +1413,7 @@ export class ApiSessionClient extends EventEmitter {
         const streamedTranscriptSession = {
             subscribeToTranscriptReplayReady: (listener: (signal: AbortSignal) => Promise<void>) =>
                 this.subscribeToTranscriptReplayReady(listener),
-            enqueueAgentMessageCommitted: (provider: ACPProvider, body: ACPMessageData, opts: { localId: string; meta?: Record<string, unknown>; provenance: SessionTranscriptObservationProvenanceV1 }) =>
+            enqueueAgentMessageCommitted: (provider: ACPProvider, body: ACPMessageData, opts: StreamedTranscriptEnqueueOptions) =>
                 this.enqueueAgentMessageCommitted(provider, body, opts),
             sendAgentMessageCommitted: (provider: ACPProvider, body: ACPMessageData, opts: { localId: string; meta?: Record<string, unknown> }) =>
                 this.sendAgentMessageCommitted(provider, body, opts),
@@ -2351,6 +2374,7 @@ export class ApiSessionClient extends EventEmitter {
     private async resolveAcceptedCanonicalPendingDelivery(
         localId: string,
         authority: AcceptedCanonicalPendingDeliveryOperationAuthority,
+        ordered = false,
     ): Promise<void> {
         if (this.acceptedCanonicalPendingDeliveryResolutionLocalIdsInFlight.has(localId)) return;
         this.acceptedCanonicalPendingDeliveryResolutionLocalIdsInFlight.add(localId);
@@ -2447,7 +2471,10 @@ export class ApiSessionClient extends EventEmitter {
                     await this.retireStaleCanonicalPendingDeliveryAfterTerminalMiss(localId, 'accepted', error);
                     if (!this.isAcceptedCanonicalPendingDeliveryOperationCurrent(authority)) return;
                     if (this.canonicalPendingDeliveryByLocalId.has(localId)) {
-                        const retryAfterMs = 60_000 * 2 ** (attempt - 1);
+                        const directive = ordered && readAcceptedPendingQueueV2DeliveryRetryDirective(error);
+                        const retryAfterMs = directive
+                            ? Math.min(60_000, Math.max(250, directive.retryAfterMs))
+                            : 60_000 * 2 ** (attempt - 1);
                         // The server refuses settlement as `forbidden` only when this connection no
                         // longer publishes the session (its session binding or publisher fence), so no
                         // retry on it can succeed. A connection that reclaims publisher status re-offers it.
@@ -3179,7 +3206,7 @@ export class ApiSessionClient extends EventEmitter {
 
     private resolvePendingForegroundState(
         activeTurnSteerability?: PendingForegroundSteerability,
-    ): 'ready' | 'active_steerable' | 'active_unsteerable' {
+    ): PendingForegroundState {
         const hasActiveForegroundTurn = (
             this.sessionTurnLifecycle.hasActiveTurn()
             && !this.canBypassStaleLocalActiveTurnBlock()
@@ -5426,8 +5453,8 @@ export class ApiSessionClient extends EventEmitter {
     }
 
     private async prepareClaudeSessionMessage(body: RawJSONLines, meta?: Record<string, unknown>): Promise<{
+        body: RawJSONLines;
         content: MessageContent;
-        localId: string;
         sidechainId: string | null;
     }> {
         ({ body, meta } = await persistClaudeToolResultMedia({
@@ -5436,10 +5463,7 @@ export class ApiSessionClient extends EventEmitter {
         body = compactClaudeToolResultMetadata(body);
         this.outboundShapeLogger.log('claude:raw-jsonl', body);
 
-        const sidechainId = (() => {
-            const raw = (body as any)?.sidechainId;
-            return readNonBlankOpaqueIdentifier(raw);
-        })();
+        const sidechainId = readNonBlankOpaqueIdentifier(body.sidechainId);
 
         let content: MessageContent;
 
@@ -5466,70 +5490,108 @@ export class ApiSessionClient extends EventEmitter {
         logger.debugLargeJson('[SOCKET] Sending message through socket:', content)
 
         return {
+            body,
             content,
-            localId: buildClaudeJsonlLocalId(body),
             sidechainId,
         };
     }
 
-    private applyClaudeSessionMessageAuxiliaryEffects(body: RawJSONLines): void {
-        // Track usage from assistant messages
-        if (body.type === 'assistant' && body.message?.usage) {
-            const inferenceId = readNonBlankOpaqueIdentifier(body.message.id);
-            if (inferenceId) {
-                try {
-                    this.sendUsageData(body.message.usage, inferenceId, body.message.model);
-                } catch (error) {
-                    logger.debug('[SOCKET] Failed to send usage data:', serializeAxiosErrorForLog(error));
-                }
-            }
-        }
-
-        // Update metadata with summary if this is a summary message
-        if (body.type === 'summary' && 'summary' in body && 'leafUuid' in body) {
+    private createClaudeTranscriptCommitObserver(body: RawJSONLines): (() => void) | undefined {
+        const usage = body.type === 'assistant' ? body.message?.usage : undefined;
+        const inferenceId = usage && body.type === 'assistant' ? readNonBlankOpaqueIdentifier(body.message?.id) : null;
+        const model = body.type === 'assistant' ? body.message?.model : undefined;
+        const summary = body.type === 'summary' ? body.summary : undefined;
+        if (!inferenceId && summary === undefined) return undefined;
+        return () => {
+            if (usage && inferenceId) this.sendUsageData(usage, inferenceId, model);
+            if (summary === undefined) return;
             updateMetadataBestEffort(
                 this,
                 (metadata) => ({
                     ...metadata,
                     summary: {
-                        text: body.summary,
+                        text: summary,
                         updatedAt: Date.now()
                     }
                 }),
                 '[SOCKET]',
                 'summary_message',
             );
-        }
+        };
     }
 
-    /**
-     * Send message to session
-     * @param body - Message body (can be MessageContent or raw content for agent messages)
-     */
     sendClaudeSessionMessage(body: RawJSONLines, meta?: Record<string, unknown>) {
-        if (isToolTraceEnabled()) {
-            recordClaudeToolTraceEvents({ sessionId: this.sessionId, body });
-        }
-        const localId = buildClaudeJsonlLocalId(body);
-        void this.enqueueMessageCommit('best-effort', {
-            operation: 'claude-message-commit', details: { localId, messageType: body.type },
-        }, async () => {
-            const { content, sidechainId } = await this.prepareClaudeSessionMessage(body, meta);
-            this.logSendWhileDisconnected('Claude session message', { type: body.type });
-            this.observeTurnAssistantTextFromSessionContent(content, {
-                source: 'ephemeral', localId, sidechainId, provider: 'claude',
-            });
-            return this.commitSessionMessage({
-                message: this.buildOutboundSessionMessagePayload(content), localId, sidechainId,
-                messageRole: resolveClaudeSessionMessageRole(body), requireCommit: false,
-            });
-        }).catch((error) => {
-            logger.debug('[SOCKET] Failed to commit Claude session message (non-fatal)', {
-                localId, error: serializeAxiosErrorForLog(error),
+        void this.enqueueClaudeTranscriptMessage(body, meta).catch((error) => {
+            logger.warnFile('[SOCKET] Failed to admit Claude transcript observation', {
+                messageType: body.type, error: serializeAxiosErrorForLog(error),
             });
         });
+    }
 
-        this.applyClaudeSessionMessageAuxiliaryEffects(body);
+    enqueueClaudeTranscriptMessage(body: RawJSONLines, meta?: Record<string, unknown>): Promise<void> {
+        return this.enqueueClaudeTranscriptMessages([{ message: body, meta }]);
+    }
+
+    async enqueueClaudeTranscriptMessages(observations: readonly ClaudeTranscriptObservation[]): Promise<void> {
+        if (observations.length === 0) return;
+        const observedAt = Date.now();
+        const turnToken = this.turnAssistantTextSnapshotStore.getActiveTurnToken();
+        await this.enqueueMessageCommit('required', {
+            operation: 'claude-transcript-admission',
+            details: { count: observations.length },
+        }, async () => {
+            const admitted = [];
+            const preparationErrors: unknown[] = [];
+            for (const { message, meta } of observations) {
+                try {
+                    if (isToolTraceEnabled()) recordClaudeToolTraceEvents({ sessionId: this.sessionId, body: message });
+                    const localId = requireExactCommitLocalId(buildClaudeJsonlLocalId(message));
+                    const { body, content, sidechainId } = await this.prepareClaudeSessionMessage(message, meta);
+                    const text = turnToken ? extractTurnAssistantTextFromSessionContent(content) : null;
+                    const observeCommit = this.createClaudeTranscriptCommitObserver(body);
+                    this.logSendWhileDisconnected('Claude session message', { type: message.type });
+                    admitted.push({
+                        localId,
+                        sidechainId,
+                        text,
+                        observeCommit,
+                        mutation: createTranscriptMessageAppendMutation({
+                            sessionId: this.sessionId,
+                            content: this.buildOutboundSessionMessagePayload(content),
+                            localId,
+                            sidechainId,
+                            messageRole: resolveClaudeSessionMessageRole(message),
+                            createdAt: observedAt,
+                            updatedAt: observedAt,
+                            provenance: { kind: 'non_dependent', source: sidechainId ? 'sidechain' : 'external' },
+                        }),
+                        ...(observeCommit ? { observeCommitSignal: this.metadataWaitAbortController.signal } : {}),
+                    });
+                } catch (error) {
+                    preparationErrors.push(error);
+                }
+            }
+
+            const commits = await this.sessionMutationOutbox.enqueueLiveTranscriptMessages(admitted);
+            if (!commits) throw new Error('Claude transcript observations did not reach durable custody');
+            for (const [index, commit] of commits.entries()) {
+                const { localId, sidechainId, text, observeCommit } = admitted[index];
+                if (turnToken) {
+                    this.observeExtractedTurnAssistantText(text, {
+                        source: 'admitted', turnToken, observedAtMs: observedAt, localId, sidechainId, provider: 'claude',
+                    });
+                }
+                void commit?.then((receipt) => {
+                    if (receipt) observeCommit?.();
+                }).catch((error) => {
+                    logger.warnFile('[SOCKET] Failed to apply committed Claude transcript observation', {
+                        localId, error: serializeAxiosErrorForLog(error),
+                    });
+                });
+            }
+            if (preparationErrors.length === 1) throw preparationErrors[0];
+            if (preparationErrors.length > 1) throw new AggregateError(preparationErrors, 'Failed to prepare Claude transcript observations');
+        });
     }
 
     async sendClaudeSessionMessageCommittedExact(
@@ -5554,7 +5616,7 @@ export class ApiSessionClient extends EventEmitter {
             this.observeTurnAssistantTextFromSessionContent(content, {
                 source: 'committed', seq: commitResult?.seq ?? null, localId, sidechainId, provider: 'claude',
             });
-            this.applyClaudeSessionMessageAuxiliaryEffects(body);
+            this.createClaudeTranscriptCommitObserver(body)?.();
         });
     }
 
@@ -5563,8 +5625,8 @@ export class ApiSessionClient extends EventEmitter {
     ): Promise<boolean> {
         const batch = [];
         for (const { message, observedAt } of messages) {
-            const { content, localId, sidechainId } = await this.prepareClaudeSessionMessage(message);
-            requireExactCommitLocalId(localId);
+            const { body, content, sidechainId } = await this.prepareClaudeSessionMessage(message);
+            const localId = requireExactCommitLocalId(buildClaudeJsonlLocalId(body));
 
             this.logSendWhileDisconnected('Claude session message', { type: message.type });
             batch.push(createTranscriptMessageAppendMutation({
@@ -5762,7 +5824,7 @@ export class ApiSessionClient extends EventEmitter {
     sendAgentMessage(
         provider: ACPProvider,
         body: ACPMessageData,
-        opts?: { localId?: string; meta?: Record<string, unknown> },
+        opts?: { localId?: string; meta?: Record<string, unknown>; suppressUsageReport?: boolean },
     ) {
         const lifecycleMarker = observeAcpLifecycleMarker({
             lifecycle: this.sessionTurnLifecycle,
@@ -5813,7 +5875,7 @@ export class ApiSessionClient extends EventEmitter {
         });
 
         // Best-effort: allow ACP providers to report token usage via a token_count message.
-        if (normalizedBody.type === 'token_count') {
+        if (normalizedBody.type === 'token_count' && opts?.suppressUsageReport !== true) {
             try {
                 const report = buildUsageReportFromAcpTokenCount({
                     provider,
@@ -6206,7 +6268,7 @@ export class ApiSessionClient extends EventEmitter {
     async enqueueAgentMessageCommitted(
         provider: ACPProvider,
         body: ACPMessageData,
-        opts: { localId: string; meta?: Record<string, unknown>; provenance: SessionTranscriptObservationProvenanceV1 },
+        opts: StreamedTranscriptEnqueueOptions,
     ): Promise<Readonly<{ persisted: boolean; delivered: boolean }>> {
         const { normalizedBody, content, localId, sidechainId } = this.prepareAcpAgentMessage({
             provider,
@@ -6233,6 +6295,8 @@ export class ApiSessionClient extends EventEmitter {
                 ? Math.max(createdAt, Math.trunc(metaRecord.updatedAtMs))
                 : createdAt;
         const provenance = SessionTranscriptObservationProvenanceV1Schema.parse(opts.provenance);
+        const awaitDelivery = opts.awaitDelivery !== false;
+        const turnToken = this.turnAssistantTextSnapshotStore.getActiveTurnToken();
         const result = await this.sessionMutationOutbox.enqueueTranscriptMessage(createTranscriptMessageAppendMutation({
             sessionId: this.sessionId,
             localId,
@@ -6242,10 +6306,12 @@ export class ApiSessionClient extends EventEmitter {
             createdAt,
             updatedAt,
             provenance,
-        }));
-        if (result.delivered) {
+        }), { awaitDelivery });
+        if (turnToken && (awaitDelivery ? result.delivered : result.persisted)) {
             this.observeTurnAssistantTextFromSessionContent(content, {
-                source: 'committed',
+                source: awaitDelivery ? 'committed' : 'admitted',
+                turnToken,
+                observedAtMs: updatedAt,
                 localId,
                 sidechainId,
                 provider,
@@ -6531,25 +6597,48 @@ export class ApiSessionClient extends EventEmitter {
         });
     }
 
+    async enqueueSessionEvent(event: SessionEventMessage, id: string = randomUUID()): Promise<void> {
+        await this.enqueueMessageCommit('required', {
+            operation: 'session-event-admission',
+            details: { localId: id, eventType: event.type },
+        }, async () => {
+            const result = await this.sessionMutationOutbox.enqueueTranscriptMessage(createTranscriptMessageAppendMutation({
+                sessionId: this.sessionId,
+                localId: id,
+                content: this.buildOutboundSessionMessagePayload(buildSessionEventContent(event, id)),
+                messageRole: resolveSessionEventMessageRole(),
+                sessionEventType: event.type === 'ready' ? 'ready' : undefined,
+                provenance: { kind: 'non_dependent', source: 'external' },
+            }), { awaitDelivery: false });
+            if (!result.persisted) throw new Error('Session event did not reach durable transcript custody');
+        });
+    }
+
     /** Durable-journal failures surface in the session; the outbox owns when they are reported. */
     private reportDurableMutationDeliveryIssue(issue: SessionMutationDeliveryIssue): void {
-        const subject = issue.mutationKind === 'agent_state_request_settlement'
-            ? 'A permission decision'
-            : 'A session update';
-        const cause = issue.reason === 'agent_state_too_large'
+        const [first] = issue.mutations;
+        const single = issue.mutations.length === 1;
+        const permissionOnly = issue.mutations.every((mutation) => mutation.mutationKind === 'agent_state_request_settlement');
+        const transcriptOnly = issue.mutations.every((mutation) => mutation.mutationKind === 'transcript_message_append');
+        const subject = permissionOnly
+            ? (single ? 'A permission decision' : 'Some permission decisions')
+            : transcriptOnly
+                ? (single ? 'A transcript entry' : 'Some transcript entries')
+                : (single ? 'A session update' : 'Some session updates');
+        const cause = issue.mutations.every((mutation) => mutation.reason === 'agent_state_too_large')
             ? ' because this session\'s agent state exceeds the relay size limit'
             : '';
         const message = issue.disposition === 'dropped'
-            ? `${subject} could not be saved${cause} and was skipped; later messages keep syncing.`
-            : `${subject} keeps failing to save${cause}; new messages from this session may not appear until it clears.`;
-        logger.infoFile('[API] session_mutation_delivery_issue_reported', {
-            sessionId: this.sessionId,
-            mutationId: issue.mutationId,
-            mutationKind: issue.mutationKind,
-            disposition: issue.disposition,
-            reason: issue.reason,
-        });
-        this.sendSessionEvent({ type: 'message', message }, `session-mutation-issue:${issue.disposition}:${issue.mutationId}`);
+            ? `${subject} could not be saved${cause}.${permissionOnly ? '' : ' Parts of this session may be missing.'}`
+            : `${subject} keeps failing to save${cause}. New messages from this session may be delayed.`;
+        for (const mutation of issue.mutations) {
+            logger.infoFile('[API] session_mutation_delivery_issue_reported', {
+                sessionId: this.sessionId,
+                disposition: issue.disposition,
+                ...mutation,
+            });
+        }
+        this.sendSessionEvent({ type: 'message', message }, `session-mutation-issue:${issue.disposition}:${first.mutationId}`);
     }
 
     async sendSessionEventCommitted(
@@ -6899,7 +6988,7 @@ export class ApiSessionClient extends EventEmitter {
             }
             this.observeProviderInputOutcome(
                 outcome,
-                { providerId: producer.providerId, mode },
+                { providerId: producer.providerId, mode, transcriptCommitOrder: producer.transcriptCommitOrder },
                 generation,
             );
         };
@@ -6914,7 +7003,7 @@ export class ApiSessionClient extends EventEmitter {
      */
     private observeProviderInputOutcome(
         outcome: SessionProviderInputOutcome,
-        producer: Pick<SessionProviderInputOutcomeProducer, 'providerId' | 'mode'>,
+        producer: Pick<SessionProviderInputOutcomeProducer, 'providerId' | 'mode' | 'transcriptCommitOrder'>,
         producerGeneration: number,
     ): void {
         const carrierLocalId = readPendingLocalId(outcome.localId);
@@ -6928,7 +7017,7 @@ export class ApiSessionClient extends EventEmitter {
     /** Exact accepted/rejected outcomes are terminal and monotonic per Queue localId. */
     private observeProviderInputOutcomeForLocalId(
         outcome: SessionProviderInputOutcome,
-        producer: Pick<SessionProviderInputOutcomeProducer, 'providerId' | 'mode'>,
+        producer: Pick<SessionProviderInputOutcomeProducer, 'providerId' | 'mode' | 'transcriptCommitOrder'>,
         producerGeneration: number,
     ): void {
         const localId = readPendingLocalId(outcome.localId);
@@ -7117,7 +7206,25 @@ export class ApiSessionClient extends EventEmitter {
             reportAcceptedHandoff('settlement_admitted');
             this.trackAcceptedCanonicalPendingDeliveryResolution(
                 localId,
-                this.resolveAcceptedCanonicalPendingDelivery(localId, authority),
+                producer.transcriptCommitOrder
+                    ? producer.transcriptCommitOrder.runInOrder(() => this.sessionMutationOutbox.enqueueAcceptedPendingSettlement({
+                        localId,
+                        signal: authority.abortSignal,
+                        readPrerequisite: () => {
+                            const claim = this.canonicalPendingDeliveryByLocalId.get(localId);
+                            if (claim?.acceptedDeliveryKind !== 'primary_turn') return null;
+                            const publication = this.ensureCanonicalPendingTurnPublication(localId);
+                            return publication?.published ? null : { turnId: publication?.turnId ?? null };
+                        },
+                        deliver: async () => {
+                            const resolution = this.resolveAcceptedCanonicalPendingDelivery(localId, authority, true);
+                            this.trackAcceptedCanonicalPendingDeliveryResolution(localId, resolution);
+                            await resolution;
+                            return { status: 'finished' };
+                        },
+                        finish: () => this.publishPendingEligibilityWake(),
+                    }))
+                    : this.resolveAcceptedCanonicalPendingDelivery(localId, authority),
             );
             return;
         }
@@ -7922,7 +8029,7 @@ export class ApiSessionClient extends EventEmitter {
         expectedPendingVersion?: number;
         expectedRuntimeActivityRevision?: number;
         pendingQueueDeliveryTiming?: SessionPendingQueueDeliveryTiming;
-        foregroundState?: 'ready' | 'active_steerable' | 'active_unsteerable';
+        foregroundState?: PendingForegroundState;
         onDiagnosticPhase?: (phase: PendingMaterializationDiagnosticPhase) => void;
     } = {}): Promise<{
         didMaterialize: boolean;
@@ -8034,6 +8141,8 @@ export class ApiSessionClient extends EventEmitter {
             };
         } else {
             const recoveryBeforeRequest = this.pendingPublisherRecovery;
+            const custodyLocalIds = [...this.canonicalPendingDeliveryByLocalId.keys()];
+            const acceptedCustodyLocalIds = custodyLocalIds.filter(id => this.providerInputTerminalOutcomeByLocalId.get(id) === 'accepted');
             try {
                 materializeResult = await runSupervisedRequest({
                     supervisor,
@@ -8064,7 +8173,9 @@ export class ApiSessionClient extends EventEmitter {
                             : opts.pendingQueueDeliveryTiming
                                 ?? resolveSessionPendingQueueDeliveryTiming(null),
                         foregroundState: opts.foregroundState ?? this.resolvePendingForegroundState(),
-                        heldLocalIds: [...this.canonicalPendingDeliveryByLocalId.keys()].filter(id => {
+                        ...(custodyLocalIds.length ? { custodyLocalIds } : {}),
+                        ...(acceptedCustodyLocalIds.length ? { acceptedCustodyLocalIds } : {}),
+                        heldLocalIds: custodyLocalIds.filter(id => {
                             const block = this.canonicalPendingDeliveryBlocks.get(id);
                             return !block || block.status !== 'pending' || block.failures <= MAX_PENDING_OUTCOME_WRITES;
                         }),

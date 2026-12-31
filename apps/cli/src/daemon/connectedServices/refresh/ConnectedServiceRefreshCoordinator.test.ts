@@ -2169,6 +2169,21 @@ afterEach(() => {
     };
   }
 
+  it('applies a newer stored credential only to the session reporting its predecessor', async () => {
+    const { coordinator, onAuthUpdated, api } = await buildGroupHomeOwnershipHarness();
+    const binding = { serviceId: 'claude-subscription', profileId: 'workA' } as const;
+    const result = await coordinator.refreshConnectedServiceCredentialForRuntimeAuthFailure({
+      ...binding, sessionId: 'session-group-owner-a',
+      refusedCredential: { accessTokenFingerprint: computeConnectedServiceAccessTokenFingerprint('previous-access') },
+    });
+    expect(result).toMatchObject({ status: 'refreshed', adoptedCurrent: true });
+    expect(api.acquireConnectedServiceRefreshLease).not.toHaveBeenCalled();
+    expect(onAuthUpdated).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      affectedTargets: [expect.objectContaining({ sessionId: 'session-group-owner-a' })],
+      credentialRevision: result.credentialRevision,
+    }));
+  });
+
   it('rotates scheduled Claude credentials with 45 minutes left and passes the retiring expiry to restart owners', async () => {
     let now = 1_000_000;
     const lifetime = 8 * 60 * 60_000;

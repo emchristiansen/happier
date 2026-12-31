@@ -10,7 +10,11 @@ import {
   createClaudeLocalLifecycleTracker,
   isClaudeTaskNotificationUserPromptHook,
 } from '../localControl/claudeLocalLifecycleTracker';
-import { isClaudeMainChainCompactBoundary, readCompactBoundaryTrigger } from '../localControl/readClaudeTranscriptTurnSignal';
+import {
+  isClaudeMainChainCompactBoundary,
+  isClaudeSidechainTranscriptMessage,
+  readCompactBoundaryTrigger,
+} from '../localControl/readClaudeTranscriptTurnSignal';
 import {
   type createClaudeProviderActivityLedger,
 } from '../providerActivity/createClaudeProviderActivityLedger';
@@ -205,6 +209,7 @@ export function createClaudeUnifiedHookLifecycleBridge(opts: Readonly<{
   // escalate into a superseded episode (next turn start, compaction start, dispose, or resolution).
   let turnEndProbeGeneration = 0;
   let terminalSideEffects: Promise<void> = Promise.resolve();
+  let runtimeAuthFailureReports: Promise<void> = Promise.resolve();
   let anonymousPermissionBlockCount = 0;
   let nativeResumeContinuationPending = false;
   let activePromptForRewind: Readonly<{ text: string }> | null = null;
@@ -427,6 +432,22 @@ export function createClaudeUnifiedHookLifecycleBridge(opts: Readonly<{
       });
   };
 
+  /**
+   * Handle a refusal the moment it is seen, never behind an earlier report: the turn it fails and
+   * the sign-in it names are the current ones, and a daemon answer can take minutes. Only input
+   * after the failed turn waits for the reports.
+   */
+  const startRuntimeAuthFailureEvent = (evidence: unknown): void => {
+    const report = (async () => {
+      try {
+        await opts.onRuntimeAuthFailureEvent?.(evidence);
+      } catch (error) {
+        logger.debug('[unified]: failed to run Claude unified terminal runtime-auth side effect', error);
+      }
+    })();
+    runtimeAuthFailureReports = Promise.all([runtimeAuthFailureReports, report]).then(() => undefined);
+  };
+
   const waitForTerminalSideEffects = async (): Promise<void> => {
     await terminalSideEffects.catch(() => undefined);
   };
@@ -538,7 +559,7 @@ export function createClaudeUnifiedHookLifecycleBridge(opts: Readonly<{
     if (sidechain && !containsDefinitiveClaudeOAuthRevocationEvidence(data)) return;
     if (!opts.onRuntimeAuthFailureEvent) return;
     if (!isClaudeRuntimeAuthFailureEvidence(data)) return;
-    chainTerminalSideEffect('runtime-auth', () => opts.onRuntimeAuthFailureEvent?.(data));
+    startRuntimeAuthFailureEvent(data);
   };
 
   const observeProviderPromptStarted = (): void => {
@@ -602,6 +623,10 @@ export function createClaudeUnifiedHookLifecycleBridge(opts: Readonly<{
       );
     }
     await waitForTerminalSideEffects();
+    await runtimeAuthFailureReports;
+    const current = lifecycle?.snapshot();
+    // A turn started while the reports were pending owns the state now.
+    if (current?.active && !current.terminal) return;
     settleIdleAfterTerminalEffects();
   };
 
@@ -754,8 +779,9 @@ export function createClaudeUnifiedHookLifecycleBridge(opts: Readonly<{
       if (isClaudeMainChainCompactBoundary(message)) {
         observeCompactionCompleted(readCompactBoundaryTrigger(message) === 'manual');
       }
-      if (isClaudeRuntimeAuthFailureEvidence(message)) {
-        chainTerminalSideEffect('runtime-auth', () => opts.onRuntimeAuthFailureEvent?.(message));
+      // A helper's file is imported whole, old refusals included. Its live StopFailure hook reports them.
+      if (!isClaudeSidechainTranscriptMessage(message) && isClaudeRuntimeAuthFailureEvidence(message)) {
+        startRuntimeAuthFailureEvent(message);
       }
       const quotaEvidence = mapClaudeRateLimitEventToQuotaEvidence(message);
       if (quotaEvidence.length > 0) {

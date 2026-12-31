@@ -296,7 +296,7 @@ describe('createAcpRuntime Standard ACP provider-input acceptance contract', () 
     });
     await runtime.startOrLoad({ resumeId: null });
     await runtime.steerPrompt('hello', {
-      localId: 'steer', onProviderPromptAccepted: accepted, onProviderPromptUncertain: uncertain,
+      localId: 'steer', onProviderPromptAccepted: accepted, onProviderPromptUnconfirmed: uncertain,
     });
     expect(accepted).not.toHaveBeenCalled();
     expect(uncertain).toHaveBeenCalledTimes(1);

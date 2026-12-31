@@ -4,7 +4,7 @@ import { Platform, View } from 'react-native';
 import { Item } from '@/components/ui/lists/Item';
 import { ItemGroup } from '@/components/ui/lists/ItemGroup';
 import { ItemList } from '@/components/ui/lists/ItemList';
-import { useSettingMutable, useLocalSettingMutable } from '@/sync/domains/state/storage';
+import { useSettingMutable, useLocalSetting, useLocalSettingMutable } from '@/sync/domains/state/storage';
 import { useRouter } from 'expo-router';
 import * as Localization from 'expo-localization';
 import { useUnistyles } from 'react-native-unistyles';
@@ -56,9 +56,12 @@ const UI_FONT_SCALE_PRESETS = {
     large: 1.1,
     xlarge: 1.2,
     xxlarge: 1.3,
+    huge: 1.5,
+    giant: 1.7,
 } as const;
 
 type UiFontScalePresetId = keyof typeof UI_FONT_SCALE_PRESETS;
+const UI_FONT_SCALE_PRESET_IDS = Object.keys(UI_FONT_SCALE_PRESETS) as UiFontScalePresetId[];
 type UiItemDensity = LocalSettings['uiItemDensity'];
 type DetailsPaneTabsBehavior = LocalSettings['detailsPaneTabsBehavior'];
 
@@ -103,7 +106,7 @@ export default React.memo(function AppearanceSettingsScreen() {
     const [showFlavorIcons, setShowFlavorIcons] = useSettingMutable('showFlavorIcons');
     const [showChatCodeBlockWrapControls, setShowChatCodeBlockWrapControls] = useSettingMutable('showChatCodeBlockWrapControls');
     const [wrapChatCodeBlocks, setWrapChatCodeBlocks] = useSettingMutable('wrapChatCodeBlocks');
-    const [themePreference, setThemePreference] = useLocalSettingMutable('themePreference');
+    const themePreference = useLocalSetting('themePreference');
     const [themeProfiles, setThemeProfiles] = useThemeProfilesMutable();
     const [uiFontScale, setUiFontScale] = useLocalSettingMutable('uiFontScale');
     const [uiItemDensity, setUiItemDensity] = useLocalSettingMutable('uiItemDensity');
@@ -152,15 +155,7 @@ export default React.memo(function AppearanceSettingsScreen() {
         return `${activeLightThemeProfile?.name ?? defaultTheme} / ${activeDarkThemeProfile?.name ?? defaultTheme}`;
     }, [activeDarkThemeProfile?.name, activeLightThemeProfile?.name]);
     const textSizeMenuItems = React.useMemo((): readonly DropdownMenuItem[] => {
-        return [
-            { id: 'xxsmall', title: t('settingsAppearance.textSizeOptions.xxsmall') },
-            { id: 'xsmall', title: t('settingsAppearance.textSizeOptions.xsmall') },
-            { id: 'small', title: t('settingsAppearance.textSizeOptions.small') },
-            { id: 'default', title: t('settingsAppearance.textSizeOptions.default') },
-            { id: 'large', title: t('settingsAppearance.textSizeOptions.large') },
-            { id: 'xlarge', title: t('settingsAppearance.textSizeOptions.xlarge') },
-            { id: 'xxlarge', title: t('settingsAppearance.textSizeOptions.xxlarge') },
-        ];
+        return UI_FONT_SCALE_PRESET_IDS.map((id) => ({ id, title: t(`settingsAppearance.textSizeOptions.${id}`) }));
     }, []);
 
     const detailsTabsMenuItems = React.useMemo(() => {
@@ -261,11 +256,10 @@ export default React.memo(function AppearanceSettingsScreen() {
     }, []);
 
     const selectedTextSizeId = React.useMemo(() => {
-        const entries = Object.entries(UI_FONT_SCALE_PRESETS) as Array<[UiFontScalePresetId, number]>;
         let best: UiFontScalePresetId = 'default';
         let bestDist = Number.POSITIVE_INFINITY;
-        for (const [id, scale] of entries) {
-            const dist = Math.abs((uiFontScale ?? 1) - scale);
+        for (const id of UI_FONT_SCALE_PRESET_IDS) {
+            const dist = Math.abs((uiFontScale ?? 1) - UI_FONT_SCALE_PRESETS[id]);
             if (dist < bestDist) {
                 bestDist = dist;
                 best = id;
@@ -279,27 +273,27 @@ export default React.memo(function AppearanceSettingsScreen() {
         setUiFontScale(UI_FONT_SCALE_PRESETS[itemId]);
     }, [setUiFontScale]);
 
-    const applyThemeSelection = useApplyThemeSelection({ themePreference, setThemePreference, setThemeProfiles, reduceMotion });
+    const applyThemeSelection = useApplyThemeSelection({ themePreference, setThemeProfiles, reduceMotion });
 
     const selectCurrentTheme = React.useCallback((option: ThemeSelectionOption) => {
         if (option.kind === 'adaptive') {
-            applyThemeSelection('adaptive', safeThemeProfiles);
+            applyThemeSelection(safeThemeProfiles, 'adaptive');
             return;
         }
 
         applyThemeSelection(
-            option.preferredMode,
             setActiveThemeProfileForMode(
                 safeThemeProfiles,
                 option.preferredMode,
                 option.kind === 'base' ? null : option.id,
             ),
+            option.preferredMode,
         );
     }, [applyThemeSelection, safeThemeProfiles]);
 
     const selectThemeProfileForMode = React.useCallback((mode: ThemeProfileMode, profileId: string | null) => {
-        applyThemeSelection(themePreference, setActiveThemeProfileForMode(safeThemeProfiles, mode, profileId));
-    }, [applyThemeSelection, safeThemeProfiles, themePreference]);
+        applyThemeSelection(setActiveThemeProfileForMode(safeThemeProfiles, mode, profileId));
+    }, [applyThemeSelection, safeThemeProfiles]);
 
     // Ensure we have a valid style for display, defaulting to gradient for unknown values
     const displayStyle = normalizeAvatarStyleId(avatarStyle);

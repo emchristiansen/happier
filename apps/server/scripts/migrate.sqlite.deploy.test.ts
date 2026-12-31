@@ -70,7 +70,7 @@ describe("migrate.sqlite.deploy.ts", () => {
 
         const databasePath = join(lightDataDir, "happier-server-light.sqlite");
         expect(env.DATABASE_URL).toBe(
-            `file:${databasePath}?socket_timeout=30&connection_limit=1`,
+            `file:${databasePath}?socket_timeout=60&connection_limit=1`,
         );
         expect(schemaSyncCalls).toEqual([serverRoot]);
 
@@ -85,7 +85,7 @@ describe("migrate.sqlite.deploy.ts", () => {
                 ).get(migrationName),
             ).toMatchObject({ migration_name: migrationName });
             expect(db.prepare("SELECT timeout FROM BusyTimeoutProbe").get()).toMatchObject({
-                timeout: 30_000,
+                timeout: 60_000,
             });
         } finally {
             db.close();

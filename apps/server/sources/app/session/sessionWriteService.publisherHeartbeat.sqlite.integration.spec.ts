@@ -126,7 +126,7 @@ describe("a transcript write fenced by its publisher (SQLite)", () => {
             }
             const claim = materializeNextPendingMessage({
                 actorUserId: account.id, sessionId: binding.sessionId,
-                trustedPublisherFence: { ...binding, committedFence: current.committedFence },
+                trustedPublisherFence: { ...binding, publisherGeneration: current.publisherGeneration },
             });
             for (let i = 48; i < 96; i++) {
                 writes.push(create(i));

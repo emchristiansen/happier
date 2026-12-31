@@ -31,7 +31,7 @@ import { createCodexAppServerTestEnvScope, writeFakeCodexAppServerScript } from 
 
 // This fixed Node peer spawns no descendants. Mock only the host census; real child
 // termination and the app-server client's awaited close remain part of cleanup.
-vi.mock('ps-list', () => ({ default: vi.fn().mockResolvedValue([]) }));
+vi.mock('@/agent/runtime/process/listProcessParents', () => ({ default: vi.fn().mockResolvedValue([]) }));
 
 const offlineBoundary = vi.hoisted(() => {
   vi.stubEnv('HAPPIER_LOG_LEVEL', 'info');
@@ -123,6 +123,10 @@ vi.mock('@/api/session/connection/createSessionSocketTransport', () => ({
 
 vi.mock('@/api/session/mutations/createSessionMutationOutbox', () => ({
   createSessionMutationOutbox: (params: CreateSessionMutationOutboxParams): SessionMutationOutbox => ({
+    enqueueAcceptedPendingSettlement: async (operation) => {
+      try { await operation.deliver(); } finally { operation.finish(); }
+    },
+    enqueueLiveTranscriptMessages: async (batch) => batch.map(() => Promise.resolve(null)),
     enqueueAgentStateRequestSettlement: async () => ({ persisted: true, delivered: true }),
     // A delivered turn mutation publishes its turn, which accepted primary-turn Pending awaits.
     enqueueSessionTurn: async (mutation) => {

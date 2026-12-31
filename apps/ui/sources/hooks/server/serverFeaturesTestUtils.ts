@@ -176,6 +176,7 @@ export function buildServerFeaturesResponse(overrides: FixtureOverrides = {}): F
                 login: {
                     keyChallenge: { enabled: true },
                 },
+                signOutEverywhere: { enabled: true },
                 pairing: {
                     desktopQrMobileScan: { enabled: overrides.pairingDesktopQrMobileScanEnabled ?? true },
                 },

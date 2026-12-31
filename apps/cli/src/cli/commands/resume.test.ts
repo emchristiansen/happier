@@ -532,6 +532,19 @@ describe('happier resume', () => {
     }
   });
 
+  function resumeCodexPool() {
+    const groupId = 'codex-all';
+    const serviceId = 'openai-codex';
+    return {
+      v: 1, groupId, serviceId, displayName: null,
+      policy: { v: 1, strategy: 'per_session_softmax', autoSwitch: true },
+      activeProfileId: null, generation: 1, runtimeStateRevision: 0, state: { v: 1 },
+      members: [{ v: 1, serviceId, groupId, profileId: 'work', priority: 1, enabled: true,
+        state: { v: 1 }, createdAt: 1, updatedAt: 1 }],
+      createdAt: 1, updatedAt: 1,
+    };
+  }
+
   it.each(['profile', 'group'] as const)('materializes the persisted Codex %s binding before direct terminal resume dispatch', async (selection) => {
     const home = await mkdtemp(join(tmpdir(), 'happier-resume-connected-home-'));
     const directory = await mkdtemp(join(tmpdir(), 'happier-resume-connected-dir-'));
@@ -596,6 +609,11 @@ describe('happier resume', () => {
           res.end(JSON.stringify({ mode: 'e2ee', updatedAt: now }));
           return;
         }
+        if (url.pathname === '/v3/connect/openai-codex/groups' || url.pathname === '/v3/connect/openai-codex/groups/codex-all') {
+          const group = resumeCodexPool();
+          res.end(JSON.stringify(url.pathname.endsWith('/groups') ? { groups: [group] } : { group }));
+          return;
+        }
         if (req.method === 'GET' && url.pathname === '/v3/connect/openai-codex/profiles/work/credential/health') {
           res.end(JSON.stringify({ profileId: 'work', status: 'connected', health: null }));
           return;
@@ -610,19 +628,6 @@ describe('happier resume', () => {
               expiresAt: now + 3_600_000,
             },
           }));
-          return;
-        }
-        if (url.pathname === '/v3/connect/openai-codex/groups/codex-all') {
-          const groupId = 'codex-all';
-          const serviceId = 'openai-codex';
-          res.end(JSON.stringify({ group: {
-            v: 1, groupId, serviceId, displayName: null,
-            policy: { v: 1, strategy: 'per_session_softmax', autoSwitch: true },
-            activeProfileId: null, generation: 1, runtimeStateRevision: 0, state: { v: 1 },
-            members: [{ v: 1, serviceId, groupId, profileId: 'work', priority: 1, enabled: true,
-              state: { v: 1 }, createdAt: 1, updatedAt: 1 }],
-            createdAt: 1, updatedAt: 1,
-          } }));
           return;
         }
         if (url.pathname === '/v2/connect/openai-codex/profiles') {
@@ -689,7 +694,12 @@ describe('happier resume', () => {
         const codexHome = process.env.CODEX_HOME;
         expect(codexHome).toBeTypeOf('string');
         expect(process.env.CODEX_SQLITE_HOME).toBe(codexHome);
-        expect(JSON.parse(process.env.HAPPIER_SESSION_CONNECTED_SERVICES_BINDINGS_JSON ?? 'null')).toEqual(connectedServices);
+        const resumed = JSON.parse(process.env.HAPPIER_SESSION_CONNECTED_SERVICES_BINDINGS_JSON ?? 'null');
+        if (selection === 'group') expect(resumed).toEqual(connectedServices);
+        else expect(resumed).toMatchObject({ v: 1, bindingsByServiceId: {
+          'openai-codex': { source: 'connected', selection: 'group', groupId: 'codex-all', initialProfileId: 'work',
+            materializedAssignment: { profileId: 'work', reason: 'initial_requested' } },
+        } });
         expect(JSON.parse(process.env.HAPPIER_SESSION_CONNECTED_SERVICE_MATERIALIZATION_IDENTITY_V1_JSON ?? 'null')).toEqual(materializationIdentity);
         expect(JSON.parse(process.env.HAPPIER_CONNECTED_SERVICE_SELECTIONS_JSON ?? '[]')).toEqual([
           {
@@ -740,10 +750,10 @@ describe('happier resume', () => {
       });
 
       expect(agentHandler).toHaveBeenCalledTimes(1);
-      // Direct resume checks the selected profile's health by its exact key, never the service-wide list.
+      // Pool selection checks member eligibility. Credential admission still requires the exact profile health.
       expect(requestedPaths).toContain('/v3/connect/openai-codex/profiles/work/credential/health');
-      if (selection === 'profile') expect(requestedPaths).not.toContain('/v2/connect/openai-codex/profiles');
-      else expect(requestedPaths).toContain('/v3/connect/openai-codex/groups/codex-all');
+      if (selection === 'profile') expect(requestedPaths).toContain('/v3/connect/openai-codex/groups');
+      expect(requestedPaths).toContain('/v3/connect/openai-codex/groups/codex-all');
       expect(process.env.CODEX_HOME).toBe(prevCodexHome);
       expect(process.env.CODEX_SQLITE_HOME).toBe(prevCodexSqliteHome);
       expect(process.env.HAPPIER_SESSION_CONNECTED_SERVICES_BINDINGS_JSON).toBe(prevBindingsEnv);
@@ -836,6 +846,11 @@ describe('happier resume', () => {
         res.setHeader('content-type', 'application/json');
         if (req.method === 'GET' && url.pathname === '/v1/account/encryption') {
           res.end(JSON.stringify({ mode: 'e2ee', updatedAt: now }));
+          return;
+        }
+        if (url.pathname === '/v3/connect/openai-codex/groups' || url.pathname === '/v3/connect/openai-codex/groups/codex-all') {
+          const group = resumeCodexPool();
+          res.end(JSON.stringify(url.pathname.endsWith('/groups') ? { groups: [group] } : { group }));
           return;
         }
         if (req.method === 'GET' && url.pathname === '/v3/connect/openai-codex/profiles/work/credential/health') {
@@ -933,9 +948,9 @@ describe('happier resume', () => {
       })).rejects.toThrow(/Codex ACP is enabled/);
 
       expect(agentHandler).not.toHaveBeenCalled();
-      // Direct resume checks the selected profile's health by its exact key, never the service-wide list.
+      // Pool selection checks member eligibility. Credential admission still requires the exact profile health.
       expect(requestedPaths).toContain('/v3/connect/openai-codex/profiles/work/credential/health');
-      expect(requestedPaths).not.toContain('/v2/connect/openai-codex/profiles');
+      expect(requestedPaths).toContain('/v3/connect/openai-codex/groups');
       await expectPathRemoved(materializedRoot);
     } finally {
       await new Promise<void>((resolve, reject) => {

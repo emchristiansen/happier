@@ -1,4 +1,6 @@
+import { db } from "@/storage/db";
 import { resolveAuthPolicyFromEnv } from "@/app/auth/authPolicy";
+import { isSignInCurrent, type SignIn } from "@/app/auth/signIn/signIn";
 import type { LoginEligibilityResult } from "@/app/auth/loginEligibilityResult";
 import { readAccountStanding, type AccountStanding } from "@/app/auth/accountStanding";
 import { accountStandingCache } from "@/app/auth/accountStandingCache";
@@ -15,6 +17,8 @@ export async function enforceLoginEligibility(params: {
     accountId: string;
     env: NodeJS.ProcessEnv;
     now?: Date;
+    /** The presented token's sign-in. Every caller that admits a token must pass it; issuing a new one has none yet. */
+    signIn?: SignIn;
 }): Promise<LoginEligibilityResult> {
     const accountId = params.accountId.toString().trim();
     if (!accountId) return { ok: false, statusCode: 401, error: "invalid-token" };
@@ -23,6 +27,16 @@ export async function enforceLoginEligibility(params: {
     // The account row and its disable marker are cached for a bounded time; see accountStandingCache.ts.
     const standing = await accountStandingCache.resolve(accountId, readAccountStanding);
     if (standing.kind !== "active") return REJECTION_BY_STANDING[standing.kind];
+    if (params.signIn) {
+        try {
+            if (params.signIn.accountId !== accountId || !await isSignInCurrent(db, params.signIn)) {
+                return { ok: false, statusCode: 401, error: "sign-in-ended" };
+            }
+        } catch (error) {
+            log({ module: "auth-login-eligibility", level: "error" }, "Failed to check sign-in", { accountId, error });
+            return { ok: false, statusCode: 503, error: "upstream_error" };
+        }
+    }
 
     if (policy.requiredLoginProviders.length === 0) {
         return { ok: true };

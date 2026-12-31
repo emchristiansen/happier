@@ -13,9 +13,9 @@ export async function createPendingClaimRelay(ids: readonly string[]) {
     const { materializeNextPendingMessageForCurrentPublisherInTx } = await import(`${pending}/materializeNextPendingMessage.ts`);
     const { serializePendingMaterializedMessage } = await import(`${pending}/serializePendingMaterializedMessage.ts`);
     const now = new Date();
-    const fence = { accountId: 'u1', sessionId: 's1', machineId: 'machine-1', committedFence: now };
+    const fence = { accountId: 'u1', sessionId: 's1', machineId: 'machine-1', publisherGeneration: 1n };
     const session = {
-        accountId: fence.accountId, active: true, archivedAt: null, lastActiveAt: now, updatedAt: now,
+        accountId: fence.accountId, publisherGeneration: fence.publisherGeneration, publisherGenerationLastActiveAt: now, active: true, archivedAt: null, lastActiveAt: now, updatedAt: now,
         encryptionMode: 'plain', pendingCount: ids.length, pendingVersion: 1, pendingBlockedCount: 0,
     };
     const rows = ids.map(localId => ({

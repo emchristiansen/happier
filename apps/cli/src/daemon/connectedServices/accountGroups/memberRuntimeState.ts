@@ -20,7 +20,7 @@ import type {
   ConnectedServiceAuthGroupQuotaSnapshot,
 } from './selection/selectConnectedServiceAuthGroupCandidate';
 import {
-  connectedServiceAuthGroupMeterHasRemainingQuota as meterHasRemainingQuota,
+  connectedServiceAuthGroupMetersProveRemainingQuota as metersProveRemainingQuota,
   connectedServiceAuthGroupSnapshotProvesQuotaUsable as snapshotProvesQuotaUsable,
   connectedServiceAuthGroupSnapshotProvesRateLimitUsable as snapshotProvesRateLimitUsable,
   isConnectedServiceAuthGroupUsageMeter as isQuotaMeter,
@@ -383,10 +383,9 @@ function windowsProveQuotaRecovery(
   const readable = usageMeters.filter(isReadableMeter);
   if (failureLimitId && meters.some((meter) => meter.providerLimitId?.trim())) {
     const matching = readable.filter((meter) => meter.providerLimitId === failureLimitId);
-    return matching.length > 0 && matching.every(meterHasRemainingQuota);
+    return metersProveRemainingQuota(matching);
   }
-  return readable.length > 0 && readable.every((meter) => meterHasRemainingQuota(meter)
-    && (!failureLimitId || previousReset === null || (meter.resetAtMs !== null && meter.resetAtMs > previousReset)));
+  return metersProveRemainingQuota(readable) && readable.every((meter) => (!failureLimitId || previousReset === null || (meter.resetAtMs !== null && meter.resetAtMs > previousReset)));
 }
 
 /** Whether a read can read the failure's named window (rereadHeldMembers reports why a hold stays). */
@@ -532,6 +531,27 @@ function resolvePlanInvalidRetryAtMs(retryAtMs: number | null, observedAtMs: num
 /** The recorded failure kind of a usage limit that limits one model on the account (a spent Fable week). */
 export const MODEL_SCOPED_USAGE_LIMIT_FAILURE_KIND = 'model_usage_limit';
 
+/**
+ * The limit that the latest observation names. A provider can report one rejection twice, and only one
+ * report names the limit, in either order. An unnamed observation takes the name from the other report
+ * when both declare the same reset, which identifies one rejection; otherwise its limit stays unknown.
+ */
+function resolveLastFailureProviderLimitId(input: Readonly<{
+  existing: ConnectedServiceAuthGroupMemberRuntimeState;
+  existingIsLatest: boolean;
+  reason: string;
+  providerLimitId: string | null;
+  providerResetsAtMs: number | null;
+}>): string | null {
+  const existingLimitId = input.existing.lastFailureProviderLimitId?.trim() || null;
+  const latestLimitId = input.existingIsLatest ? existingLimitId : input.providerLimitId;
+  if (latestLimitId) return latestLimitId;
+  const describesSameRejection = input.existing.lastFailureKind === input.reason
+    && input.providerResetsAtMs !== null
+    && input.providerResetsAtMs === numberOrNull(input.existing.providerResetsAtMs);
+  return describesSameRejection ? existingLimitId ?? input.providerLimitId : null;
+}
+
 export function buildObservedFailureMemberRuntimeState(input: Readonly<{
   existing: ConnectedServiceAuthGroupMemberRuntimeState | null;
   policy: ConnectedServiceAuthGroupPolicyV1;
@@ -547,6 +567,14 @@ export function buildObservedFailureMemberRuntimeState(input: Readonly<{
 }>): ConnectedServiceAuthGroupMemberRuntimeState {
   const existing = input.existing ?? {};
   const newerObservation = (existing.lastObservedAtMs ?? -1) > input.observedAtMs;
+  const isLimitFailure = input.reason === 'usage_limit' || input.reason === 'rate_limit';
+  const lastFailureProviderLimitId = resolveLastFailureProviderLimitId({
+    existing,
+    existingIsLatest: newerObservation,
+    reason: input.reason,
+    providerLimitId: isLimitFailure ? input.providerLimitId?.trim() || null : null,
+    providerResetsAtMs: numberOrNull(input.providerResetsAtMs),
+  });
   const state: ConnectedServiceAuthGroupMemberRuntimeState = {
     ...(existing.cooldownUntilMs === undefined ? {} : { cooldownUntilMs: existing.cooldownUntilMs }),
     ...(existing.exhaustedUntilMs === undefined ? {} : { exhaustedUntilMs: existing.exhaustedUntilMs }),
@@ -560,15 +588,13 @@ export function buildObservedFailureMemberRuntimeState(input: Readonly<{
     ...(existing.validationBlockedUntilMs === undefined ? {} : { validationBlockedUntilMs: existing.validationBlockedUntilMs }),
     ...(existing.autoDisabledReason === undefined ? {} : { autoDisabledReason: existing.autoDisabledReason }),
     ...(existing.lastFailureCode === undefined ? {} : { lastFailureCode: existing.lastFailureCode }),
+    ...(lastFailureProviderLimitId === null ? {} : { lastFailureProviderLimitId }),
     ...(newerObservation ? {
       lastFailureKind: existing.lastFailureKind,
-      ...(existing.lastFailureProviderLimitId === undefined ? {} : { lastFailureProviderLimitId: existing.lastFailureProviderLimitId }),
       lastObservedAtMs: existing.lastObservedAtMs,
       ...(existing.lastObservedPlanType === undefined ? {} : { lastObservedPlanType: existing.lastObservedPlanType }),
     } : {
       lastFailureKind: input.reason,
-      ...((input.reason === 'usage_limit' || input.reason === 'rate_limit') && input.providerLimitId?.trim()
-        ? { lastFailureProviderLimitId: input.providerLimitId.trim() } : {}),
       lastObservedAtMs: input.observedAtMs,
       ...(input.planType ? { lastObservedPlanType: input.planType } : {}),
     }),

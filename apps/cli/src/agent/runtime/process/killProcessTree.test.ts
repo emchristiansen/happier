@@ -3,12 +3,12 @@ import { once } from 'node:events';
 import fs, { existsSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import psList from 'ps-list';
+import listProcessParents from '@/agent/runtime/process/listProcessParents';
 import { withTempDir } from '@/testkit/fs/tempDir';
 
 // Process enumeration is an OS boundary; preserve the real listing outside the controlled discovery race.
-vi.mock('ps-list', async importOriginal => {
-  const actual = await importOriginal<typeof import('ps-list')>();
+vi.mock('@/agent/runtime/process/listProcessParents', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/agent/runtime/process/listProcessParents')>();
   return { ...actual, default: vi.fn(actual.default) };
 });
 
@@ -17,8 +17,83 @@ import { killProcessTree } from '@/agent/runtime/process/killProcessTree';
 // The shared CJS owner accepts an injected enumeration boundary.
 import { killProcessTree as terminate, killProcessTreeGuarded as terminateGuarded } from '../../../../scripts/process_tree.cjs';
 import { logger } from '@/ui/logger';
+import { killProcessTree as terminateProcessTree } from '../../../../scripts/process_tree.cjs';
 
 describe('killProcessTree', () => {
+  it('keeps the verified root available for another census when descendant discovery fails', async () => {
+    const pid = 123_456_789;
+    const childPid = pid + 1;
+    const signal = vi.spyOn(process, 'kill').mockImplementation(() => true);
+    const retainDescendants = vi.fn(async () => true);
+    let enumerations = 0;
+    try {
+      await expect(terminateProcessTree({ pid, processInstanceFingerprint: 'root-start' }, {
+        graceMs: 1,
+        readProcessInstanceFingerprint: (target) => target === pid ? 'root-start' : 'child-start',
+        retainDescendants,
+      }, async () => {
+        if (++enumerations === 1) return [{ pid: childPid, ppid: pid }];
+        throw Object.assign(new Error('process enumeration failed'), { code: 'EIO' });
+      })).rejects.toMatchObject({ code: 'process_tree_termination_incomplete', discoveryFailed: true });
+      expect(signal.mock.calls.filter(([, sent]) => sent !== 0)).toEqual([]);
+      expect(retainDescendants).toHaveBeenCalledWith([
+        { pid: childPid, processInstanceFingerprint: 'child-start', ancestryUnverified: true },
+      ]);
+    } finally {
+      signal.mockRestore();
+    }
+  });
+
+  it.each([false, true])('preserves the retained root when a later census finds a new descendant (first census has children: %s)', async (initialChild) => {
+    const pid = 123_456_789;
+    const first = initialChild ? [{ pid: pid + 1, ppid: pid }] : [];
+    let enumerations = 0;
+    const signal = vi.spyOn(process, 'kill').mockImplementation(() => true);
+    const retainDescendants = vi.fn(async () => true);
+    try {
+      await expect(terminateProcessTree({ pid, processInstanceFingerprint: `start:${pid}` }, {
+        graceMs: 1,
+        readProcessInstanceFingerprint: target => `start:${target}`,
+        retainDescendants,
+      }, async () => ++enumerations === 1 ? first : [...first, { pid: pid + 2, ppid: pid }]))
+        .rejects.toMatchObject({ code: 'process_tree_termination_incomplete', discoveryFailed: true });
+      expect(signal.mock.calls.filter(([, sent]) => sent !== 0)).toEqual([]);
+      expect(retainDescendants).toHaveBeenCalledWith(expect.arrayContaining([
+        { pid: pid + 2, processInstanceFingerprint: `start:${pid + 2}`, ancestryUnverified: true },
+      ]));
+    } finally {
+      signal.mockRestore();
+    }
+  });
+
+  it.each([1, 2])('reports incomplete cleanup if a retained client exits during census %i with a live child', async (exitDuringCensus) => {
+    const pid = 123_456_789;
+    const childPid = pid + 1;
+    let originalRootAlive = true;
+    const signals = vi.spyOn(process, 'kill').mockImplementation((targetPid) => {
+      if (targetPid === pid && !originalRootAlive) {
+        throw Object.assign(new Error('root exited'), { code: 'ESRCH' });
+      }
+      return true;
+    });
+    let reads = 0;
+    try {
+      await expect(terminateProcessTree({ pid, processInstanceFingerprint: 'root-start' }, {
+        graceMs: 1,
+        readProcessInstanceFingerprint: (targetPid) => targetPid === childPid
+          ? 'child-start' : originalRootAlive ? 'root-start' : null,
+        retainDescendants: async () => true,
+      }, async () => {
+        reads += 1;
+        if (reads === exitDuringCensus) originalRootAlive = false;
+        return reads === 1 ? [{ pid: childPid, ppid: pid }] : [];
+      })).rejects.toMatchObject({ code: 'process_tree_termination_incomplete', discoveryFailed: true });
+      expect(signals.mock.calls.filter(([target, signal]) => target === childPid && signal !== 0)).toEqual([]);
+    } finally {
+      signals.mockRestore();
+    }
+  });
+
   it.runIf(process.platform !== 'win32').each(['lost', 'captured'] as const)('does not signal an exited root while cleaning %s descendants discovered across its exit', async discovery => {
     await withTempDir('process-tree-discovery-exit-', async directory => {
       const ackPath = join(directory, 'provider-alive');
@@ -26,9 +101,9 @@ describe('killProcessTree', () => {
         process.on('SIGUSR2', () => require('node:fs').writeFileSync(${JSON.stringify(ackPath)}, 'alive'));
         setInterval(() => {}, 1000);
       `);
-      const enumerate = vi.mocked(psList).getMockImplementation();
+      const enumerate = vi.mocked(listProcessParents).getMockImplementation();
       if (!enumerate) throw new Error('Expected the real process enumeration boundary');
-      vi.mocked(psList).mockImplementationOnce(async () => {
+      vi.mocked(listProcessParents).mockImplementationOnce(async () => {
         const captured = discovery === 'captured' ? await enumerate() : undefined;
         const exited = once(parent, 'exit');
         parent.kill('SIGKILL');
@@ -57,7 +132,7 @@ describe('killProcessTree', () => {
         expect(result).toEqual({ rootObservedAlive: false, coverage: 'snapshot' });
       } finally {
         recycled.mockRestore();
-        vi.mocked(psList).mockImplementation(enumerate);
+        vi.mocked(listProcessParents).mockImplementation(enumerate);
         parent.kill('SIGKILL');
         await killProcessTree({ pid: childPid }, { graceMs: 25 });
       }
@@ -72,10 +147,10 @@ describe('killProcessTree', () => {
     const defunct = vi.spyOn(process, 'kill').mockImplementation((pid, requestedSignal) => (
       pid === child.pid ? true : signal(pid, requestedSignal)
     ));
-    vi.mocked(psList).mockClear();
+    vi.mocked(listProcessParents).mockClear();
     try {
       await expect(killProcessTree(child, { graceMs: 25 })).resolves.toEqual({ rootObservedAlive: false, coverage: 'snapshot' });
-      expect(psList).not.toHaveBeenCalled();
+      expect(listProcessParents).not.toHaveBeenCalled();
       expect(defunct).not.toHaveBeenCalled();
     } finally {
       defunct.mockRestore();
@@ -95,7 +170,7 @@ describe('killProcessTree', () => {
     });
     try {
       await expect(killProcessTree(child, { graceMs: 25 })).resolves.toEqual({ rootObservedAlive: true, coverage: 'snapshot' });
-      expect(child.signalCode).toBe('SIGTERM');
+      await vi.waitFor(() => expect(child.signalCode).toBe('SIGTERM'), { timeout: 3_000 });
       expect(postExitRootSignals).toEqual([]);
     } finally {
       recycled.mockRestore();

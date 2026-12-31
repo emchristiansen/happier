@@ -55,6 +55,14 @@ export type ConnectedServiceCredentialRefreshResult = Readonly<{
   mutationKind?: 'provider_context';
   /** Expiry of the credential still held by a runner after a scheduled Claude rotation. */
   previousCredentialExpiresAt?: number;
+  /** The stored credential already replaced the refused one: nothing was renewed or distributed. */
+  adoptedCurrent?: true;
+}>;
+
+/** What a runtime knows about the credential its provider refused. */
+export type RefusedRuntimeCredential = Readonly<{
+  credentialRevision?: string | null;
+  accessTokenFingerprint?: string | null;
 }>;
 
 export type ConnectedServiceRuntimeAuthCredentialRefreshResult =

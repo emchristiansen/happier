@@ -19,7 +19,7 @@ const sessionTable = vi.hoisted(() => ({
         const row = store.row;
         if (!row) return { count: 0 };
         for (const [k, v] of Object.entries(where)) {
-            if (k === "AND") continue;
+            if (k === "AND" || (k === "pendingMessages" && "none" in (v as object))) continue; // This fixture has no pending rows.
             const cur = row[k];
             const ok = (cur instanceof Date && v instanceof Date) ? cur.getTime() === (v as Date).getTime() : cur === v;
             if (!ok) return { count: 0 };

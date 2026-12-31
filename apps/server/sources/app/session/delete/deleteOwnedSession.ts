@@ -42,14 +42,8 @@ export async function deleteOwnedSession(params: {
             if (batch) return batch;
         }
 
-        const recipientAccountIds = new Set<string>();
-        recipientAccountIds.add(session.accountId);
-        for (const share of session.shares) {
-            recipientAccountIds.add(share.sharedWithUserId);
-        }
-
         const recipientCursors: Array<{ accountId: string; cursor: number }> = [];
-        for (const accountId of recipientAccountIds) {
+        for (const accountId of session.recipientAccountIds) {
             const cursor = await markAccountChanged(tx as any, {
                 accountId,
                 kind: 'session',

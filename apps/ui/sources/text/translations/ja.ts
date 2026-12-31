@@ -301,6 +301,7 @@ const jaAcpCatalogSettingsExtension = {
     acpCatalogCapabilities: '機能',
     acpCatalogTransportProfile: '転送プロファイル',
     acpCatalogSupportsLoadSession: 'セッションの再開をサポート',
+    acpCatalogSupportsInFlightSteer: 'ターン中のメッセージをサポート',
     acpCatalogSupportsModes: 'モードをサポート',
     acpCatalogSupportsModels: 'モデルをサポート',
     acpCatalogSupportsConfigOptions: '設定オプションをサポート',
@@ -821,6 +822,8 @@ export const ja: TranslationStructure = {
         codeNotFound: 'そのコードはまだ見つかりません。購入を完了したばかりの場合は、1 分ほどしてからもう一度お試しください。',
         codeConflict: 'このアカウントにはすでに別のサポーターコードがあります。',
         thanksTitle: 'ありがとうございます。',
+        thanksAgainTitle: 'あらためて、ありがとうございます。',
+        thanksNumberPending: 'ストアが購入を確認すると、番号がパスに表示されます。',
         thanksNumberLine: ({ number }: { number: string }) => `サポーター No. ${number}`,
         thanksBody: ({ number }: { number: string }) => `あなたはサポーター No. ${number} です。パックはずっとあなたのものです。`,
         contributorHeadline: 'Happier コントリビューター',
@@ -1513,6 +1516,11 @@ export const ja: TranslationStructure = {
     moreActions: "その他の操作",
     moreActionsHint: "追加の操作メニューを開きます",
     cancel: "キャンセル",
+    primaryModifierBypassWarning: {
+        title: '警告',
+        body: ({ modifier }: { modifier: string }) => `${modifier} を押しながらこのコントロールをクリックすると、確認がスキップされます。この確認はこのデバイスで一度だけ必要です。セッションの停止、メッセージの削除、メッセージの今すぐ送信に適用されます。`,
+        acknowledge: '了解',
+    },
     close: "閉じる",
     minimizeWindow: "ウィンドウを最小化",
     maximizeWindow: "ウィンドウを最大化",
@@ -1847,6 +1855,7 @@ export const ja: TranslationStructure = {
       fxSubtitleExperimental: "FX CLI（実験）",
       droidSubtitleExperimental: "Factory Droid CLI（実験）",
       codebuddySubtitleExperimental: "CodeBuddy Code CLI（実験）",
+      gooseSubtitleExperimental: "goose CLI（実験）",
       customAcpSubtitleExperimental: "カスタム ACP CLI（実験）",
       grokSubtitleExperimental: "Grok Build CLI（実験）",
       piSubtitleExperimental: "Pi CLI（実験）",
@@ -1980,6 +1989,10 @@ export const ja: TranslationStructure = {
     working: "作業中...",
     workingRetained: "作業中、更新待ち…",
     keptInAttention: "「確認が必要」に保持中",
+    lastTurnFailed: '前回のターンは失敗しました',
+    lastTurnFailedBecause: ({ reason }: { reason: string }) => `前回のターンは失敗しました: ${reason}`,
+    failureSignInRequired: 'サインインが必要です',
+    failureUsageLimit: '使用上限に到達',
     archiving: "アーカイブ中…",
     backgroundActive: ({ count }: { count: number }) => `バックグラウンドで${count}件実行中`,
     activityUnknown: "アクティビティの状態を確認できません",
@@ -2714,6 +2727,7 @@ localTailscale: {
     systemTaskCurrentStepLabel: "現在の手順",
     systemTaskLatestUpdateLabel: "最新の更新",
     systemTaskBridgeUnavailable: "このビルドではシステムタスクをまだ利用できません。",
+    desktopSetupHelperMissing: "Happier Desktop に同梱のセットアップツール（hsetup）が見つかりません。インストール済みのアプリを開いてください。問題が続く場合は公式インストーラーをもう一度実行してください。",
     systemTaskStartFailed: "システムタスクを開始できませんでした。",
     appearance: "外観",
     appearanceSubtitle: "アプリの見た目をカスタマイズ",
@@ -3123,8 +3137,8 @@ localTailscale: {
         subtitle: ({ settings, resolved }: { settings: string; resolved: string }) => `settings.json: ${settings} • resolved: ${resolved}`,
       },
       accountMismatch: {
-        title: "アカウント不一致（UI vs デーモン）",
-        subtitle: ({ ui, machine }: { ui: string; machine: string }) => `UI: ${ui} • デーモン: ${machine}`,
+        title: "アプリと CLI で使用しているアカウントが異なります",
+        subtitle: ({ ui, machine }: { ui: string; machine: string }) => `アプリ: ${ui} • CLI: ${machine}`,
         steps: {
           signInSameAccount: "UI と CLI を同じサーバーの同じアカウントでサインインしてください。",
           cliReauth: "CLIでログアウトし、正しいサーバーで再認証してください。",
@@ -3177,6 +3191,7 @@ localTailscale: {
       toggleSubtitleDefaultOn: "このサービスのアカウントのクォータとリセット時刻を表示します。",
       noticeTitle: "アカウントの状態について",
       noticeBody: "Google のアカウントサービスから使用量を読み取ります。Google はこれらのサービスへのサードパーティからのアクセスを公式にはサポートしていません。有効にするかどうかはご自身でご判断ください。",
+      devinNoticeBody: "使用量の上限を確認するため、Devin CLI のログイン認証情報を Devin のアカウントサービスに送信します。",
       learnMore: "詳細",
     },
     importAccounts: {
@@ -3629,9 +3644,9 @@ localTailscale: {
       openGithubTokenTemplateTitle: "GitHub トークンを作成",
       openGithubTokenTemplateSubtitle: "Happier に必要な権限を事前入力して GitHub を開く",
       disconnectConfirmBody: ({ service, profileId }: { service: string; profileId: string }) =>
-        `「${service}（${profileId}）」を切断しますか？`,
+        `「${service}（${profileId}）」を削除しますか？`,
       disconnectGroupCleanupConfirmBody: ({ service, profileId, groups }: { service: string; profileId: string; groups: string }) =>
-        `「${service}（${profileId}）」を切断し、${groups} から削除しますか？`,
+        `「${service}（${profileId}）」を削除し、${groups} からも外しますか？`,
       prompts: {
         profileIdTitle: "プロファイルID",
         profileIdBody: "work / personal / alt のような短いラベルを使ってください。",
@@ -3680,8 +3695,8 @@ localTailscale: {
         runtimeCooldownOverrideConfirm: "それでも切り替える",
         disconnectGroupCleanupRetryTitle: "プールから削除しますか？",
         disconnectGroupCleanupRetryBody: ({ service, profileId }: { service: string; profileId: string }) =>
-          `${service}（${profileId}）はまだアカウントプールで使用されています。プールから削除して切断しますか？`,
-        disconnectGroupCleanupRetryConfirm: "削除して切断",
+          `${service}（${profileId}）はまだアカウントプールで使用されています。プールから外して削除しますか？`,
+        disconnectGroupCleanupRetryConfirm: "外して削除",
       },
       profiles: {
         empty: "プロファイルはまだありません。",
@@ -4247,6 +4262,7 @@ localTailscale: {
 
   settingsDesktop: {
     nativeTitleBarTitle: 'Windows のタイトルバーを使用',
+    windowControlsLoadFailed: 'ウィンドウ操作の設定を読み込めませんでした。',
     nativeTitleBarSubtitle: 'Windows 標準のウィンドウ枠と操作ボタンを表示します。',
     nativeTitleBarChangeFailed: 'タイトルバーを変更できませんでした。もう一度お試しください。',
     nativeTitleBarPersistenceFailed: 'タイトルバーの設定を読み込むか保存することができませんでした。設定をもう一度変更して再試行してください。',
@@ -5142,6 +5158,7 @@ localTailscale: {
             fx: { title: "FX" },
             droid: { title: "Factory Droid" },
             codebuddy: { title: "CodeBuddy" },
+            goose: { title: "goose" },
             grok: {
                 title: "Grok Build"
             },
@@ -5440,6 +5457,8 @@ localTailscale: {
       large: "大",
       xlarge: "特大",
       xxlarge: "超特大",
+      huge: "巨大",
+      giant: "最大",
     },
     itemDensity: "項目密度",
     itemDensityDescription: "アプリ全体でリスト行や設定項目の大きさを選択します",
@@ -6737,7 +6756,6 @@ localTailscale: {
             viewLess: "折りたたむ",
           steerNow: "今すぐ挿入",
           sendNow: "今すぐ送信",
-          sendToAgentNow: "今すぐエージェントに送信",
           sendNowInterrupt: "今すぐ送信（中断）",
           interruptAndRunNow: "中断して今すぐ実行",
           continueWaiting: "このまま待つ",
@@ -6774,9 +6792,7 @@ localTailscale: {
         sendConfirm: {
           title: "今すぐ送信しますか？",
           interruptTitle: "今すぐ送信（中断）しますか？",
-          backgroundTitle: "今すぐエージェントに送信しますか？",
           body: "現在のターンを停止し、このメッセージをすぐに送信します。",
-          backgroundBody: "エージェントはこのメッセージを今すぐ受信します。バックグラウンド作業は続行されます。",
           resumeBody: "セッションを再開し、このメッセージをすぐに送信します。",
         },
         discarded: {
@@ -6820,7 +6836,7 @@ localTailscale: {
       viewOnlyMode: "閲覧のみ（共有セッション）",
       noEditPermission: "このセッションは閲覧専用です。",
       canEdit: "編集可能",
-      canEditDescription: "メッセージを送信できます。",
+      canEditDescription: "メッセージを送信できます。エージェントはあなたのコンピューター上で、あなたのアクセス権を使って実行します。信頼できる人とだけ共有してください。",
       canManage: "管理可能",
       canManageDescription: "共有設定を管理できます。",
       manageSharingDenied:
@@ -7309,10 +7325,11 @@ localTailscale: {
         selectionTagsPromptMessage: 'タグはカンマで区切ってください。',
         selectionTagsPlaceholder: 'tag-ichi, tag-ni',
         selectionCancelA11yLabel: 'セッション選択をキャンセル',
-        selectionProgress: ({ completed, total }: { completed: number; total: number }) => `${completed} of ${total} complete`,
+        selectionProgress: ({ action, completed, total }: { action: string; completed: number; total: number }) => `${action} · ${completed}/${total}`,
         selectionCancelRunningA11yLabel: '選択したセッションの操作をキャンセル',
-        selectionResult: ({ succeeded, failed, skipped }: { succeeded: number; failed: number; skipped: number }) => `${succeeded} succeeded, ${failed} failed, ${skipped} skipped`,
-        selectionDismissResultA11yLabel: '選択したセッション操作の結果を閉じる',
+        selectionResult: ({ action, succeeded, failed, skipped, cancelled }: { action: string; succeeded: number; failed: number; skipped: number; cancelled: number }) => [action, ...[succeeded > 0 ? `完了 ${succeeded}` : null, failed > 0 ? `失敗 ${failed}` : null, skipped > 0 ? `スキップ ${skipped}` : null, cancelled > 0 ? `キャンセル ${cancelled}` : null].filter(Boolean)].join(' · '),
+        selectionStop: '停止',
+        selectionSelectFailed: '失敗したものを選択',
         selectionConfirm: ({ action, count }: { action: string; count: number }) => `${action} ${count} selected ${count === 1 ? 'session' : 'sessions'}?`,
         selectionConfirmA11yLabel: ({ action }: { action: string }) => `Confirm ${action}`,
         selectionMoveSheetSourceLabel: ({ count }: { count: number }) => `${count} selected ${count === 1 ? 'session' : 'sessions'}`,
@@ -7381,6 +7398,7 @@ localTailscale: {
         browseNoSearchResults: "この検索に一致する読み込み済みセッションはまだありません。",
     browseLoadMore: "さらにセッションを読み込む",
     browseFailedToLoad: "プロバイダー セッションの読み込みに失敗しました。",
+    browseRequiresDaemonUpgrade: "プロバイダーのセッションを表示するには、このマシンの Happier を更新してください。",
     browseLinkFailed: "選択したプロバイダー セッションのリンクに失敗しました。",
     deleteCandidateActionsAccessibilityLabel: ({ title }: { title: string }) => `${title} のその他の操作`,
     deleteCandidateConfirmTitle: "プロバイダー セッションを削除しますか？",
@@ -7464,8 +7482,10 @@ localTailscale: {
     fxSessionIdCopied: "FX セッション ID をクリップボードにコピーしました",
     droidSessionId: "Factory Droid セッション ID",
     codebuddySessionId: "CodeBuddy セッション ID",
+    gooseSessionId: "goose セッション ID",
     droidSessionIdCopied: "Factory Droid セッション ID をクリップボードにコピーしました",
     codebuddySessionIdCopied: "CodeBuddy セッション ID をクリップボードにコピーしました",
+    gooseSessionIdCopied: "goose セッション ID をクリップボードにコピーしました",
     customAcpSessionId: "カスタム ACP セッション ID",
     grokSessionId: "Grok セッション ID",
     grokSessionIdCopied: "Grok セッション ID をクリップボードにコピーしました",
@@ -7541,6 +7561,7 @@ localTailscale: {
     pendingRequests: "保留中のリクエスト",
     activity: "アクティビティ",
     thinking: "思考中",
+    thinkingGroupCount: ({ count }: { count: number }) => `思考 ×${count}`,
     thinkingSince: "思考開始時刻",
     thinkingLevel: "思考レベル",
     peerReportFrom: ({ name }: { name: string }) => `${name} からのレポート`,
@@ -7699,8 +7720,20 @@ localTailscale: {
     },
     permissionMode: {
       title: "権限モード",
+      approvalPresets: {
+        manualApproval: {
+          label: "承認を求める",
+          description: "エージェントは承認が必要なツールを呼び出す前に確認します。エージェント固有のツールルールも適用されます。",
+        },
+        smartApproval: {
+          label: "スマート承認",
+          description: "エージェントはどのツール呼び出しに承認が必要かを判断します。エージェント固有のツールルールも適用されます。",
+        },
+      },
       effectiveLabel: ({ label }: { label: string }) => `適用中: ${label}`,
       nativeModeOverrides: ({ mode }: { mode: string }) => `エージェントモード ${mode} がこの権限設定より優先されます。権限設定を使うにはモードの上書きを解除してください。`,
+      planModeGuidance: "プロバイダーがプランを提供している場合は、別の「モード」コントロールで切り替えてください。",
+      agentDefaultPermissions: ({ agent }: { agent: string }) => `デフォルトでは ${agent} の承認設定が使われます。`,
       default: "デフォルト",
       readOnly: "読み取り専用",
       acceptEdits: "編集を許可",
@@ -7732,6 +7765,7 @@ localTailscale: {
       fx: "FX",
       droid: "Factory Droid",
       codebuddy: "CodeBuddy",
+      goose: "goose",
       customAcp: "カスタム ACP",
       pi: "Pi",
       copilot: "Copilot",
@@ -7897,6 +7931,9 @@ localTailscale: {
       more: ({ count }: { count: number }) => `+${count} 件`,
       elapsedSeconds: ({ seconds }: { seconds: string }) => `${seconds}s`,
       unknownToolTitle: "ツール",
+      autoApproved: "自動承認",
+      autoReviewAsked: "自動レビューが確認を求めました",
+      autoReviewAskedNoRule: "確認: 一致する自動レビュールールがありません",
     },
     taskOutputView: {
       waitingForTask: "バックグラウンドタスクの完了を待っています。",
@@ -7994,6 +8031,7 @@ localTailscale: {
       more: ({ count }: { count: number }) => `+${count} 件`,
     },
     taskLikeSummary: {
+        submitted: '送信済み',
       createTaskWithSubject: ({ subject }: { subject: string }) => `サブエージェントを作成: ${subject}`,
       createTask: "サブエージェントを作成",
       listTasks: "サブエージェントを一覧表示",
@@ -8044,6 +8082,7 @@ localTailscale: {
         question: "Claude がダイアログを表示しています。ターミナルを開いて内容を確認し、続行方法を選択してください。",
         openTerminal: "ターミナルを開く",
         description: "Claude のターミナルでダイアログを確認して回答します。",
+        closedInTerminal: "Claude のターミナルで閉じられました",
       },
       multipleQuestions: ({ count }: { count: number }) => `${count}件の質問`,
       other: "その他",
@@ -10639,6 +10678,12 @@ settingsSession: {
     crashReportsEnabled: "クラッシュレポートが共有されます",
     dangerZone: "危険ゾーン",
     logout: "ログアウト",
+    signOutEverywhere: "すべての場所でサインアウト",
+    signOutEverywhereSubtitle: "ほかのすべてのデバイスとコンピューターをサインアウトします。このデバイスはサインインしたままです。",
+    signOutEverywhereBody: "このコンピューターのHappier CLIを含め、ほかのすべてのスマートフォン、ブラウザー、コンピューターがサインアウトされ、再度サインインが必要になります。このデバイスはサインインしたままです。\n\nアカウントにシークレットキーがある場合は、先に保存してください。サインアウトされたデバイスからはキーが消えます。キーを持っている人は引き続きサインインできます。",
+    signOutEverywhereDone: "ほかのすべての場所でサインアウトしました",
+    signOutEverywhereDoneBody: "サインインしているのはこのデバイスだけです。",
+    signOutEverywhereFailed: "ほかのデバイスがサインアウトされたことを確認できませんでした。接続を確認して、もう一度お試しください。",
     logoutSubtitle: "サインアウトしてローカルデータを消去",
     logoutConfirm:
       "ログアウトしてもよろしいですか？シークレットキーのバックアップを取っていることを確認してください！",
@@ -10665,12 +10710,6 @@ settingsSession: {
     needsRestartMessage:
       "新しい言語設定を適用するにはアプリの再起動が必要です。",
     restartNow: "今すぐ再起動",
-  },
-
-  connectButton: {
-    authenticate: "ターミナルを認証",
-    authenticateWithUrlPaste: "URLペーストでターミナルを認証",
-    pasteAuthUrl: "ターミナルから認証URLを貼り付け",
   },
 
   updates: {
@@ -10778,7 +10817,7 @@ settingsSession: {
       checking: "確認中…",
       failedGeneric: "アップデートが完了しませんでした。もう一度お試しください。",
       remoteUnsupported: "このマシンはコマンドラインをリモートでアップデートできません。マシン上で直接アップデートしてください。",
-      archiveExpandedByteLimit: "ダウンロードしたランタイムは展開サイズの上限を超えています。Happierを更新してから再試行してください。",
+      archiveExpandedByteLimit: "ダウンロードしたランタイムは展開サイズの上限を超えています。",
       updateNotVerified: "アップデートは実行されましたが、バージョンが変わりませんでした。",
       rolledBackLocal: "アップデートを開始できなかったため、このコンピュータは以前のバージョンに戻りました。",
       smokeFailed: "新しいバージョンがこのコンピュータで動作しなかったため、変更はありません。",
@@ -11040,6 +11079,7 @@ settingsSession: {
   },
 
   navigation: {
+      sessionDocumentTitle: ({ name }: { name: string }) => `Happier - ${name}`,
     // Navigation titles and screen headers
     connectTerminal: "ターミナルを接続",
     linkNewDevice: "新しいデバイスをリンク",
@@ -11522,10 +11562,14 @@ settingsSession: {
       renameFailed: "マシン名の変更に失敗しました",
         actions: {
           removeMachine: "マシンを削除",
-          removeMachineSubtitle:
-            "このマシンの権限を取り消し、アカウントから削除します。",
-          removeMachineConfirmBody:
-            "このマシンからのアクセス（アクセスキーやオートメーション割り当てを含む）を取り消します。後でCLIから再度サインインして再接続できます。",
+          removeMachineSubtitle: "このコンピューターをサインアウトし、アカウントから削除します。",
+          removeMachineConfirmBody: "このコンピューターをアカウントからサインアウトし、アクセスキーとオートメーション割り当てを削除します。すでにダウンロードした内容は残ります。再び使うには、CLIからサインインしてください。",
+          removeMachineSubtitleStaysSignedIn: "このマシンを一覧から削除します。サインインしたままになります。",
+          removeMachineConfirmBodyStaysSignedIn: "このコンピューターを一覧から削除し、アクセスキーとオートメーション割り当てを削除します。サインアウトはされず、ここに再び表示されることがあります。サインアウトするには、先にそのコンピューターで \"happier auth logout\" を実行してください。",
+          removeMachineStillSignedIn: "まだサインインしています",
+          removeMachineReplacedBody: "このコンピューターは、このマシンを置き換えたマシンとしても一覧にあります。サインアウトするには、そのマシンも削除してください。",
+          removeMachineMaybeSignedIn: "このコンピューターはまだサインインしている可能性があります",
+          removeMachineUnknownBody: "一覧からは削除されましたが、どのサインインを使っているか特定できません。確実にするには、すべての場所でサインアウトしてください。ほかのすべてのスマートフォン、ブラウザー、コンピューターで再度サインインが必要になり、このデバイスはサインインしたままです。\n\nアカウントにシークレットキーがある場合は、先に保存してください。",
           removeMachineAlreadyRemoved:
             "このマシンはすでにアカウントから削除されています。",
         },
@@ -11641,6 +11685,7 @@ settingsSession: {
         connectedServiceRuntimeAuthRecoveryStopped: "プロバイダーの復旧は停止しました。自動再試行は行われません",
         eventActionOpenLink: "リンクを開く",
         eventActionVerifyAccount: "アカウントを確認",
+        eventActionContinueWithHistory: "履歴を引き継いで続ける",
     runtimeConfigOutcomeAppliesBeforeNextMessage: "次のメッセージの前に適用されます",
     runtimeConfigOutcomeQueuedUntilReady: "準備が整うまでキューに入っています",
     runtimeConfigOutcomeAlreadySet: "設定済み",
@@ -11743,6 +11788,13 @@ settingsSession: {
     codeCopied: "コードをコピーしました",
     copyFailed: "コピーに失敗しました",
     mermaidRenderFailed: "Mermaidダイアグラムのレンダリングに失敗しました",
+    mermaidViewer: {
+        title: "Mermaid ダイアグラム",
+        open: "ダイアグラムを拡大表示",
+        fit: "ダイアグラムを画面に合わせる",
+        zoomIn: "拡大",
+        zoomOut: "縮小",
+    },
     table: {
         open: "表を開く",
         copyCsv: "CSVとしてコピー",

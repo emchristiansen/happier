@@ -2020,6 +2020,7 @@ export function createDaemonControlApp({
           status: z.enum(['success', 'pending']).optional(),
           spawnNonce: z.string().optional(),
           sessionIdStatus: z.enum(['available', 'pending']).optional(),
+          initialTitleAccepted: z.literal(true).optional(),
           approvedNewDirectoryCreation: z.boolean().optional(),
         }),
         202: z.object({
@@ -2109,6 +2110,7 @@ export function createDaemonControlApp({
               status: 'pending' as const,
               ...(resultSpawnNonce ? { spawnNonce: resultSpawnNonce } : {}),
               sessionIdStatus: 'pending' as const,
+              ...(result.initialTitleAccepted ? { initialTitleAccepted: true as const } : {}),
               approvedNewDirectoryCreation: true,
             };
           }
@@ -2123,6 +2125,7 @@ export function createDaemonControlApp({
           sessionId: result.sessionId,
           ...(result.spawnNonce ? { spawnNonce: result.spawnNonce } : {}),
           ...(result.sessionIdStatus ? { sessionIdStatus: result.sessionIdStatus } : {}),
+          ...(result.initialTitleAccepted ? { initialTitleAccepted: true as const } : {}),
           approvedNewDirectoryCreation: true,
         };
 
@@ -2156,6 +2159,7 @@ export function createDaemonControlApp({
           success: z.literal(true),
           status: z.enum(['success', 'error', 'pending', 'not_found']),
           sessionId: z.string().optional(),
+          initialTitleAccepted: z.literal(true).optional(),
           errorCode: z.string().optional(),
           errorMessage: z.string().optional(),
           errorDetail: z.unknown().optional(),
@@ -2174,6 +2178,7 @@ export function createDaemonControlApp({
             success: true as const,
             status: 'success' as const,
             sessionId: resolved.sessionId,
+            ...(resolved.initialTitleAccepted ? { initialTitleAccepted: true as const } : {}),
           };
         }
         if (resolved.status === 'error') {

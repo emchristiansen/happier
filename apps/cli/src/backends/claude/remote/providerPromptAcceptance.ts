@@ -192,6 +192,34 @@ export function createClaudeRemotePromptSettlementTracker(options: Readonly<{
         );
     };
 
+    function observeProviderMessage(message: unknown): boolean;
+    function observeProviderMessage(message: unknown, beforeAccept: (() => Promise<unknown>) | undefined): boolean | Promise<boolean>;
+    function observeProviderMessage(message: unknown, beforeAccept?: () => Promise<unknown>): boolean | Promise<boolean> {
+        if (!message || typeof message !== 'object') return false;
+        const record = message as Record<string, unknown>;
+        if ((record.type !== 'user' && record.type !== 'result') || record.isSynthetic === true || record.parent_tool_use_id != null) return false;
+        const acknowledgedUuids = record.type === 'user' && typeof record.uuid === 'string'
+            ? [record.uuid]
+            : readClaudeResultUserMessageUuids(message);
+        if (acknowledgedUuids.length === 0) {
+            if (record.type === 'result') legacyCoverage.set(record, snapshotCoverage());
+            return false;
+        }
+        const accepted: ClaudeRemoteProviderAcceptedPrompt[] = [];
+        for (const [prompt, uuid] of unresolved) {
+            if (uuid === null || !acknowledgedUuids.includes(uuid)) continue;
+            unresolved.delete(prompt);
+            accepted.push(prompt);
+        }
+        if (accepted.length === 0) return false;
+        const publishAcceptance = () => {
+            for (const prompt of accepted) confirmClaudeRemoteProviderPromptAccepted(options.onAccepted, prompt);
+            // Callers suppress acknowledged user echoes, but still publish result output.
+            return record.type === 'user';
+        };
+        return beforeAccept ? beforeAccept().then(publishAcceptance) : publishAcceptance();
+    }
+
     return {
         track(prompt: ClaudeRemoteProviderAcceptedPrompt): void {
             unresolved.set(prompt, null);
@@ -220,27 +248,7 @@ export function createClaudeRemotePromptSettlementTracker(options: Readonly<{
             if (submittedUuids.length > SUBMITTED_PROMPT_UUID_MEMORY) submittedUuids.shift();
             return uuid;
         },
-        observeProviderMessage(message: unknown): boolean {
-            if (!message || typeof message !== 'object') return false;
-            const record = message as Record<string, unknown>;
-            if ((record.type !== 'user' && record.type !== 'result') || record.isSynthetic === true || record.parent_tool_use_id != null) return false;
-            const acknowledgedUuids = record.type === 'user' && typeof record.uuid === 'string'
-                ? [record.uuid]
-                : readClaudeResultUserMessageUuids(message);
-            if (acknowledgedUuids.length === 0) {
-                if (record.type === 'result') legacyCoverage.set(record, snapshotCoverage());
-                return false;
-            }
-            let accepted = false;
-            for (const [prompt, uuid] of unresolved) {
-                if (uuid === null || !acknowledgedUuids.includes(uuid)) continue;
-                unresolved.delete(prompt);
-                confirmClaudeRemoteProviderPromptAccepted(options.onAccepted, prompt);
-                accepted = true;
-            }
-            // Callers suppress acknowledged user echoes, but still publish result output.
-            return accepted && record.type === 'user';
-        },
+        observeProviderMessage,
         /**
          * Whether the result names (in its native attribution) the latest prompt this tracker
          * submitted: the only proof that it is that prompt's own result rather than an older or

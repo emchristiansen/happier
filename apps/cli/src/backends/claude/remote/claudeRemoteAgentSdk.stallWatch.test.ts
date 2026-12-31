@@ -167,6 +167,8 @@ it('observes actual Agent SDK stdout while a tool-boundary transcript commit blo
         vi.useRealTimers();
         releaseCommit.resolve();
         await emit([{ type: 'result', subtype: 'success', session_id: 'native-compacted', is_error: false }]);
+        // End the fixture transport after its final result, as the one-shot provider does.
+        child.stdin.end();
         await run;
     } finally {
         lifecycle.dispose();

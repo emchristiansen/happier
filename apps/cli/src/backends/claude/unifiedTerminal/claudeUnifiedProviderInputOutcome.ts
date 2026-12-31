@@ -3,6 +3,7 @@ import type {
   SessionProviderInputRejectedBeforeEffectReason,
   SessionProviderInputOutcomeObserver,
   SessionProviderInputOutcomeProducer,
+  SessionTranscriptCommitOrder,
 } from '@/api/session/sessionClient';
 import { readNonBlankOpaqueIdentifier } from '@/utils/opaqueIdentifiers';
 import { readPendingLocalId } from '@happier-dev/protocol';
@@ -66,12 +67,25 @@ function readExactIdentity(input: ClaudeUnifiedProviderInputIdentity): Readonly<
 
 export function createClaudeUnifiedProviderInputOutcomeBridge(
   client: object,
-  options?: Readonly<{ isCurrentRuntimeMode?: (() => boolean) | undefined }>,
+  options?: Readonly<{
+    isCurrentRuntimeMode?: (() => boolean) | undefined;
+    transcriptCommitOrder?: SessionTranscriptCommitOrder;
+  }>,
 ): ClaudeUnifiedProviderInputOutcomeBridge {
   const bindingClient = client as ProviderOutcomeBindingClient;
-  const observe = bindingClient.bindProviderInputOutcomeProducer?.(
-    createClaudeUnifiedProviderInputProducer(options?.isCurrentRuntimeMode),
-  ) ?? null;
+  const producer: SessionProviderInputOutcomeProducer = {
+    providerId: 'claude',
+    mode: 'unifiedTerminal',
+    ...(options?.transcriptCommitOrder ? { transcriptCommitOrder: options.transcriptCommitOrder } : {}),
+    matchesCurrentSession: ({ metadata }) => {
+      const flavor = metadata && typeof metadata === 'object'
+        ? readNonBlankOpaqueIdentifier((metadata as Record<string, unknown>).flavor)
+        : null;
+      return (flavor === null || flavor === 'claude')
+        && (options?.isCurrentRuntimeMode?.() ?? readClaudeActiveUnifiedTerminalHost({ metadata }) !== null);
+    },
+  };
+  const observe = bindingClient.bindProviderInputOutcomeProducer?.(Object.freeze(producer)) ?? null;
   const observeExact = (
     input: ClaudeUnifiedProviderInputIdentity,
     emit: (observer: SessionProviderInputOutcomeObserver, identity: NonNullable<ReturnType<typeof readExactIdentity>>) => void,

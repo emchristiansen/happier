@@ -60,6 +60,7 @@ const trustedPublisherFence = {
     accountId: "u1",
     machineId: "machine-1",
     sessionId: "s1",
+    publisherGeneration: 1n,
     committedFence: new Date("2026-07-13T12:00:00.000Z"),
 } as const;
 
@@ -89,6 +90,8 @@ function installSessionFindUniqueResponses(): void {
                 accountId: trustedPublisherFence.accountId,
                 active: true,
                 archivedAt: null,
+                publisherGeneration: 1n,
+                publisherGenerationLastActiveAt: trustedPublisherFence.committedFence,
                 lastActiveAt: trustedPublisherFence.committedFence,
             }
     ));
@@ -314,7 +317,7 @@ describe("materializeNextPendingMessage current Pending owner", () => {
             accountId: "u1",
             machineId: "machine-1",
             sessionId: "s1",
-            committedFence,
+            publisherGeneration: 1n,
         };
         selectedSessionRow = idle;
         txSessionPendingMessageFindFirst.mockResolvedValue(null);

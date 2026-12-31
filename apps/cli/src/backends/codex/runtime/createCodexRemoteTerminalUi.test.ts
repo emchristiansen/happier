@@ -89,7 +89,8 @@ describe('createCodexRemoteTerminalUi', () => {
     expect(inkProbe.loaded).toBe(false);
 
     ui.mount();
-    await vi.waitFor(() => expect(inkProbe.render).toHaveBeenCalledTimes(1));
+    await vi.dynamicImportSettled();
+    expect(inkProbe.render).toHaveBeenCalledTimes(1);
     expect(stdin.rawModeChanges).toEqual([true]);
 
     await ui.unmount();

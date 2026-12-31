@@ -1176,7 +1176,7 @@ describe('executeWorkspaceReplicationJob', () => {
           activeServerDir,
           jobId: 'job_lease_stolen_1',
           ownerId: 'other-runner',
-          nowMs: 7001,
+          nowMs: 62_001,
           ttlMs: 60_000,
         });
         return { transferredFiles: 1, transferredBytes: 10 };
@@ -1279,7 +1279,7 @@ describe('executeWorkspaceReplicationJob', () => {
           relationshipId: relationship.relationshipId,
           directionId: 'dir_1',
           ownerId: 'other-runner',
-          nowMs: 7001,
+          nowMs: 62_001,
           ttlMs: 60_000,
         });
         return { transferredFiles: 1, transferredBytes: 10 };
@@ -1462,7 +1462,7 @@ describe('executeWorkspaceReplicationJob', () => {
           activeServerDir,
           jobId: 'job_final_lease_guard_1',
           ownerId: 'other-runner',
-          nowMs: 7001,
+          nowMs: 62_001,
           ttlMs: 60_000,
         });
       });

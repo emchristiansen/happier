@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 
 import { resolveWindowsCommandInvocation } from '@happier-dev/cli-common/process';
 
+import { sanitizeCodexAppServerEnv } from '../appServer/client/createCodexAppServerClient';
 import { isVersionAtLeast, parseCodexVersionInfo } from '../mcp/version';
 import { CODEX_APP_SERVER_OVERRIDE_ENV_KEYS, resolveCodexCliInvocation } from '../utils/resolveCodexCliInvocation';
 
@@ -30,7 +31,7 @@ export async function resolveCodexSharedControlSupport(params: Readonly<{
   if (params.isBunRuntime ?? (typeof process.versions.bun === 'string')) {
     return { ok: false, reason: 'unsupported-runtime' };
   }
-  const processEnv = params.processEnv ?? process.env;
+  const processEnv = sanitizeCodexAppServerEnv(params.processEnv ?? process.env);
   const resolveInvocation = params.dependencies?.resolveInvocation ?? resolveCodexCliInvocation;
   const execute = params.dependencies?.execute ?? ((command, args, env) => execFileSync(command, args, {
     encoding: 'utf8',

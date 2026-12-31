@@ -17,6 +17,8 @@ import {
 import { readEncryptionFeatureEnv } from "@/app/features/catalog/readFeatureEnv";
 import {
     decideRuntimeIdleAdmission,
+    resolvePendingPriorityInvocation,
+    type PendingForegroundState,
     isStoredContentKindAllowedForSessionByStoragePolicy,
     pendingDeliveryStatusV1ToPersistedFields,
     PendingRequestedActionV1Schema,
@@ -35,9 +37,9 @@ import { logger } from "@/utils/logging/log";
 import { readStoredSessionRuntimeActivityProjectionResult } from "@/app/session/runtimeActivity/projection";
 import {
     acquireTrustedPendingPublisherAuthority,
-    isTrustedPendingPublisherFenceCurrent,
+    readTrustedPublisherSession,
     type TrustedPendingPublisherFence,
-} from "@/app/session/pending/pendingPublisherAuthority";
+} from "@/app/presence/publisherWriteAuthority";
 import { reconcilePendingActivationAuthorizationForRemovedRequestInTx } from "@/app/session/pending/pendingActivationAuthorization";
 
 /**
@@ -76,8 +78,8 @@ type RuntimeActivityPendingDeferredReason =
     | "waiting_for_runtime_activity"
     | "runtime_activity_unknown";
 
-export type PendingForegroundState = "ready" | "active_steerable" | "active_unsteerable";
-export type { TrustedPendingPublisherFence } from "@/app/session/pending/pendingPublisherAuthority";
+export type { PendingForegroundState } from "@happier-dev/protocol";
+export type { TrustedPendingPublisherFence } from "@/app/presence/publisherWriteAuthority";
 
 export type MaterializeNextPendingMessageResult =
     | {
@@ -293,6 +295,7 @@ export async function materializeNextPendingMessageForCurrentPublisher(params: R
     requestedLocalId?: string;
     trustedPublisherFence: TrustedPendingPublisherFence;
     heldLocalIds?: readonly string[];
+    acceptedCustodyLocalIds?: readonly string[];
     expectedPendingVersion?: number;
     deliveryTiming: SessionPendingQueueDeliveryTiming;
     foregroundState: PendingForegroundState;
@@ -314,6 +317,7 @@ export async function materializeNextPendingMessageForCurrentPublisherInTx(param
     requestedLocalId?: string;
     trustedPublisherFence: TrustedPendingPublisherFence;
     heldLocalIds?: readonly string[];
+    acceptedCustodyLocalIds?: readonly string[];
     expectedPendingVersion?: number;
     deliveryTiming: SessionPendingQueueDeliveryTiming;
     foregroundState: PendingForegroundState;
@@ -328,6 +332,7 @@ type MaterializeNextPendingMessageCommonParams = Readonly<{
     sessionId: string;
     requestedLocalId?: string;
     heldLocalIds?: readonly string[];
+    acceptedCustodyLocalIds?: readonly string[];
     expectedPendingVersion?: number;
     deliveryTiming?: SessionPendingQueueDeliveryTiming;
     foregroundState?: PendingForegroundState;
@@ -405,13 +410,25 @@ async function materializeNextPendingMessageInTx(
             badgeAttentionChanged: Boolean(result.badgeAttentionChanged) || changes.some((change) => change.badgeAttentionChanged),
         };
     };
+    const acceptedIds = params.acceptedCustodyLocalIds ?? [];
+    const heldLocalIds = acceptedIds.length
+        ? [...new Set([...(params.heldLocalIds ?? []), ...acceptedIds])]
+        : params.heldLocalIds;
+    const explicitActionsOnly = acceptedIds.length > 0 && await tx.sessionPendingMessage.findFirst({
+        where: {
+            sessionId, status: "queued", deliveryState: "delivering",
+            localId: { in: [...acceptedIds] },
+            providerAction: { in: foregroundState === "active_steerable" ? ["send", "interrupt_and_send"] : ["send", "interrupt_and_send", "steer"] },
+        },
+        select: { localId: true },
+    }) !== null;
     const rejoinUnresolvedClaim = (claimedBefore?: Date) => tryRejoinProviderClaimInTx({
         tx,
         actorUserId,
         sessionId,
         trustedPublisherFence: params.trustedPublisherFence,
         ...(requestedLocalId !== undefined ? { requestedLocalId } : {}),
-        heldLocalIds: params.heldLocalIds,
+        heldLocalIds,
         rejoinBatch: Boolean(params.claimBatch && !requestedLocalId && foregroundState === "ready"),
         ...(claimedBefore !== undefined ? { claimedBefore } : {}),
         recordChange: (state) => { changes.push(state); },
@@ -426,7 +443,7 @@ async function materializeNextPendingMessageInTx(
     // `heldLocalIds` says nothing about what it holds, so its claims are not rejoined inside the pipeline.
     const steerPipelineOpen = foregroundState === "active_steerable"
         && await areAllUnresolvedClaimsSteers(tx, sessionId);
-    if (!steerPipelineOpen || params.heldLocalIds !== undefined) {
+    if (!steerPipelineOpen || heldLocalIds !== undefined) {
         const rejoined = await rejoinUnresolvedClaim(
             steerPipelineOpen ? new Date(Date.now() - PENDING_CLAIM_ACCEPTANCE_WINDOW_MS) : undefined,
         );
@@ -531,7 +548,7 @@ async function materializeNextPendingMessageInTx(
             });
 
             if (
-                !await isTrustedPendingPublisherFenceCurrent({
+                !await readTrustedPublisherSession({
                     tx,
                     actorUserId,
                     sessionId,
@@ -597,20 +614,25 @@ async function materializeNextPendingMessageInTx(
                 queuedPending.push(row);
             }
             const queueHead = queuedPending[0];
+            const activityRead = readStoredSessionRuntimeActivityProjectionResult(sessionBefore);
+            const activityDecision = activityRead.status === "valid"
+                ? decideRuntimeIdleAdmission(activityRead.projection)
+                : { decision: "defer" as const, reason: "unknown" as const };
+            const waitsForBackground = foregroundState === "ready" && deliveryTiming === "after_runtime_idle"
+                && activityDecision.decision === "defer" && activityDecision.reason === "active";
             const exactActionCandidate = queuedPending.find((row) => {
                 if (requestedLocalId !== undefined && row.localId !== requestedLocalId) return false;
                 if (row.deliveryState !== null) return false;
                 const action = PendingRequestedActionV1Schema.safeParse(row.requestedAction);
                 if (!action.success) return false;
                 if (requestedLocalId !== undefined && action.data.kind !== "steer_now" && action.data.kind !== "steer_now_bound") return false;
-                return action.data.kind === "send_now"
-                    || action.data.kind === "steer_now"
-                    || action.data.kind === "steer_now_bound"
-                    || (
-                        action.data.kind === "steer_if_active"
-                        && foregroundState === "active_steerable"
-                    );
-            });
+                if (explicitActionsOnly && action.data.kind === "steer_if_active") return false;
+                return action.data.kind === "steer_now_bound"
+                    || resolvePendingPriorityInvocation(action.data.kind, foregroundState, false) !== null;
+            }) ?? (waitsForBackground && !requestedLocalId && !explicitActionsOnly ? queuedPending.find(row => {
+                const action = PendingRequestedActionV1Schema.safeParse(row.requestedAction);
+                return row.deliveryState === null && action.success && action.data.kind === "steer_if_active";
+            }) : undefined);
 
             if (!queueHead) {
                 const pendingCount = await tx.sessionPendingMessage.count({
@@ -703,7 +725,7 @@ async function materializeNextPendingMessageInTx(
                 if (!headAction.success) {
                     return { ok: false, error: "invalid-params" } as const;
                 }
-                if (foregroundState === "ready") {
+                if (foregroundState === "ready" && !explicitActionsOnly) {
                     selected = { row: queueHead, action: headAction.data };
                 }
             }
@@ -721,26 +743,16 @@ async function materializeNextPendingMessageInTx(
 
             const nextPending = selected.row;
             const requestedAction = selected.action;
-            const providerAction: PendingProviderAction = (requestedAction.kind === "steer_now" && foregroundState !== "ready")
-                || requestedAction.kind === "steer_now_bound"
-                || (requestedAction.kind === "steer_if_active" && foregroundState === "active_steerable")
+            const providerAction: PendingProviderAction = requestedAction.kind === "steer_now_bound"
                 ? "steer"
-                : requestedAction.kind === "send_now" && foregroundState !== "ready"
-                    ? "interrupt_and_send"
-                    : "send";
+                : resolvePendingPriorityInvocation(requestedAction.kind, foregroundState, waitsForBackground) ?? "send";
             if (steerPipelineOpen && providerAction !== "steer") {
                 const rejoined = await rejoinUnresolvedClaim();
                 if (rejoined !== null) return rejoined;
             }
-            const consumesRuntimeActivity = deliveryTiming === "after_runtime_idle" && (
-                requestedAction.kind === "enqueue"
-                || (requestedAction.kind === "steer_if_active" && foregroundState !== "active_steerable")
-            );
+            const claimsDuringRuntimeActivity = waitsForBackground && requestedAction.kind === "steer_if_active";
+            const consumesRuntimeActivity = deliveryTiming === "after_runtime_idle" && !exactActionCandidate;
             if (consumesRuntimeActivity) {
-                const activityRead = readStoredSessionRuntimeActivityProjectionResult(sessionBefore);
-                const activityDecision = activityRead.status === "valid"
-                    ? decideRuntimeIdleAdmission(activityRead.projection)
-                    : { decision: "defer" as const, reason: "unknown" as const };
                 if (activityDecision.decision === "defer") {
                     return {
                         ok: true,
@@ -901,9 +913,10 @@ async function materializeNextPendingMessageInTx(
                         id: sessionId,
                         active: true,
                         archivedAt: null,
-                        lastActiveAt: params.trustedPublisherFence.committedFence,
-                        ...(consumesRuntimeActivity
-                            ? { runtimeActivityRevision: BigInt(params.expectedRuntimeActivityRevision!) }
+                        publisherGeneration: params.trustedPublisherFence.publisherGeneration,
+                        publisherGenerationLastActiveAt: { not: null },
+                        ...(consumesRuntimeActivity || claimsDuringRuntimeActivity
+                            ? { runtimeActivityRevision: sessionBefore.runtimeActivityRevision }
                             : {}),
                     },
                     data: { pendingCount, pendingBlockedCount, pendingVersion: { increment: 1 } },

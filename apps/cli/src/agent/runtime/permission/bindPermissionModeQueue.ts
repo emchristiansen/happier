@@ -1,3 +1,4 @@
+import { ProviderPromptSubmissionRejectedBeforeEffectError, ProviderPromptSubmissionUnconfirmedError } from '@/agent/runtime/providerPromptSubmission';
 import { PendingInputOwner } from '@/agent/runtime/sessionInput/pendingInputCustody';
 import { admitPendingBatch } from '@/agent/runtime/sessionInput/admitPendingBatch';
 import { ResolvedMentionContextTooLargeError } from '@/agent/runtime/prompt/resolveProviderPromptForDispatch';
@@ -58,6 +59,8 @@ export type InFlightSteerController = StructuredInputCatalogReaders & Readonly<{
    * Whether the runtime/backend combination supports steering input into an active turn.
    */
   supportsInFlightSteer: () => boolean;
+  /** Runtime-owned eligibility, including any provider permission or control boundary. */
+  canSteerPrompt?: () => boolean | undefined;
   isProviderNativeCommand?: (text: string) => boolean | Promise<boolean>;
   /** Text the prompt loop answers itself (e.g. the agent's own sign-in commands); it is never steered. */
   isLocallyAnsweredCommand?: (text: string) => boolean;
@@ -69,7 +72,7 @@ export type InFlightSteerController = StructuredInputCatalogReaders & Readonly<{
   steerText: (
     text: string,
     options?: InFlightSteerPromptOptions,
-    callbacks?: Readonly<{ onProviderPromptAccepted?: () => void }>,
+    callbacks?: Readonly<{ onProviderPromptAccepted?: () => void; onProviderPromptRejected?: () => void }>,
   ) => Promise<void>;
   /** Cancel the active provider turn before executing an `interrupt_and_send` Pending action. */
   cancelActiveTurn?: (() => Promise<void>) | undefined;
@@ -137,6 +140,7 @@ export function registerPermissionModeMessageQueueBinding(opts: {
   // A pass that delivered a row it does not hold (a send, an interrupt, a refusal) claims no further.
   let passDeliveredUnheldRow = false;
   let steerModeEpoch = 0;
+  let heldPermissionMode: PermissionMode | undefined;
 
   const canBindRiders = (): boolean => typeof currentSession.bindPendingBatchRiders === 'function';
 
@@ -203,7 +207,9 @@ export function registerPermissionModeMessageQueueBinding(opts: {
         await fallBackEachBeforeEffect();
         return;
       }
+      carrier.commitConditionalMode();
     }
+    let dispatchStarted = false;
     try {
       if (!isCurrentBinding(session, generation)) return release();
       await steerReplaySeedRetirement.drain();
@@ -275,18 +281,17 @@ export function registerPermissionModeMessageQueueBinding(opts: {
         && Object.keys(providerMetadata).length > 0
         ? { ...carrier.steerOptions, metadata: providerMetadata }
         : carrier.steerOptions;
-      if (steerOptions === undefined) {
-        if (onProviderPromptAccepted) {
-          await steer.steerText(providerText, undefined, { onProviderPromptAccepted });
-        } else {
-          await steer.steerText(providerText);
-        }
-      } else if (onProviderPromptAccepted) {
-        await steer.steerText(
-          providerText,
-          steerOptions,
-          { onProviderPromptAccepted },
-        );
+      const onProviderPromptRejected = carrier.isClaimedSteer ? null : () => {
+        if (isCurrentBinding(session, generation)) carrier.pushToQueueBestEffort();
+      };
+      dispatchStarted = true;
+      if (onProviderPromptAccepted || onProviderPromptRejected) {
+        await steer.steerText(providerText, steerOptions, {
+          ...(onProviderPromptAccepted ? { onProviderPromptAccepted } : {}),
+          ...(onProviderPromptRejected ? { onProviderPromptRejected } : {}),
+        });
+      } else if (steerOptions === undefined) {
+        await steer.steerText(providerText);
       } else {
         await steer.steerText(providerText, steerOptions);
       }
@@ -300,6 +305,15 @@ export function registerPermissionModeMessageQueueBinding(opts: {
       return;
     } catch (error) {
       if (!isCurrentBinding(session, generation)) return release();
+      if ((!dispatchStarted && !(error instanceof ResolvedMentionContextTooLargeError))
+          || error instanceof ProviderPromptSubmissionRejectedBeforeEffectError) {
+        await fallBackEachBeforeEffect();
+        return;
+      }
+      if (error instanceof ProviderPromptSubmissionUnconfirmedError) {
+        await carrier.blockPendingDelivery('delivery_outcome_uncertain');
+        return release();
+      }
       if (carrier.isClaimedSteer) {
         if (!admitPendingBatch(session, batch)) return;
         // Blocking the carrier blocks every rider bound to it, so the whole batch returns to the
@@ -387,24 +401,31 @@ export function registerPermissionModeMessageQueueBinding(opts: {
       return;
     }
 
+    const claimedProviderAction = deliveryInfo?.pendingProviderAction;
+    const conditionalSteer = isConditionalPendingSteerClaim({
+      requestedAction: deliveryInfo?.pendingRequestedAction,
+      providerAction: claimedProviderAction,
+    });
+    const updatePermissionModeMetadata = (updater: (current: Metadata) => Metadata) => {
+      if (!isCurrentBinding(session, messageBindingGeneration)) return;
+      updateMetadataBestEffort(
+        session,
+        (current) => (isCurrentBinding(session, messageBindingGeneration) ? updater(current) : current),
+        '[permissionMode]',
+        'permission_mode_from_user_message',
+      );
+    };
+    let deferredModeUpdate: ((current: Metadata) => Metadata) | undefined;
     const previousPermissionMode = opts.getCurrentPermissionMode();
     const resolvedMode = resolvePermissionModeForQueueingUserMessage({
       currentPermissionMode: previousPermissionMode,
       messagePermissionModeRaw: message.meta?.permissionMode,
       acceptPermissionMode: opts.acceptPermissionMode,
-      updateMetadata: (updater) => {
-        if (!isCurrentBinding(session, messageBindingGeneration)) return;
-        updateMetadataBestEffort(
-          session,
-          (current) => (isCurrentBinding(session, messageBindingGeneration) ? updater(current) : current),
-          '[permissionMode]',
-          'permission_mode_from_user_message',
-        );
-      },
+      updateMetadata: conditionalSteer ? (updater) => { deferredModeUpdate = updater; } : updatePermissionModeMetadata,
       nowMs: () => resolvePermissionModeUpdatedAtFromMessage(message),
     });
 
-    opts.setCurrentPermissionMode(resolvedMode.currentPermissionMode);
+    if (!conditionalSteer) opts.setCurrentPermissionMode(resolvedMode.currentPermissionMode);
 
     const text = message.content.text;
     const didChangePermissionMode = previousPermissionMode !== resolvedMode.currentPermissionMode;
@@ -467,7 +488,6 @@ export function registerPermissionModeMessageQueueBinding(opts: {
         ...(providerEffect ? { providerEffect } : {}),
       });
     };
-    const claimedProviderAction = deliveryInfo?.pendingProviderAction;
     // Only a held steer lets an open claim pass keep claiming; this message is held below or not at all.
     const passWasExtendable = !passDeliveredUnheldRow;
     if (openSteerClaimPasses > 0) passDeliveredUnheldRow = true;
@@ -498,10 +518,7 @@ export function registerPermissionModeMessageQueueBinding(opts: {
 
     const isClaimedSteer = claimedProviderAction === 'steer';
     const queueUnavailableSteer = async () => {
-      if (isConditionalPendingSteerClaim({
-        requestedAction: deliveryInfo?.pendingRequestedAction,
-        providerAction: claimedProviderAction,
-      })) {
+      if (conditionalSteer) {
         await blockPendingDelivery('steering_unavailable', 'none');
       } else {
         pushToQueueBestEffort(isClaimedSteer ? 'send' : undefined);
@@ -509,8 +526,7 @@ export function registerPermissionModeMessageQueueBinding(opts: {
     };
     const canSteerNow = () => Boolean(
       steer
-      && steer.supportsInFlightSteer()
-      && steer.isTurnInFlight()
+      && (steer.canSteerPrompt?.() ?? (steer.supportsInFlightSteer() && steer.isTurnInFlight()))
       && !isNonSteerablePromptPayload(text)
       && steer.isLocallyAnsweredCommand?.(text) !== true
       && (!didChangePermissionMode || typeof steer.applyConfigDeltaInFlight === 'function'),
@@ -535,6 +551,11 @@ export function registerPermissionModeMessageQueueBinding(opts: {
       queuePermissionMode: resolvedMode.queuePermissionMode,
       steerOptions: deliveryIdentity.steerOptions,
       isClaimedSteer,
+      commitConditionalMode: () => {
+        if (!conditionalSteer) return;
+        if (deferredModeUpdate) updatePermissionModeMetadata(deferredModeUpdate);
+        opts.setCurrentPermissionMode(resolvedMode.currentPermissionMode);
+      },
       canSteerNow,
       queueUnavailableSteer,
       pushToQueueBestEffort,
@@ -549,7 +570,10 @@ export function registerPermissionModeMessageQueueBinding(opts: {
 
     // Every claimed steer is held. During a claim pass it waits for the pass to end, so one steer
     // carries everything the pass claimed; outside a pass it is sent at once.
-    if (didChangePermissionMode) steerModeEpoch += 1;
+    // A conditional mode is committed only at dispatch. Group subsequent claims against
+    // the last held mode while that dispatch is pending.
+    if (heldSteers.size() === 0 || heldPermissionMode !== resolvedMode.queuePermissionMode) steerModeEpoch += 1;
+    heldPermissionMode = resolvedMode.queuePermissionMode;
     heldSteers.push(
       { text },
       { ...queueMode, modeEpoch: steerModeEpoch, generation: messageBindingGeneration },
@@ -649,6 +673,7 @@ type SteerMember = Readonly<{
   queuePermissionMode: PermissionMode;
   steerOptions: InFlightSteerDeliveryIdentity | undefined;
   isClaimedSteer: boolean;
+  commitConditionalMode: () => void;
   canSteerNow: () => boolean;
   /** Before any provider effect: a conditional steer is blocked back to Pending, others are queued. */
   queueUnavailableSteer: () => Promise<void>;

@@ -44,6 +44,7 @@ import {
   type ConnectedServiceCredentialHealthRead,
   type ConnectedServiceCredentialPlainResponse,
   type ConnectedServiceCredentialSealedResponse,
+  type DeleteConnectedServiceCredentialParams,
 } from './connectedServices/connectedServiceCredentialApi';
 import { resolveConnectedServicesServerApiTimeoutMs } from './connectedServices/serverApiTimeout';
 import {
@@ -123,6 +124,7 @@ export {
   ConnectedServiceAuthGroupMemberCredentialRevisionConflictError,
   ConnectedServiceAuthGroupRuntimeStateRevisionConflictError,
   ConnectedServiceCredentialHealthReadUnavailableError,
+  ConnectedServiceCredentialReferencedByGroupError,
   ConnectedServiceCredentialUnsupportedFormatError,
   type ConnectedServiceCredentialHealthRead,
 } from './connectedServices/connectedServiceCredentialApi';
@@ -1479,6 +1481,13 @@ export class ApiClient {
     signal?: AbortSignal;
   }): Promise<ConnectedServiceCredentialPlainResponse | null> {
     return await this.connectedServiceCredentialApi.getConnectedServiceCredentialPlain?.(params) ?? null;
+  }
+
+  async deleteConnectedServiceCredential(params: DeleteConnectedServiceCredentialParams): Promise<void> {
+    const remove = this.connectedServiceCredentialApi.deleteConnectedServiceCredential;
+    if (!remove) throw new Error('Connected service credential removal is not available');
+    await remove(params);
+    this.connectedServiceProfileListCache.delete(params.serviceId);
   }
 
   async registerConnectedServiceCredentialPlain(params: {

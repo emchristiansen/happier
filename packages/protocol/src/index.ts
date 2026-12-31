@@ -79,6 +79,10 @@ export {
 
 export {
   PendingRequestedActionV1Schema,
+    PENDING_FOREGROUND_STATES,
+    isPendingForegroundState,
+    resolvePendingPriorityInvocation,
+    type PendingForegroundState,
   type PendingRequestedActionV1,
 } from './sessionMessages/pendingRequestedActionV1.js';
 
@@ -983,6 +987,8 @@ export {
   normalizeClaudeTaskEventToWorkStateItem,
   normalizeClaudeTodoWriteTodosToWorkStateItems,
   readClaudeAgentSdkProviderTaskStatus,
+  readClaudeAgentToolResultModelId,
+  readClaudeAssistantModelId,
   readClaudeSlashCommandNames,
   formatClaudePeerMessageText,
   readClaudePeerMessage,
@@ -1062,6 +1068,10 @@ export {
   type PendingDeliveryStatusPersistedProjectionV1,
   type PendingDeliveryStatusTransitionTargetV1,
   type PendingDeliveryStatusV1,
+  PendingClaimCustodySchema,
+  readPendingCustodyDeliveryStatuses,
+  type PendingClaimCustody,
+  type PendingCustodyDeliveryStatus,
 } from './sessionMessages/pendingDeliveryStatusV1.js';
 export {
   SessionMessageDeliveryResolutionV1Schema,
@@ -2124,7 +2134,7 @@ export {
   createProviderSessionInfoV1Schema,
 } from './sessionMetadata/providerSessionInfoV1.js';
 
-export { createFirstMessageTitleMetadataUpdater, hasSessionTitleInMetadata, readFirstMessageTitle } from './sessionMetadata/sessionTitle.js';
+export { createFirstMessageTitleMetadataUpdater, createSessionTitleMetadataUpdater, hasSessionTitleInMetadata, readFirstMessageTitle } from './sessionMetadata/sessionTitle.js';
 
 export {
   WINDOWS_REMOTE_SESSION_LAUNCH_MODES,
@@ -2595,6 +2605,7 @@ export {
   ExecutionRunListResponseSchema,
   ExecutionRunGetRequestSchema,
   ExecutionRunGetResponseSchema,
+  ExecutionRunSendDeliverySchema,
   ExecutionRunSendRequestSchema,
   ExecutionRunSendResponseSchema,
   ExecutionRunStopRequestSchema,
@@ -2637,6 +2648,7 @@ export {
   type ExecutionRunListResponse,
   type ExecutionRunGetRequest,
   type ExecutionRunGetResponse,
+  type ExecutionRunSendDelivery,
   type ExecutionRunSendRequest,
   type ExecutionRunSendResponse,
   type ExecutionRunStopRequest,

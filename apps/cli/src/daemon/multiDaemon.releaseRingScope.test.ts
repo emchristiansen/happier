@@ -306,10 +306,10 @@ describe('multiDaemon release ring scoping', () => {
     // A pre-canonical CLI published ring-scoped state (and held a ring-scoped lock) in the SAME
     // lifecycle directory, so the canonical lock cannot keep it from running beside the new daemon.
     const orphanPort = await reserveEphemeralPort();
-    const orphan = spawnStoppableHttpDaemon(orphanPort);
+    const orphan = spawnStoppableHttpDaemon(orphanPort, 200, { controlToken: 'orphan-token' });
     // The daemon another relay's profile runs on this machine is not an orphan of this one.
     const otherRelayPort = await reserveEphemeralPort();
-    const otherRelayDaemon = spawnStoppableHttpDaemon(otherRelayPort);
+    const otherRelayDaemon = spawnStoppableHttpDaemon(otherRelayPort, 200, { controlToken: 'company-token' });
     try {
       expect(await waitForHttpReady(orphanPort)).toBe(true);
       expect(await waitForHttpReady(otherRelayPort)).toBe(true);

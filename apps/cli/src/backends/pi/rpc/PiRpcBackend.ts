@@ -1923,7 +1923,9 @@ export class PiRpcBackend implements AgentBackend {
           });
         }
         this.rejectAllPending(new Error('Pi process exited'));
-        if (code === 0 && this.pendingTurn?.agentEndSettleTimeout) {
+        // The settle timer is cleared while get_state is in flight. A clean exit
+        // still confirms idle after agent_end, unless Pi has resumed work.
+        if (code === 0 && this.pendingTurn?.agentEndObserved && !this.pendingTurn.compactionInProgress) {
           this.resolvePendingTurn();
         } else if (code === 0 && this.pendingTurn?.compactionResumeTimeout) {
           this.resolvePendingTurnAsCompactionPaused(this.pendingTurn);

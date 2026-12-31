@@ -288,7 +288,7 @@ describe('a hung placement read does not withhold the pending failure line', () 
 
     await vi.advanceTimersByTimeAsync(100);
     log.childExitedBeforeWebhook({ code: 1, signal: null });
-    await vi.advanceTimersByTimeAsync(1_800);
+    await vi.advanceTimersByTimeAsync(59_800);
     expect(capture.lines).toEqual([]);
 
     await vi.advanceTimersByTimeAsync(100);

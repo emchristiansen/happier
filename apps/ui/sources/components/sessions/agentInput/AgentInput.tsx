@@ -152,7 +152,7 @@ import type {
     AgentInputStatusBadge as AgentInputStatusBadgeDescriptor,
 } from './agentInputContracts';
 import type { AgentInputSendIntentOptions, AgentInputSendOptions } from './agentInputSendOptions';
-import type { MessageSendMode } from '@/sync/domains/session/control/submitMode';
+import type { MessageSendMode, SessionComposerSendMode } from '@/sync/domains/session/control/submitMode';
 import { APPLIED_RUNTIME_MARKER_ICON, resolveAppliedRuntimeStatus } from './appliedRuntimeMarker';
 import { resolveArmedComposerContinuation } from './components/agentContinuationSubmitPresentation';
 import { AgentInputStatusBadge } from './status/AgentInputStatusBadge';
@@ -263,7 +263,7 @@ interface AgentInputProps {
     onChangeText: (text: string) => void;
     sessionId?: string;
     onSend: (options?: AgentInputSendOptions) => void;
-    sendMenuModes?: readonly MessageSendMode[];
+    sendMenuModes?: readonly SessionComposerSendMode[];
     /**
      * A new-session composer that can choose what follows Send: the configured default. Its send menu
      * and second send key then offer the other choice. Absent where only one outcome exists.
@@ -1989,6 +1989,8 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
         // Agent and the two columns must not disagree about one Session.
         const status = resolveAppliedRuntimeStatus(props.sessionActive);
         return {
+            label,
+            status,
             optionValue: found?.value ?? appliedModelId,
             iconName: APPLIED_RUNTIME_MARKER_ICON[status],
             summary: t(`agentInput.model.${status}`, { model: label }),
@@ -2525,8 +2527,11 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
             return armedComposerTarget.modelLabel ?? armedComposerTarget.label;
         }
         if (!engineChipMarkAgentId) return t('status.unknown');
+        if (effectiveModelPolicy.selectedModelId === 'default' && appliedModelPresentation?.status === 'running') {
+            return appliedModelPresentation.label;
+        }
         return hasAgentPickerOptions ? selectedModelLabel : resolvedAgentLabel;
-    }, [armedComposerTarget, engineChipMarkAgentId, hasAgentPickerOptions, resolvedAgentLabel, selectedModelLabel]);
+    }, [appliedModelPresentation, armedComposerTarget, effectiveModelPolicy.selectedModelId, engineChipMarkAgentId, hasAgentPickerOptions, resolvedAgentLabel, selectedModelLabel]);
     const hasRecipient = React.useMemo(() => {
         return (props.extraActionChips ?? []).some((chip) => chip.controlId === 'recipient');
     }, [props.extraActionChips]);

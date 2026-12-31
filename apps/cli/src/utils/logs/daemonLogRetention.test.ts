@@ -113,3 +113,18 @@ describe('runDaemonLogRetention', () => {
     });
   });
 });
+
+it('keeps the live stderr capture during a retention pass by another daemon', async () => {
+  await withTempDir('daemon-stderr-retention-', async dir => {
+    const live = '2001-stderr-daemon.log';
+    await writeFile(join(dir, live), `Detached daemon PID: ${process.pid}\n`);
+    await writeOld(dir, '2000-stderr-daemon.log');
+    await writeOld(dir, daemonLogName(1));
+    await trimDaemonLogs({
+      logsDir: dir, currentLogPath: join(dir, daemonLogName(1)),
+      env: { HAPPIER_DAEMON_LOG_KEEP_COUNT: '1' },
+    });
+    expect(await readdir(dir)).toContain(live);
+    expect(await readdir(dir)).not.toContain('2000-stderr-daemon.log');
+  });
+});

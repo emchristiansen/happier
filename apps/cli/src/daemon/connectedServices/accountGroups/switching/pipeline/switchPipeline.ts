@@ -99,6 +99,11 @@ export type LeaseAcquireResult =
   | Readonly<{
       kind: 'loser';
       waitForOwner(options?: Readonly<{ timeoutMs?: number; requireOwnerFinished?: boolean }>): Promise<LeaseCompletion>;
+      /**
+       * For a waiter the settled choice doesn't serve: resolves once the group can be decided anew,
+       * when the owner has finished handing its choice out or, at the latest, after the lease timeout.
+       */
+      waitForNextDecision(): Promise<void>;
     }>;
 
 // Eric, 2026-12-09: timeouts are at least 60 s. Was 30 s: expiry threw a lease-expired error and the loser retried or
@@ -148,6 +153,17 @@ export class InMemoryConnectedServiceAuthGroupSwitchLeaseRegistry {
           });
           if (outcome.status === 'failed') throw outcome.error;
           return outcome.completion;
+        },
+        waitForNextDecision: async () => {
+          let timeout: ReturnType<typeof setTimeout> | null = null;
+          await Promise.race([
+            pending.finished,
+            new Promise<void>((resolve) => {
+              timeout = setTimeout(resolve, this.options.leaseTimeoutMs ?? DEFAULT_SWITCH_LEASE_TIMEOUT_MS);
+            }),
+          ]);
+          if (timeout) clearTimeout(timeout);
+          if (this.pendingByKey.get(key) === pending) this.pendingByKey.delete(key);
         },
       };
     }

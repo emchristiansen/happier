@@ -333,6 +333,7 @@ function applySnapshotToSpawnOptions(
     initialTranscriptAfterSeq: _initialTranscriptAfterSeq,
     executionAuthorization: _executionAuthorization,
     pendingFirstInput: _pendingFirstInput,
+    initialTitle: _initialTitle,
     initialGoal: _initialGoal,
     existingSessionAttachPayload: _existingSessionAttachPayload,
     resume: _resume,

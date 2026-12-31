@@ -228,7 +228,7 @@ describe('enableMonitoring (unit)', () => {
             await app.ready();
 
             const response = app.inject({ method: 'GET', url: '/ready' });
-            await vi.advanceTimersByTimeAsync(25);
+            await vi.advanceTimersByTimeAsync(60_000);
 
             const res = await response;
             expect(res.statusCode).toBe(503);
@@ -247,7 +247,7 @@ describe('enableMonitoring (unit)', () => {
         }
     });
 
-    it('uses a 15s default database readiness timeout', async () => {
+    it('uses a 60s default database readiness timeout', async () => {
         vi.useFakeTimers();
         delete process.env.HAPPIER_DB_READINESS_TIMEOUT_MS;
         mockQueryRaw.mockReturnValueOnce(new Promise(() => {}));
@@ -268,7 +268,7 @@ describe('enableMonitoring (unit)', () => {
             await vi.advanceTimersByTimeAsync(5_000);
             expect(settled).toBe(false);
 
-            await vi.advanceTimersByTimeAsync(10_000);
+            await vi.advanceTimersByTimeAsync(55_000);
             const res = await response;
             expect(res.statusCode).toBe(503);
             const body = res.json() as { reason?: string };

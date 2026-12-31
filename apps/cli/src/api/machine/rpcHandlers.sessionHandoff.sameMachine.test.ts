@@ -15,7 +15,10 @@ afterEach(() => { vi.doUnmock('@/configuration'); vi.unstubAllEnvs(); vi.resetMo
 
 async function withLocalHandoff(run: (fixture: Awaited<ReturnType<typeof createFixture>>) => Promise<void>) {
   const root = await mkdtemp(join(os.tmpdir(), 'happier-local-handoff-'));
-  try { await run(await createFixture(root)); } finally { await rm(root, { recursive: true, force: true }); }
+  try { await run(await createFixture(root)); } finally {
+    // A cancelled prepare job can still write its last record while the tree is removed; rm retries ENOTEMPTY.
+    await rm(root, { recursive: true, force: true, maxRetries: 5 });
+  }
 }
 
 async function createFixture(root: string) {
@@ -158,15 +161,14 @@ describe('same-machine session handoff', () => {
     await withLocalHandoff(async (fixture) => {
       const { HAPPIER_CLAUDE_PATH } = await createProviderCliFixture(['claude']);
       vi.stubEnv('HAPPIER_CLAUDE_PATH', HAPPIER_CLAUDE_PATH);
-      const [{ Session }, { MessageQueue2 }, { resolveSpawnChildEnvironment }, { getProjectPath },
-        { buildSessionHandoffTargetMetadata }, { resolveClaudeNativeSessionLogPath }] = await Promise.all([
-        import('@/backends/claude/session'),
-        import('@/agent/runtime/modeMessageQueue'),
-        import('@/daemon/spawn/resolveSpawnChildEnvironment'),
-        import('@/backends/claude/utils/path'),
-        import('@/session/handoff/orchestration/sessionHandoffTargetBinding'),
-        import('@/backends/claude/utils/resolveClaudeNativeSessionLogPath'),
-      ]);
+      // Session and spawn setup enter the catalog/control-client cycle through
+      // different imports. Let Vitest finish one traversal before starting the other.
+      const { Session } = await import('@/backends/claude/session');
+      const { resolveSpawnChildEnvironment } = await import('@/daemon/spawn/resolveSpawnChildEnvironment');
+      const { MessageQueue2 } = await import('@/agent/runtime/modeMessageQueue');
+      const { getProjectPath } = await import('@/backends/claude/utils/path');
+      const { buildSessionHandoffTargetMetadata } = await import('@/session/handoff/orchestration/sessionHandoffTargetBinding');
+      const { resolveClaudeNativeSessionLogPath } = await import('@/backends/claude/utils/resolveClaudeNativeSessionLogPath');
       const configDir = join(fixture.root, 'claude');
       const sessionId = 'native-session';
       const sourceProject = getProjectPath(fixture.sourcePath, configDir);

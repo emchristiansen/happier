@@ -52,7 +52,7 @@ describe("a re-offered Pending row keeps its original send time (SQLite)", () =>
 
         const claimed = await materializeNextPendingMessageForCurrentPublisher({
             actorUserId: account.id, sessionId: session.id,
-            trustedPublisherFence: { ...binding, committedFence: registered.committedFence },
+            trustedPublisherFence: { ...binding, publisherGeneration: registered.publisherGeneration },
             deliveryTiming: "after_foreground_ready", foregroundState: "ready",
         });
         expect(claimed).toMatchObject({ ok: true, didMaterialize: true, message: { localId: first.localId } });
@@ -72,7 +72,7 @@ describe("a re-offered Pending row keeps its original send time (SQLite)", () =>
         });
         const rejoined = await materializeNextPendingMessageForCurrentPublisher({
             actorUserId: account.id, sessionId: session.id,
-            trustedPublisherFence: { ...binding, committedFence: registered.committedFence },
+            trustedPublisherFence: { ...binding, publisherGeneration: registered.publisherGeneration },
             deliveryTiming: "after_foreground_ready", foregroundState: "ready",
         });
         expect(rejoined).toMatchObject({ ok: true, didMaterialize: true, message: { localId: first.localId } });
@@ -110,7 +110,7 @@ describe("a re-offered Pending row keeps its original send time (SQLite)", () =>
         });
         const claimed = await materializeNextPendingMessageForCurrentPublisher({
             actorUserId: account.id, sessionId: session.id,
-            trustedPublisherFence: { ...binding, committedFence: registered.committedFence },
+            trustedPublisherFence: { ...binding, publisherGeneration: registered.publisherGeneration },
             deliveryTiming: "after_foreground_ready", foregroundState: "ready",
         });
         if (!claimed.ok || !claimed.didMaterialize) throw new Error("expected a claim");

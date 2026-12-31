@@ -18,10 +18,24 @@ export type ProcessTreeTerminationResult = Readonly<{
  * `processGroup: 'owned'` may be declared only by the owner that spawned this root itself with
  * POSIX `detached: true`, making the root the leader of its own process group.
  */
-export type ProcessTreeTerminationOptions = Readonly<{ graceMs?: number; processGroup?: 'owned' }>;
+type ChildProcessRoot = Readonly<{ pid?: number; exitCode?: number | null; signalCode?: NodeJS.Signals | null }>;
+type RetainedProcessRoot = Readonly<{ pid: number; processInstanceFingerprint: string }>;
+export type RetainedProcessDescendant =
+  | (RetainedProcessRoot & Readonly<{ ancestryUnverified?: true }>)
+  | Readonly<{ pid: number; processInstanceFingerprint: null; ancestryUnverified?: never }>;
+export type ProcessTreeRoot = ChildProcessRoot | RetainedProcessRoot;
+export type ProcessTreeOptions = Readonly<{
+  graceMs?: number;
+  readProcessInstanceFingerprint?: (pid: number) => string | null;
+  retainedDescendants?: readonly RetainedProcessDescendant[];
+  /** Store observed identities before signaling or returning failure. */
+  retainDescendants?: (descendants: readonly RetainedProcessDescendant[]) => Promise<boolean>;
+}>;
+
+export type ProcessTreeTerminationOptions = ProcessTreeOptions & Readonly<{ processGroup?: 'owned' }>;
 
 export function killProcessTree(
-  proc: Readonly<{ pid?: number; exitCode?: number | null; signalCode?: NodeJS.Signals | null }>,
+  proc: ProcessTreeRoot,
   opts?: ProcessTreeTerminationOptions,
   enumerate?: () => Promise<ReadonlyArray<Readonly<{ pid: number; ppid: number }>>>,
 ): Promise<ProcessTreeTerminationResult>;
@@ -35,3 +49,5 @@ export function killProcessTreeGuarded(
   opts: ProcessTreeTerminationOptions & Readonly<{ readRootIdentity: () => ProcessTreeRootIdentity }>,
   enumerate?: () => Promise<ReadonlyArray<Readonly<{ pid: number; ppid: number }>>>,
 ): Promise<GuardedProcessTreeKillOutcome>;
+
+export function listProcessParents(): Promise<ReadonlyArray<Readonly<{ pid: number; ppid: number }>>>;

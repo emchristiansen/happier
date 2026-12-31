@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import psList from 'ps-list';
+import psList from '@/agent/runtime/process/listProcessParents';
 
 import { claudePreflightModelsProbeAdapter } from '@/backends/claude/preflight/claudePreflightModelsProbeAdapter';
 import { killProcessTree } from '@/agent/runtime/process/killProcessTree';
@@ -21,8 +21,8 @@ import {
   resolveInstalledClaudeCliIdentity,
 } from './probeClaudeInstalledRuntimeCapabilities';
 
-vi.mock('ps-list', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('ps-list')>();
+vi.mock('@/agent/runtime/process/listProcessParents', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/agent/runtime/process/listProcessParents')>();
   return { ...actual, default: vi.fn(actual.default) };
 });
 
