@@ -300,6 +300,7 @@ const zhHantAcpCatalogSettingsExtension = {
     acpCatalogCapabilities: '能力',
     acpCatalogTransportProfile: '傳輸設定',
     acpCatalogSupportsLoadSession: '支援恢復工作階段',
+    acpCatalogSupportsInFlightSteer: '支援在回合進行中接收訊息',
     acpCatalogSupportsModes: '支援模式',
     acpCatalogSupportsModels: '支援模型',
     acpCatalogSupportsConfigOptions: '支援設定選項',
@@ -858,6 +859,8 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
         codeNotFound: '暫時找不到這個代碼。如果你剛完成購買，請過一分鐘再試。',
         codeConflict: '此帳號已有另一個支持者代碼。',
         thanksTitle: '謝謝你。',
+        thanksAgainTitle: '再次感謝。',
+        thanksNumberPending: '商店確認購買後，你的編號會顯示在通行證上。',
         thanksNumberLine: ({ number }: { number: string }) => `支持者編號 ${number}`,
         thanksBody: ({ number }: { number: string }) => `你是第 ${number} 號支持者。禮包永久屬於你。`,
         contributorHeadline: 'Happier 貢獻者',
@@ -1557,6 +1560,7 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
             toggleSubtitleDefaultOn: "顯示此服務帳號的配額和重置時間。",
             noticeTitle: "關於帳號狀態",
             noticeBody: "從 Google 的帳號服務讀取用量。Google 並未正式支援第三方存取這些服務；是否啟用由你自行決定。",
+            devinNoticeBody: "將 Devin CLI 登入憑證傳送至 Devin 帳戶服務，以讀取用量上限。",
             learnMore: "了解更多",
         },
         importAccounts: {
@@ -1991,7 +1995,7 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
             openGithubTokenTemplateTitle: '建立 GitHub 權杖',
             openGithubTokenTemplateSubtitle: '開啟 GitHub，並預先填入 Happier 需要的權限',
             disconnectGroupCleanupConfirmBody: ({ service, profileId, groups }: { service: string; profileId: string; groups: string }) =>
-                `斷開 ${service}（${profileId}）並從 ${groups} 中移除？`,
+                `移除 ${service}（${profileId}）並將其從 ${groups} 中取出？`,
             prompts: {
                 profileIdTitle: '設定檔 ID',
                 profileIdBody: '使用 work、personal、alt 這類短標籤。',
@@ -2031,8 +2035,8 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
                 runtimeCooldownOverrideConfirm: '仍然切換',
                 disconnectGroupCleanupRetryTitle: '從池中移除？',
                 disconnectGroupCleanupRetryBody: ({ service, profileId }: { service: string; profileId: string }) =>
-                    `${service}（${profileId}）仍被帳號池使用。要從池中移除並斷開連線嗎？`,
-                disconnectGroupCleanupRetryConfirm: '移除並斷開',
+                    `${service}（${profileId}）仍被帳號池使用。要從池中取出並移除嗎？`,
+                disconnectGroupCleanupRetryConfirm: '取出並移除',
             },
             profiles: {
                 empty: '尚無設定檔。',
@@ -2348,6 +2352,11 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
       common: {
           // Simple string constants
           cancel: '取消',
+          primaryModifierBypassWarning: {
+              title: '警告',
+              body: ({ modifier }: { modifier: string }) => `按住 ${modifier} 並按一下此控制項將略過確認。你只需在此裝置上確認一次。它適用於停止工作階段、移除訊息和立即傳送訊息。`,
+              acknowledge: '知道了',
+          },
           close: '關閉',
           minimizeWindow: "最小化視窗",
           maximizeWindow: "最大化視窗",
@@ -2449,6 +2458,10 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
         working: '正在工作...',
         workingRetained: '工作中，等待更新…',
         keptInAttention: '已保留在需要注意',
+        lastTurnFailed: '上一輪失敗',
+        lastTurnFailedBecause: ({ reason }: { reason: string }) => `上一輪失敗：${reason}`,
+        failureSignInRequired: '需要登入',
+        failureUsageLimit: '已達使用量上限',
         archiving: '正在封存…',
         backgroundActive: ({ count }: { count: number }) => `背景執行 ${count} 項`,
         activityUnknown: '活動狀態無法使用',
@@ -2812,6 +2825,7 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
         systemTaskCurrentStepLabel: '目前步驟',
         systemTaskLatestUpdateLabel: '最新進度',
         systemTaskBridgeUnavailable: '此版本目前尚未提供系統任務。',
+        desktopSetupHelperMissing: "Happier 桌面版找不到隨應用程式安裝的設定工具（hsetup）。請開啟已安裝的應用程式。如果仍然出現錯誤，請重新執行官方安裝程式。",
         systemTaskStartFailed: '無法啟動系統任務。',
         appearance: '外觀',
         appearanceSubtitle: '自訂應用程式外觀',
@@ -3375,8 +3389,8 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
                 subtitle: ({ settings, resolved }: { settings: string; resolved: string }) => `settings.json：${settings} • 解析：${resolved}`,
             },
             accountMismatch: {
-                title: '帳戶不一致（UI vs 守護程式）',
-                subtitle: ({ ui, machine }: { ui: string; machine: string }) => `UI：${ui} • 守護程式：${machine}`,
+                title: "應用程式與 CLI 登入了不同的帳號",
+                subtitle: ({ ui, machine }: { ui: string; machine: string }) => `應用程式: ${ui} • CLI: ${machine}`,
                 steps: {
                     signInSameAccount: '確保 UI 與 CLI 在同一伺服器上登入同一帳戶。',
                     cliReauth: '在 CLI 中登出並在正確伺服器上重新登入。',
@@ -3660,6 +3674,7 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
 
 		    settingsDesktop: {
 		        nativeTitleBarTitle: '使用 Windows 標題列',
+		        windowControlsLoadFailed: '無法載入視窗控制項設定。',
 		        nativeTitleBarSubtitle: '顯示 Windows 標準視窗邊框和控制按鈕。',
 		        nativeTitleBarChangeFailed: '無法變更標題列。請再試一次。',
 		        nativeTitleBarPersistenceFailed: '無法載入或儲存標題列偏好設定。請再次變更此設定以重試。',
@@ -4788,6 +4803,8 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
             large: '大',
             xlarge: '特大',
             xxlarge: '超特大',
+            huge: '巨大',
+            giant: '最大',
         },
         itemDensity: '項目密度',
         itemDensityDescription: '選擇整個應用程式中清單列與設定項目的顯示大小',
@@ -5173,6 +5190,9 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
     sessionHandoff: sessionHandoffTranslationExtensions['zh-Hant'],
 
       session: {
+          sharing: {
+              canEditDescription: '可傳送訊息。代理會在你的電腦上以你的存取權限執行這些訊息，因此請只與你信任的人分享。',
+          },
           inputPlaceholder: '輸入訊息...',
           transcriptNavigation: {
               title: '導覽',
@@ -5720,7 +5740,6 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
                     viewLess: '收起',
                     steerNow: '立即引導',
                     sendNow: '立即傳送',
-                    sendToAgentNow: '立即傳送給代理',
                     sendNowInterrupt: '立即傳送（中斷）',
                     interruptAndRunNow: '中斷並立即執行',
                     continueWaiting: '繼續等待',
@@ -5757,9 +5776,7 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
                 sendConfirm: {
                     title: '立即傳送？',
                     interruptTitle: '立即傳送（中斷）？',
-                    backgroundTitle: '立即傳送給代理？',
                     body: '這會停止目前回合，並立即傳送此訊息。',
-                    backgroundBody: '代理會立即收到此訊息。背景工作將繼續。',
                     resumeBody: '這將恢復工作階段並立即傳送此訊息。',
                 },
                 discarded: {
@@ -6085,10 +6102,11 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
         selectionTagsPromptMessage: '用逗號分隔標籤。',
         selectionTagsPlaceholder: '標籤一, 標籤二',
         selectionCancelA11yLabel: '取消工作階段選取',
-        selectionProgress: ({ completed, total }: { completed: number; total: number }) => `${completed} of ${total} complete`,
+        selectionProgress: ({ action, completed, total }: { action: string; completed: number; total: number }) => `${action} · ${completed}/${total}`,
         selectionCancelRunningA11yLabel: '取消所選工作階段操作',
-        selectionResult: ({ succeeded, failed, skipped }: { succeeded: number; failed: number; skipped: number }) => `${succeeded} succeeded, ${failed} failed, ${skipped} skipped`,
-        selectionDismissResultA11yLabel: '關閉所選工作階段操作結果',
+        selectionResult: ({ action, succeeded, failed, skipped, cancelled }: { action: string; succeeded: number; failed: number; skipped: number; cancelled: number }) => [action, ...[succeeded > 0 ? `完成 ${succeeded}` : null, failed > 0 ? `失敗 ${failed}` : null, skipped > 0 ? `略過 ${skipped}` : null, cancelled > 0 ? `已取消 ${cancelled}` : null].filter(Boolean)].join(' · '),
+        selectionStop: '停止',
+        selectionSelectFailed: '選取失敗項目',
         selectionConfirm: ({ action, count }: { action: string; count: number }) => `${action} ${count} selected ${count === 1 ? 'session' : 'sessions'}?`,
         selectionConfirmA11yLabel: ({ action }: { action: string }) => `Confirm ${action}`,
         selectionMoveSheetSourceLabel: ({ count }: { count: number }) => `${count} selected ${count === 1 ? 'session' : 'sessions'}`,
@@ -6157,6 +6175,7 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
         browseNoSearchResults: "目前沒有工作階段符合此搜尋。",
         browseLoadMore: "載入更多工作階段",
         browseFailedToLoad: "載入提供者工作階段失敗。",
+        browseRequiresDaemonUpgrade: "請更新這部裝置上的 Happier，以瀏覽提供者的工作階段。",
         browseLinkFailed: "連結所選提供者工作階段失敗。",
         deleteCandidateActionsAccessibilityLabel: ({ title }: { title: string }) => `${title} 的更多操作`,
         deleteCandidateConfirmTitle: "刪除提供者工作階段？",
@@ -6212,6 +6231,8 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
         cursorSessionIdCopied: 'Cursor 工作階段 ID 已複製到剪貼簿',
         grokSessionId: "Grok 工作階段 ID",
         grokSessionIdCopied: "Grok 工作階段 ID 已複製到剪貼簿",
+        gooseSessionId: 'goose 工作階段 ID',
+        gooseSessionIdCopied: 'goose 工作階段 ID 已複製到剪貼簿',
         metadataCopied: '中繼資料已複製到剪貼簿',
         failedToCopyMetadata: '複製中繼資料失敗',
         failedToKillSession: '終止工作階段失敗',
@@ -6359,7 +6380,19 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
         },
         permissionMode: {
             nativeModeOverrides: ({ mode }: { mode: string }) => `代理程式模式 ${mode} 優先於此權限設定。清除模式覆寫後即可使用權限設定。`,
+            planModeGuidance: "如果供應商支援規劃模式，請使用獨立的「模式」控制項切換。",
+            agentDefaultPermissions: ({ agent }: { agent: string }) => `預設模式使用 ${agent} 的核准設定。`,
             title: '權限模式',
+            approvalPresets: {
+                manualApproval: {
+                    label: '要求核准',
+                    description: '需要核准時，代理程式會在呼叫工具前詢問。代理程式本身的工具規則仍然適用。',
+                },
+                smartApproval: {
+                    label: '智慧核准',
+                    description: '代理程式會判斷哪些工具呼叫需要核准。代理程式本身的工具規則仍然適用。',
+                },
+            },
             default: '預設',
             acceptEdits: '接受編輯',
             safeYolo: '自動',
@@ -6494,6 +6527,9 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
             more: ({ count }: { count: number }) => `+${count} 更多`,
             elapsedSeconds: ({ seconds }: { seconds: string }) => `${seconds}s`,
             unknownToolTitle: '工具',
+            autoApproved: "已自動核准",
+            autoReviewAsked: "自動審查請求確認",
+            autoReviewAskedNoRule: "請求確認：沒有符合的自動審查規則",
         },
         taskOutputView: {
             waitingForTask: '正在等待背景工作完成。',
@@ -6589,6 +6625,7 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
             more: ({ count }: { count: number }) => `+${count} 更多`,
         },
         taskLikeSummary: {
+            submitted: '已提交',
             createTaskWithSubject: ({ subject }: { subject: string }) => `建立子代理：${subject}`,
             createTask: '建立子代理',
             listTasks: '列出子代理',
@@ -6685,6 +6722,7 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
                 question: 'Claude 正在顯示對話框。請開啟終端機查看並選擇如何繼續。',
                 openTerminal: '開啟終端機',
                 description: '在 Claude 終端機中查看並回答該對話框。',
+                closedInTerminal: '已在 Claude 終端機中關閉',
             },
             multipleQuestions: ({ count }: { count: number }) => `${count} 個問題`,
             other: '其他',
@@ -8508,6 +8546,12 @@ settingsSession: {
         crashReportsEnabled: '分享當機回報',
         dangerZone: '危險區域',
         logout: '登出',
+        signOutEverywhere: "在所有地方登出",
+        signOutEverywhereSubtitle: "登出所有其他裝置和電腦。此裝置保持登入。",
+        signOutEverywhereBody: "所有其他手機、瀏覽器和電腦都會被登出，需要重新登入，包括這台電腦上的 Happier CLI。此裝置保持登入。\n\n如果你的帳號有金鑰，請先儲存：被登出的裝置會清除它。持有金鑰的人仍然可以登入。",
+        signOutEverywhereDone: "已在其他所有地方登出",
+        signOutEverywhereDoneBody: "現在只有此裝置仍處於登入狀態。",
+        signOutEverywhereFailed: "無法確認其他裝置是否已登出。請檢查網路連線後重試。",
         logoutSubtitle: '登出並清除本機資料',
         logoutConfirm: '您確定要登出嗎？請確保您已備份金鑰！',
         encryptionUpdateFailed: '無法更新加密設定',
@@ -8531,12 +8575,6 @@ settingsSession: {
         needsRestart: '語言已更改',
         needsRestartMessage: '應用程式需要重新啟動以套用新的語言設定。',
         restartNow: '立即重新啟動',
-    },
-
-    connectButton: {
-        authenticate: '驗證終端',
-        authenticateWithUrlPaste: '透過 URL 貼上驗證終端',
-        pasteAuthUrl: '貼上來自您終端的驗證 URL',
     },
 
     updates: {
@@ -8644,7 +8682,7 @@ settingsSession: {
             checking: '正在檢查…',
             failedGeneric: '更新未完成，請再試一次。',
             remoteUnsupported: '這台機器無法遠端更新其命令列工具。請直接在該機器上更新。',
-            archiveExpandedByteLimit: "下載的執行環境超過了解壓縮大小限制。請更新 Happier 後重試。",
+            archiveExpandedByteLimit: "下載的執行環境超過了解壓縮大小限制。",
             updateNotVerified: '更新已執行，但版本沒有變更。',
             rolledBackLocal: '更新未能啟動，因此這台電腦已回復到先前的版本。',
             smokeFailed: '新版本無法在這台電腦上執行，因此沒有任何變更。',
@@ -8890,6 +8928,7 @@ settingsSession: {
     },
 
     navigation: {
+        sessionDocumentTitle: ({ name }: { name: string }) => `Happier - ${name}`,
         // Navigation titles and screen headers
         connectTerminal: '連線終端',
         linkNewDevice: '連結新裝置',
@@ -9339,6 +9378,16 @@ settingsSession: {
             nothingToRemove: 'Happier Desktop 未新增任何 PATH 項目。',
         },
         stopDaemon: '停止守護程序',
+        actions: {
+            removeMachineSubtitle: "登出這台電腦，並將其從你的帳號中移除。",
+            removeMachineConfirmBody: "這會讓這台電腦登出你的帳號，並刪除它的存取金鑰與自動化指派。它已下載的內容會保留。若要再次使用，請在 CLI 重新登入。",
+            removeMachineSubtitleStaysSignedIn: "將此裝置從清單中移除。它仍保持登入。",
+            removeMachineConfirmBodyStaysSignedIn: "這會將這台電腦從清單中移除，並刪除它的存取金鑰與自動化指派。它不會被登出，而且可能再次出現在這裡。若要登出，請先在那台電腦上執行 \"happier auth logout\"。",
+            removeMachineStillSignedIn: "仍處於登入狀態",
+            removeMachineReplacedBody: "這台電腦也以取代此裝置的那台裝置出現在你的清單中。若要登出它，請把那台裝置也移除。",
+            removeMachineMaybeSignedIn: "這台電腦可能仍處於登入狀態",
+            removeMachineUnknownBody: "它已從清單中移除，但我們無法確定它使用哪些登入。為確保安全，請在所有地方登出：所有其他手機、瀏覽器和電腦都需要重新登入，此裝置保持登入。\n\n如果你的帳號有金鑰，請先儲存。",
+        },
         replacementRepair: {
             replaceWithMachine: '標記為已取代',
             replaceWithMachineSubtitle: ({ machine }: { machine: string }) => `使用 ${machine} 作為此裝置的取代裝置。`,
@@ -9423,6 +9472,7 @@ settingsSession: {
         connectedServiceRuntimeAuthRecoveryStopped: "供應商復原已停止；不會自動重試",
         eventActionOpenLink: "開啟連結",
         eventActionVerifyAccount: "驗證帳號",
+        eventActionContinueWithHistory: "帶著歷史記錄繼續",
         runtimeConfigOutcomeAppliesBeforeNextMessage: '將在你下一則訊息前生效',
         runtimeConfigOutcomeQueuedUntilReady: '已排隊，等待就緒',
         runtimeConfigOutcomeAlreadySet: '已設定',
@@ -9514,6 +9564,13 @@ settingsSession: {
         codeCopied: '程式碼已複製',
         copyFailed: '複製失敗',
         mermaidRenderFailed: '渲染 mermaid 圖表失敗',
+        mermaidViewer: {
+            title: "Mermaid 圖表",
+            open: "展開圖表",
+            fit: "將圖表配合螢幕大小",
+            zoomIn: "放大",
+            zoomOut: "縮小",
+        },
         table: {
             open: '開啟表格',
             copyCsv: '複製為 CSV',
@@ -9733,6 +9790,7 @@ settingsSession: {
             copilotSubtitleExperimental: 'GitHub Copilot CLI（實驗）',
             cursorSubtitleExperimental: 'Cursor Agent CLI（實驗）',
             grokSubtitleExperimental: "Grok Build CLI（實驗）",
+            gooseSubtitleExperimental: 'goose 命令列（實驗）',
         },
     },
 };

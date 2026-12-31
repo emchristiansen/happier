@@ -70,7 +70,7 @@ describe('migrate.light.new.ts', () => {
 
         expect(prismaCall).toBeDefined();
         const env = (prismaCall?.[2] as { env?: NodeJS.ProcessEnv } | undefined)?.env;
-        const expected = `file:${join(tmpDir, 'happy server #light.sqlite')}?socket_timeout=30`;
+        const expected = `file:${join(tmpDir, 'happy server #light.sqlite')}?socket_timeout=60`;
         expect(env?.DATABASE_URL).toBe(expected);
     });
 });

@@ -40,10 +40,11 @@ describe('group account snapshot deadline', () => {
       });
       const elapsedMs = performance.now() - startedAt;
       expect(identity).toEqual({ providerAccountId: null, providerEmail: null, providerOrganizationId: null });
-      expect(elapsedMs).toBeLessThan(2_800);
+      expect(elapsedMs).toBeGreaterThanOrEqual(59_900);
+      expect(elapsedMs).toBeLessThan(65_000);
     } finally {
       releaseWriter();
       await writer;
     }
-  }, 10_000);
+  }, 75_000);
 });

@@ -67,10 +67,7 @@ describe("accepted Pending settlement publisher replacement race on SQLite", () 
             ciphertext: "ciphertext",
             requestedAction: { v: 1, kind: "enqueue" },
         });
-        await db.sessionPendingMessage.update({
-            where: { sessionId_localId: { sessionId: session.id, localId } },
-            data: { deliveryState: "delivering", providerAction: "send" },
-        });
+
 
         let nowMs = new Date("2026-07-19T10:00:00.000Z").getTime();
         const presence = createSessionPublisherPresence({ now: () => new Date(nowMs++) });
@@ -87,12 +84,20 @@ describe("accepted Pending settlement publisher replacement race on SQLite", () 
         });
         const successorSocket = createFakeSocket({ id: "successor-socket" });
         const binding = { accountId: owner.id, machineId, sessionId: session.id };
+        // A new connection from the same live runner can inherit its unsettled input.
+        const publisherIncarnationId = randomUUID();
+        presence.bindPublisherIncarnation({ socket: predecessorSocket, publisherIncarnationId });
+        presence.bindPublisherIncarnation({ socket: successorSocket, publisherIncarnationId });
         const registered = await presence.registerPublisher({
             socket: predecessorSocket,
             binding,
             completeActivitySnapshot: { state: "idle", activeCount: 0 },
         });
         expect(registered.status).toBe("registered");
+        await db.sessionPendingMessage.update({
+            where: { sessionId_localId: { sessionId: session.id, localId } },
+            data: { deliveryState: "delivering", providerAction: "send" },
+        });
 
         let replacementBaseline: { status: string; deliveryState: string | null; deliveryBlockedReason: string | null } | null = null;
         const racingPresence = {
@@ -189,7 +194,7 @@ describe("accepted Pending settlement publisher replacement race on SQLite", () 
             sessionId: session.id,
             deliveryTiming: "after_foreground_ready",
             foregroundState: "ready",
-            trustedPublisherFence: { ...binding, committedFence: current.committedFence },
+            trustedPublisherFence: { ...binding, publisherGeneration: current.publisherGeneration },
         })).resolves.toMatchObject({ ok: true, didMaterialize: true, message: { localId: claimed } });
         const connection = {
             connectionType: "session-scoped",
@@ -294,10 +299,7 @@ describe("accepted Pending settlement publisher replacement race on SQLite", () 
             ciphertext: "ciphertext",
             requestedAction: { v: 1, kind: "enqueue" },
         });
-        await db.sessionPendingMessage.update({
-            where: { sessionId_localId: { sessionId: session.id, localId } },
-            data: { deliveryState: "delivering", providerAction: "send" },
-        });
+
 
         const presence = createSessionPublisherPresence();
         const socket = createFakeSocket({
@@ -317,6 +319,10 @@ describe("accepted Pending settlement publisher replacement race on SQLite", () 
             binding,
             completeActivitySnapshot: { state: "idle", activeCount: 0 },
         })).resolves.toMatchObject({ status: "registered" });
+        await db.sessionPendingMessage.update({
+            where: { sessionId_localId: { sessionId: session.id, localId } },
+            data: { deliveryState: "delivering", providerAction: "send" },
+        });
         const connection = {
             connectionType: "session-scoped",
             socket,

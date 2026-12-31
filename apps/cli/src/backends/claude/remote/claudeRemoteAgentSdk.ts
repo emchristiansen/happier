@@ -173,6 +173,7 @@ export async function claudeRemoteAgentSdk(opts: {
             transcriptPath: string | null;
             path: string;
             claudeArgs?: string[];
+            hookSettingsPath?: string;
         claudeExecutablePath?: string;
         /**
          * Optional anchor UUID for resuming a session at a specific assistant message.
@@ -395,6 +396,7 @@ export async function claudeRemoteAgentSdk(opts: {
     const initial = await opts.nextMessage();
     if (!initial) return;
 
+    const deferredAcceptances = new Map<object, { release: () => void; echo: Promise<boolean> }>();
     const promptSettlements = createClaudeRemotePromptSettlementTracker({
         onAccepted: opts.onPromptAcceptedByProvider,
         onHostPromptSubmitted: opts.onHostPromptSubmitted,
@@ -775,6 +777,7 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
             if (verboseEnabled) out.verbose = null;
             const settings = resolveClaudeLaunchSettingsOverlayArg({
                 settingsPath: undefined,
+                overlayPath: opts.hookSettingsPath?.replace(/\.json$/, '.overlay.json'),
                 cwd: opts.path,
                 // Explicit either way: a pinned effort turns ultracode off, overriding a saved setting.
                 launchSettings: ultracodeSetting !== null ? { ultracode: ultracodeSetting } : {},
@@ -2126,10 +2129,22 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
         // loop reaches them: the loop awaits durable transcript commits at every tool-call
         // boundary, and a slow server must not turn an accepted prompt into an uncertain one.
         const acceptedPromptEchoes = new WeakSet<object>();
+        // Reserve the acknowledged UUID at ingress, even while a previous flush is pending.
+        // Only a buffered transcript boundary needs to delay publication of that acceptance.
+        let bufferedOutput = false;
         const ingress = readProviderIngressAhead<unknown>(response as AsyncIterable<unknown>, (message) => {
             try {
-                if (promptSettlements.observeProviderMessage(message) && message && typeof message === 'object') {
-                    acceptedPromptEchoes.add(message);
+                if (message && typeof message === 'object') {
+                    const row = message as { type?: string; event?: { type?: string } };
+                    if (row.type === 'stream_event' && (row.event?.type === 'content_block_delta'
+                        || row.event?.type === 'content_block_stop')) bufferedOutput = true;
+                    let release!: () => void;
+                    const acceptance = promptSettlements.observeProviderMessage(message, bufferedOutput
+                        ? () => new Promise<void>(resolve => { release = resolve; })
+                        : undefined);
+                    if (typeof acceptance !== 'boolean') deferredAcceptances.set(message, { release, echo: acceptance });
+                    else if (acceptance) acceptedPromptEchoes.add(message);
+                    if (row.type === 'result') bufferedOutput = false;
                 }
                 observeRootTools(message);
             } catch (error) {
@@ -2147,6 +2162,55 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                     ...(typeof launchEffort === 'string' ? { reasoningEffort: launchEffort } : {}),
                 });
             }
+            // If we reconstructed tool blocks from stream events, prefer the assembled SDK message when it arrives
+            // (avoid double-emitting the same tool_use/tool_result).
+            //
+            // Important: Claude Code can emit system/status/progress messages between stream_event stop and the
+            // assembled assistant/user message. Do not flush pending tool blocks on those intermediary messages.
+            // Publish earlier buffered output before a native echo or result settles Pending input.
+            const incomingMessageType = (message as any)?.type;
+            if (incomingMessageType === 'assistant' || incomingMessageType === 'user' || incomingMessageType === 'result') {
+                flushBufferedStreamEventAssistantMessage(message);
+                for (const [key, pendingToolUseMessage] of Array.from(pendingToolUseMessages.entries())) {
+                    if (messageContainsToolUseId(message, pendingToolUseMessage.toolUseId)) {
+                        pendingToolUseMessages.delete(key);
+                    } else if (
+                        incomingMessageType === 'user'
+                        && pendingToolResultMessages.get(key)?.toolUseId !== pendingToolUseMessage.toolUseId
+                        && !messageContainsToolResultForToolUseId(message, pendingToolUseMessage.toolUseId)
+                    ) {
+                        // Keep buffering until the assembled call arrives or a matching result proves it ran.
+                        continue;
+                    } else {
+                        const deduped = stripSeenToolBlocksFromMessage(pendingToolUseMessage.message, seen);
+                        if (deduped) {
+                            emitMessage(deduped, { defaultUuid: pendingToolUseMessage.toolUseId });
+                            recordSeenToolBlocks(deduped, seen);
+                        }
+                        pendingToolUseMessages.delete(key);
+                    }
+                }
+                for (const [key, pendingToolResultMessage] of Array.from(pendingToolResultMessages.entries())) {
+                    if (messageContainsToolResultForToolUseId(message, pendingToolResultMessage.toolUseId)) {
+                        pendingToolResultMessages.delete(key);
+                    } else {
+                        const deduped = stripSeenToolBlocksFromMessage(pendingToolResultMessage.message, seen);
+                        if (deduped) {
+                            emitMessage(deduped, { defaultUuid: pendingToolResultMessage.toolUseId });
+                            recordSeenToolBlocks(deduped, seen);
+                        }
+                        pendingToolResultMessages.delete(key);
+                    }
+                }
+            }
+
+            const acceptance = deferredAcceptances.get(message);
+            if (acceptance) {
+                await flushStreamedTranscriptWriter('tool-call-boundary');
+                deferredAcceptances.delete(message);
+                acceptance.release();
+                if (await acceptance.echo) acceptedPromptEchoes.add(message);
+            }
             const isAcceptedPromptEcho = Boolean(message && typeof message === 'object' && acceptedPromptEchoes.has(message));
             const inboundType = (() => {
                 if (!message || typeof message !== 'object') return 'unknown';
@@ -2163,6 +2227,7 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                 && isClaudeRequestInterruptedMessage(message)
             ) {
                 foregroundTurn.interrupt.observedInterruption = true;
+                await flushStreamedTranscriptWriter('abort', foregroundTurn.interrupt.reason);
             }
             shapeLogger.log(`inbound:${inboundType}`, message);
             if (inboundType === 'stream_event') {
@@ -2426,49 +2491,6 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                 }
 
                 continue;
-            }
-
-            // If we reconstructed tool blocks from stream events, prefer the assembled SDK message when it arrives
-            // (avoid double-emitting the same tool_use/tool_result).
-            //
-            // Important: Claude Code can emit system/status/progress messages between stream_event stop and the
-            // assembled assistant/user message. Do not flush pending tool blocks on those intermediary messages.
-            const incomingMessageType = (message as any)?.type;
-            if (incomingMessageType === 'assistant' || incomingMessageType === 'user' || incomingMessageType === 'result') {
-                flushBufferedStreamEventAssistantMessage(message);
-            }
-            if (incomingMessageType === 'assistant' || incomingMessageType === 'user' || incomingMessageType === 'result') {
-                for (const [key, pendingToolUseMessage] of Array.from(pendingToolUseMessages.entries())) {
-                    if (messageContainsToolUseId(message, pendingToolUseMessage.toolUseId)) {
-                        pendingToolUseMessages.delete(key);
-                    } else if (incomingMessageType === 'user' && !messageContainsToolResultForToolUseId(message, pendingToolUseMessage.toolUseId)) {
-                    // Not a boundary that implies the tool ran (tool_result) and not the assembled tool_use;
-                    // keep buffering so we can still dedupe when the assistant tool_use arrives.
-                        continue;
-                    } else {
-                        const deduped = stripSeenToolBlocksFromMessage(pendingToolUseMessage.message, seen);
-                        if (deduped) {
-                            emitMessage(deduped, { defaultUuid: pendingToolUseMessage.toolUseId });
-                            recordSeenToolBlocks(deduped, seen);
-                        }
-                        pendingToolUseMessages.delete(key);
-                    }
-                }
-            }
-
-            if (incomingMessageType === 'assistant' || incomingMessageType === 'user' || incomingMessageType === 'result') {
-                for (const [key, pendingToolResultMessage] of Array.from(pendingToolResultMessages.entries())) {
-                    if (messageContainsToolResultForToolUseId(message, pendingToolResultMessage.toolUseId)) {
-                        pendingToolResultMessages.delete(key);
-                    } else {
-                        const deduped = stripSeenToolBlocksFromMessage(pendingToolResultMessage.message, seen);
-                        if (deduped) {
-                            emitMessage(deduped, { defaultUuid: pendingToolResultMessage.toolUseId });
-                            recordSeenToolBlocks(deduped, seen);
-                        }
-                        pendingToolResultMessages.delete(key);
-                    }
-                }
             }
 
                 const sdkMessage = message as SDKMessage;
@@ -2747,7 +2769,7 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                     // The provider answered with an error, not work. The query stays usable
                     // (usage-limit recovery owns any switch); the failed turn is released below.
                 }
-                if (failure && !interruptedReason && !isProviderApiErrorResult) opts.onCompletionEvent?.(failure);
+                if (failure && !interruptedReason && (!isProviderApiErrorResult || retainForeground)) opts.onCompletionEvent?.(failure);
                 if (!failure && !retainForeground && resultForLatestPrompt && !didFinalizeTurn && !didReleaseTurnForResult) {
                     opts.onResultBoundCompletion?.();
                 }
@@ -2908,6 +2930,11 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
         }
     }
     } finally {
+        // Even if publication stopped before the ordered loop reached an acknowledged
+        // row, the provider owns that prompt. Never re-offer it as uncertain.
+        for (const acceptance of deferredAcceptances.values()) acceptance.release();
+        await Promise.allSettled([...deferredAcceptances.values()].map(acceptance => acceptance.echo));
+        deferredAcceptances.clear();
         promptSettlements.settleUnresolved();
     }
 }

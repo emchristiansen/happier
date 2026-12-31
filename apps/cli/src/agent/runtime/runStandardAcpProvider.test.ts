@@ -809,6 +809,7 @@ describe('runStandardAcpProvider', () => {
     expect(runtime.steerPrompt).toHaveBeenCalledWith('hello', {
       onProviderPromptAccepted: expect.any(Function),
       onProviderPromptRejected: expect.any(Function),
+      onProviderPromptUnconfirmed: expect.any(Function),
     });
   });
 
@@ -933,6 +934,7 @@ describe('runStandardAcpProvider', () => {
       localIds: ['local-1'],
       onProviderPromptAccepted: expect.any(Function),
       onProviderPromptRejected: expect.any(Function),
+      onProviderPromptUnconfirmed: expect.any(Function),
       userMessageSeq: 1,
       userMessageSeqs: [1],
     });

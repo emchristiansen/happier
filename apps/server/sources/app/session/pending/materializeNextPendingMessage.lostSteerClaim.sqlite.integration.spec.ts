@@ -35,7 +35,7 @@ describe("a steer claim whose answer never reached the runner is offered again (
         });
         if (registered.status !== "registered") throw new Error(`registration failed: ${registered.status}`);
         const common = { actorUserId: account.id, sessionId: session.id };
-        const trustedPublisherFence = { ...binding, committedFence: registered.committedFence };
+        const trustedPublisherFence = { ...binding, publisherGeneration: registered.publisherGeneration };
         const materializeSteerable = (heldLocalIds: string[] | undefined) => materializeNextPendingMessageForCurrentPublisher({
             ...common, trustedPublisherFence, deliveryTiming: "after_foreground_ready" as const,
             foregroundState: "active_steerable" as const, ...(heldLocalIds === undefined ? {} : { heldLocalIds }),

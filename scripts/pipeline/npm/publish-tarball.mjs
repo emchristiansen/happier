@@ -2,11 +2,11 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
-import { assertReleaseRingActive, formatPublicReleaseChannelChoices, normalizePublicReleaseChannel } from '../release/lib/public-release-rings.mjs';
+import { defaultDistTagForChannel } from './dist-tag.mjs';
+import { assertReleaseRingActive } from '../release/lib/public-release-rings.mjs';
 
 function fail(message) {
   console.error(message);
@@ -195,12 +195,8 @@ function queryDistTags(opts) {
   return Object.fromEntries(Object.entries(parsed).map(([tag, version]) => [tag, String(version)]));
 }
 
-function sleepSync(milliseconds) {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
-}
-
 /**
- * @param {{ npmVersion: string; env: Record<string, string>; packageName: string; version: string; distTag: string; publishedNow: boolean; canRepair: boolean }} opts
+ * @param {{ npmVersion: string; env: Record<string, string>; packageName: string; version: string; distTag: string; publishedNow: boolean }} opts
  */
 function ensurePublication(opts) {
   if (opts.publishedNow) {
@@ -209,75 +205,11 @@ function ensurePublication(opts) {
     return;
   }
 
-  const verificationDelaysMs = [250, 500, 1_000, 2_000, 4_000, 8_000, 15_000, 30_000];
   const current = queryDistTags(opts);
-  if (current[opts.distTag] === opts.version) {
-    console.log(`[pipeline] npm dist-tag verified: ${opts.distTag} -> ${opts.version}`);
-    return;
+  if (current[opts.distTag] !== opts.version) {
+    throw new Error(`npm dist-tag ${opts.distTag} does not point to ${opts.version}; trusted publishing cannot repair a dist-tag separately`);
   }
-
-  if (!opts.canRepair) {
-    throw new Error(`npm dist-tag ${opts.distTag} does not point to ${opts.version}; cannot repair without a token for a separate dist-tag repair`);
-  }
-  console.log(`[pipeline] repairing npm dist-tag: ${opts.distTag} -> ${opts.version}`);
-  runNpm(opts.npmVersion, ['dist-tag', 'add', `${opts.packageName}@${opts.version}`, opts.distTag], {
-    env: opts.env,
-  });
-  for (let attempt = 0; attempt <= verificationDelaysMs.length; attempt += 1) {
-    const verified = queryDistTags(opts);
-    if (verified[opts.distTag] === opts.version) {
-      console.log(`[pipeline] npm dist-tag verified: ${opts.distTag} -> ${opts.version}`);
-      return;
-    }
-    if (attempt === verificationDelaysMs.length) break;
-    const delayMs = verificationDelaysMs[attempt];
-    console.log(`[pipeline] npm dist-tag read is stale; retrying verification in ${delayMs}ms`);
-    sleepSync(delayMs);
-  }
-  throw new Error(`npm dist-tag verification failed: ${opts.distTag} does not point to ${opts.version}`);
-}
-
-/**
- * @param {string} channel
- * @returns {'latest' | 'next' | 'dev'}
- */
-function defaultDistTagForChannel(channel) {
-  const channelId = normalizePublicReleaseChannel(channel);
-  if (!channelId) {
-    fail(`--channel must be ${JSON.stringify(formatPublicReleaseChannelChoices({ stableAlias: 'production', preferredOrder: ['dev', 'preview', 'stable'] }))} (got: ${channel})`);
-  }
-  if (channelId === 'stable') return 'latest';
-  if (channelId === 'preview') return 'next';
-  return 'dev';
-}
-
-/**
- * npm does not implicitly read NODE_AUTH_TOKEN unless an npmrc references it.
- * GitHub Actions' setup-node generates that npmrc; local runs usually don't.
- *
- * This helper makes token-based auth work everywhere without mutating any global config.
- *
- * @param {string} npmToken
- * @returns {{ env: Record<string, string> }}
- */
-function createIsolatedNpmConfigEnv(npmToken) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'happier-pipeline-npmrc-'));
-  const userconfig = path.join(dir, '.npmrc');
-  const globalconfig = path.join(dir, '.npmrc-global');
-
-  fs.writeFileSync(
-    userconfig,
-    `registry=https://registry.npmjs.org/\n//registry.npmjs.org/:_authToken=${npmToken}\n`,
-    { encoding: 'utf8', mode: 0o600 },
-  );
-  fs.writeFileSync(globalconfig, '', { encoding: 'utf8', mode: 0o600 });
-
-  return {
-    env: {
-      NPM_CONFIG_USERCONFIG: userconfig,
-      NPM_CONFIG_GLOBALCONFIG: globalconfig,
-    },
-  };
+  console.log(`[pipeline] npm dist-tag verified: ${opts.distTag} -> ${opts.version}`);
 }
 
 function main() {
@@ -287,6 +219,8 @@ function main() {
       tag: { type: 'string', default: '' },
       tarball: { type: 'string', default: '' },
       'tarball-dir': { type: 'string', default: '' },
+      'expected-version': { type: 'string' },
+      'expected-package-manifest': { type: 'string' },
       access: { type: 'string', default: 'public' },
       provenance: { type: 'string', default: 'auto' },
       'npm-version': { type: 'string', default: '11.5.1' },
@@ -339,16 +273,7 @@ function main() {
   const npmVersion = String(values['npm-version'] ?? '').trim();
   const dryRun = values['dry-run'] === true;
 
-  const npmToken = String(process.env.NODE_AUTH_TOKEN ?? process.env.NPM_TOKEN ?? '').trim();
-  /** @type {Record<string, string>} */
-  const publishEnv = {};
-  // Ensure the resolved provenance mode is applied even when a package's publishConfig forces it.
-  // This matters for local runs where provenance is typically unsupported and would otherwise fail.
-  publishEnv.NPM_CONFIG_PROVENANCE = provenance ? 'true' : 'false';
-  if (npmToken) {
-    console.log('[pipeline] npm auth: using isolated npmrc');
-    Object.assign(publishEnv, createIsolatedNpmConfigEnv(npmToken).env);
-  }
+  const publishEnv = { NPM_CONFIG_PROVENANCE: provenance ? 'true' : 'false' };
 
   const publishArgs = [
     'publish',
@@ -365,7 +290,18 @@ function main() {
     return;
   }
 
+  if (!process.env.ACTIONS_ID_TOKEN_REQUEST_URL || !process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN) {
+    fail('npm publication requires GitHub OIDC. Run the release graph to publish this package.');
+  }
+
   const metadata = readTarballPackageMetadata(tarballPath);
+  if (values['expected-version'] !== undefined && metadata.version !== values['expected-version']) {
+    fail('Tarball version does not match the verified candidate');
+  }
+  if (values['expected-package-manifest'] !== undefined) {
+    const expected = JSON.parse(fs.readFileSync(values['expected-package-manifest'], 'utf8'));
+    if (metadata.name !== expected.name) fail('Tarball package name does not match the verified candidate');
+  }
   const packageSpec = `${metadata.name}@${metadata.version}`;
   const existingIntegrity = queryPublishedIntegrity({
     npmVersion,
@@ -410,7 +346,6 @@ function main() {
     version: metadata.version,
     distTag,
     publishedNow,
-    canRepair: npmToken !== '',
   });
 }
 

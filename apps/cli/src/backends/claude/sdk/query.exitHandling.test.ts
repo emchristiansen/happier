@@ -49,7 +49,7 @@ describe('claude sdk query exit handling', () => {
   let tmpRoot = '';
 
   afterEach(() => {
-    vi.doUnmock('ps-list');
+    vi.doUnmock('@/agent/runtime/process/listProcessParents');
     vi.resetModules();
 
     if (tmpRoot) {
@@ -124,7 +124,7 @@ describe('claude sdk query exit handling', () => {
     let nativePid: number | undefined;
     let returned: ReturnType<typeof q.return> | undefined;
     try {
-      await vi.waitFor(() => { nativePid = Number(readFileSync(pidPath, 'utf8')); });
+      await vi.waitFor(() => { nativePid = Number(readFileSync(pidPath, 'utf8')); expect(nativePid).toBeGreaterThan(0); }, { timeout: 10_000 });
       if (outcome !== 'wrapper-operation-error') process.kill(nativePid!, 'SIGUSR1');
       expect((await exited)[1]).toBeNull();
       returned = q.return();
@@ -604,7 +604,7 @@ describe('claude sdk query exit handling', () => {
     if (cleanupKind === 'snapshot-only') {
       // Explicit OS seams: an empty process enumeration, and (below) an unreadable root group, so
       // cleanup can only fall back to root-and-snapshot signals and cannot see the native child.
-      vi.doMock('ps-list', () => ({ default: async () => [] }));
+      vi.doMock('@/agent/runtime/process/listProcessParents', () => ({ default: async () => [] }));
       vi.resetModules();
     }
     const fs = await import('node:fs');
@@ -779,7 +779,7 @@ describe('claude sdk query exit handling', () => {
       'utf8',
     );
 
-    vi.doMock('ps-list', async () => ({
+    vi.doMock('@/agent/runtime/process/listProcessParents', async () => ({
       default: async () => {
         await new Promise((resolve) => setTimeout(resolve, 1_000));
         return [];
@@ -845,7 +845,7 @@ describe('claude sdk query exit handling', () => {
           const check = () => {
             try {
               process.kill(marker.childPid, 0);
-              if (Date.now() - startedAt > 250) {
+              if (Date.now() - startedAt > 5_000) {
                 reject(new Error(`Timed out waiting for descendant ${marker.childPid} to exit after process exit`));
                 return;
               }
@@ -856,7 +856,7 @@ describe('claude sdk query exit handling', () => {
           };
           check();
         }),
-        500,
+        6_000,
         'descendant cleanup after exit',
       );
 

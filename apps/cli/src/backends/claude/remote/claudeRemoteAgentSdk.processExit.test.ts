@@ -26,8 +26,8 @@ vi.mock('node:child_process', async importOriginal => {
 
 // Process enumeration stays real unless a case explicitly empties the snapshot (an OS seam).
 const processSnapshot = vi.hoisted(() => ({ empty: false }));
-vi.mock('ps-list', async importOriginal => {
-    const actual = await importOriginal<typeof import('ps-list')>();
+vi.mock('@/agent/runtime/process/listProcessParents', async importOriginal => {
+    const actual = await importOriginal<typeof import('@/agent/runtime/process/listProcessParents')>();
     return { default: async (...args: Parameters<typeof actual.default>) => (processSnapshot.empty ? [] : await actual.default(...args)) };
 });
 

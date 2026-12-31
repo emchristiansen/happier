@@ -1,5 +1,153 @@
 # Changelog
 
+## Release 2026-12-28.1 - 2026-12-28
+
+<!-- happier-release-note-projections:v1
+{
+  "expo": { "message": "Send one waiting message right away or steer the running turn without touching your other messages. Sessions recover better from usage limits and sign-in problems, reopened sessions answer again, and Mermaid diagrams open large with zoom. Update the CLI on your computers for the changes to agents, permissions and accounts." }
+}
+-->
+
+Messages reach your agent when you want them to, answers survive a lost connection, and permission modes do what they say in more agents. Sessions also recover better from usage limits and sign-in problems.
+
+### Sessions and messages
+
+- **Send now and Steer now:** send one waiting message right away, or steer the turn that is running, without touching your other waiting messages. Interrupting is its own choice: **Send now (interrupt)**.
+- **Steering in more agents:** you can now steer OpenCode 2 while it works. For a custom agent you can switch steering on in its settings. With Codex over ACP, a steered message arrives during the turn instead of after it.
+- **No lost answers:** if a Codex session or a run ends while the server is unreachable, the text of its answer is kept and appears when the session is opened again.
+- **Reopened sessions answer again:** a session whose process ended while its server was unreachable answers messages again after you reopen it.
+- **Accented text:** messages with accents copied from some apps or Mac file names are now sent in Claude terminal sessions, and no longer hold up the messages behind them.
+- **Models that are gone:** a session opens again when its provider no longer offers the chosen model, and tells you which model it uses now. This works for agents connected over ACP.
+- **Clearer status:** a session that keeps working after a failed turn shows as working and still names the failure. A session whose process has crashed is noticed and started again.
+
+### Permissions
+
+- **Factory Droid:** Ask for approval, Plan and YOLO now apply. Default stays as it was: Droid works without asking. Droid's own autonomy setting is no longer offered separately.
+- **OpenCode 2 over ACP:** your permission mode now applies. Read only and Plan no longer change files, and Default asks before edits, as in other OpenCode sessions.
+- **First message in OpenCode:** it uses the permission mode you chose just before sending it.
+- **Claude Code 2.1.353:** its permission questions show their choices in the app again.
+
+### Connected accounts and usage limits
+
+- **Sessions go on after a limit**, also when messages are waiting for background work to finish.
+- **Pools are steadier:** one refused sign-in is renewed once and shared, a busy session no longer holds up the checks of other accounts, and a loop that could stop the background service is gone.
+- **Account pools:** sessions continue as soon as another account in the pool has quota, and accounts no longer stay blocked after their quota is back.
+- **Remove an account** also when it needs a new sign-in. In the CLI: `happier connect disconnect <target> --profile <id>`.
+- **Usage resets** are applied through any of your online computers.
+- **Claude profiles with their own address** now always use that profile's key, in the app, in the terminal, in runs and when you continue a session. A built-in provider profile without its key tells you which key is missing.
+
+### Agents
+
+- **Goose** is available as an experimental agent.
+- **Gemini** keeps its conversation history and MCP sign-ins between sessions, and shows token counts.
+- **Claude and Codex subagents** show the model they really use.
+- **Claude transcripts** keep their order when the connection is slow.
+
+### App and desktop
+
+- **Voice can use the microphone** in the macOS and Windows desktop apps.
+- **Diagrams:** open a Mermaid diagram large, with zoom and pan.
+- **Browser notifications** arrive for hidden tabs and background sessions.
+- **Linux desktop:** pasting an image works again.
+- **The terminal stays open** when you move it to the sidebar.
+- **Sharing** explains that people with edit access work through your agent, on your computer and with your access.
+
+### Self-hosting
+
+- **Google sign-in** can be renewed without signing in again.
+- **People removed at your sign-in provider** stay signed out until the provider allows them again.
+- **PostgreSQL:** simultaneous writes to a session wait for each other instead of failing.
+
+### Updating and known problems
+
+- **Versions:** app 0.2.31, CLI 0.2.29, Stack 0.2.30, server and server runner 0.2.30.
+- **Update the app and the CLI:** the changes to agents, permissions and accounts need the new CLI on each computer. Reload the web app or install the updated desktop build. Phones on the 0.2.29 or 0.2.30 app receive this update over the air.
+- **Self-hosted servers:** this update does not change the database.
+- **Known problem:** a running Codex session can stop for good when its sign-in fails or its account is full.
+- **Claude profiles:** other cloud settings are switched off for these starts. A cloud setting that a future Claude version adds only in a settings file is not covered. This was not checked in the app's own screens or on Windows.
+- `hstack tui` now opens the running stack and leaves it running when you close it.
+
+Thank you to [@Chrisa142857](https://github.com/Chrisa142857), [@Interfish](https://github.com/Interfish), [@danljungstrom](https://github.com/danljungstrom), [@agenturix](https://github.com/agenturix), [@sergedc](https://github.com/sergedc), [@AlseinX](https://github.com/AlseinX), [@TANGandXUE](https://github.com/TANGandXUE), [@windschi3f](https://github.com/windschi3f), [@tengchuen-creator](https://github.com/tengchuen-creator), [@clemenssautter-ai](https://github.com/clemenssautter-ai), [@hufaei](https://github.com/hufaei), [@4gt-104](https://github.com/4gt-104), [@daxliniere](https://github.com/daxliniere) and [@thenthenthen12](https://github.com/thenthenthen12) for the features and fixes they contributed to this release.
+
+## Release 2026-12-23.1 - 2026-12-23
+
+<!-- happier-release-note-projections:v1
+{
+  "expo": { "message": "Happier no longer signs you out when your server has a temporary problem or something in between gives a misleading answer. Your saved sign-in stays on the device unless the server itself says it is no longer valid." }
+}
+-->
+
+Two fixes: the app keeps you signed in through a temporary server problem, and `hstack` starts its daemon with the right settings.
+
+### Fixes
+
+- **Your sign-in survives a temporary problem:** the app removed your saved sign-in, including its encryption key, whenever a request came back as unauthorized. A server can answer that way for a moment when something inside it fails, and so can a proxy in front of it. The app now keeps your sign-in in those cases. It still signs you out when the server itself says the sign-in is not valid or the account no longer exists.
+- **`hstack` keeps server settings with the server:** the daemon was also started with settings meant only for the server. It now gets only the settings it uses.
+
+### Updating and compatibility
+
+- **Versions:** app 0.2.30 and Stack 0.2.29. The CLI stays at 0.2.28 and the server at 0.2.29.
+- **Action needed with `hstack`:** after updating Stack, run `hstack daemon restart` once (`hstack stack daemon <name> restart` for a named stack). A daemon that is already running keeps its old settings until then.
+- **App:** reload the web app or install the updated desktop build. Phones on the 0.2.29 build receive this update over the air.
+- If the app already signed you out, sign in again as usual. This update cannot bring back a sign-in that was removed.
+
+## Release 2026-12-16.1 - 2026-12-16
+
+<!-- happier-release-note-projections:v1
+{
+  "expo": { "message": "Sign out other devices from Account settings on updated servers. Removing a known paired computer also ends its sign-in. Session search keeps focus, transcripts group adjacent thinking and show Claude file deliveries, and larger text works better. Update the CLI for more reliable Claude, Codex, OpenCode and Antigravity sessions and device-code sign-in. New mobile builds use runtime 0.2.16-native. Older builds cannot receive this update over the air." },
+  "appStore": { "whatsNew": "On updated servers, choose Sign out everywhere in Account settings to sign out other devices while staying signed in on this one. Removing a computer also ends its known paired sign-ins. Keep your secret key somewhere safe before signing out your devices.\n\nSession search keeps focus while you type. Transcripts group adjacent thinking, show files sent by Claude and load earlier messages while an agent is offline. Larger text works better in Sessions and transcripts.\n\nUpdate the CLI on your computers for more reliable Claude, Codex and OpenCode sessions. In scripts, start the default agent with happier --prompt instead of a bare prompt. This update requires a new mobile build on runtime 0.2.16-native." },
+  "playStore": { "whatsNew": "On updated servers, sign out other devices from Account settings or remove a computer to end its known paired sign-ins. Session search keeps focus. Transcripts group adjacent thinking, show Claude file deliveries and load older messages while the agent is offline. Larger text works better in Sessions and transcripts. This update requires a new mobile build on runtime 0.2.16-native." }
+}
+-->
+
+Sign out lost devices from Account settings, sign in to Codex and Copilot on a remote computer with a device code, and keep long sessions, transcripts and connected accounts in sync. The updated CLI makes Claude, Codex, OpenCode and Antigravity sessions start, recover and hand off more reliably.
+
+### Accounts and computers
+
+- **Sign out everywhere:** on an updated server, Account settings can end all your other Happier sign-ins and keep this device signed in. If your account has a secret key, save it first, then sign in again on each device you want to keep.
+- **Remove a lost computer:** removing a computer also ends the paired sign-ins the server can identify, including pairings made from that computer. The app tells you when it cannot identify the sign-in; use **Sign out everywhere** then, or for a computer you removed before the server was updated.
+- **Raw logs only with your consent:** a CLI bug report includes raw logs only if you choose to add them. Proxy passwords stay out of agent diagnostics.
+
+### Sessions and transcripts
+
+- **Keep searching while you type:** session search no longer loses keyboard focus, and bulk actions keep your selection. Session titles you set are preserved, and a failed session shows as failed even when a queued message is blocked.
+- **Read more of the transcript:** adjacent thinking messages open together, tool groups stay open across thinking rows, files sent by Claude appear in the transcript, and earlier messages can load while the agent is offline.
+- **Long sessions keep syncing:** a very long turn with many approvals no longer stops later replies and turn updates from being saved.
+- **Larger text works better** in Sessions and transcripts.
+- **Work with Markdown:** whole inline-code links are clickable, and on web and desktop you can double-click inline code to copy it. Formatted text follows the transcript's selection setting.
+- **Skip a confirmation when you mean it:** hold Ctrl (Cmd on macOS) while clicking to stop a session or remove a queued message. Deleting a session still asks.
+
+### Agents
+
+- **Sign in with a device code:** Codex and Copilot offer **Use device code**, so you can sign them in on a remote or headless computer from another device. Copilot sign-ins made through the GitHub CLI are recognized.
+- **Claude:** the CLI keeps Claude's own options intact, waits for evidence that the first turn started, and tells you when it could not confirm delivery. Permission and question screens from Claude Code 2.1.339 are recognized, interrupting and sending keeps its order, and transcripts keep syncing after you switch to the terminal.
+- **Codex:** a notice shows when Codex is reconnecting after a dropped stream, and attached sessions open without waiting. Large Codex downloads install correctly.
+- **OpenCode:** a turn can finish after a provider error it recovered from, the model list waits for the workspace's own models, and resuming respects your choice about importing history.
+- **Antigravity:** works with agy 1.5.25, including native fork and session lists for a folder. Usage is read through Antigravity's own command and applies only to the models it covers.
+- **Devin:** account usage meters are available, and your GitHub CLI setup is kept.
+- **Connected accounts stay usable:** standby accounts in a pool refresh expiring sign-ins earlier, exhausted sessions resume at the first reset that applies, and a manual usage refresh finishes with a clear result. Claude costs use the correct prices for newer models and cached prompts.
+- **Continue with history** is offered when the original conversation is confirmed gone.
+
+### CLI, desktop and web
+
+- **Start an unattended session explicitly:** in scripts, cron jobs and CI, use `happier --prompt "<text>"`, name the agent, or use `happier session create --prompt`. An unknown first word there now stops with an "Unknown command" message instead of starting a session. Typing a prompt at the terminal still works.
+- **Find machines and context:** `happier status` shows the active profile and home directory, `happier machine list --json` lists machines for scripts, and agents can look up machines and recent folders. `happier server add --yes` no longer asks questions, and session creation accepts a launch profile's display name.
+- **Claude MCP servers** are detected from Claude's user and project configuration. Importing them into the right workspace needs both the app and the CLI updated.
+- **Desktop window controls** stay available with the Windows title bar, with a retry when the window setting cannot be read.
+- **In the browser:** history entries use the session name, and voice works with Chrome 160's audio changes.
+
+### Updating and compatibility
+
+- **Versions:** app 0.2.29, CLI and Stack 0.2.28, server and server runner 0.2.29.
+- **New mobile build required:** install the new Android or iOS build to move from `0.2.15-native` to `0.2.16-native`. Older builds do not receive this release over the air. Store availability depends on review and processing.
+- **Android downloads:** the Play build targets Arm devices; the direct-download APK targets 64-bit Arm.
+- **Action needed for scripts:** if a script, cron job or CI step runs `happier "<prompt>"`, change it to `happier --prompt "<prompt>"` before updating its CLI.
+- **Web, desktop and computers:** reload the web app or install the updated desktop build, and update the CLI on each computer.
+- **Self-hosted servers:** upgrade with database migrations enabled; `20261214100000_add_account_sign_out` only adds to the database. Rely on sign-out only once every server instance is updated. If you roll back to the previous server image, keep the added tables, and note that the older server does not enforce the new sign-outs.
+
+Thank you to [@daxliniere](https://github.com/daxliniere), [@Chrisa142857](https://github.com/Chrisa142857), [@HeyImBG](https://github.com/HeyImBG), [@wangdong233](https://github.com/wangdong233), [@ravensorb](https://github.com/ravensorb), [@pingshengyanyuren-a11y](https://github.com/pingshengyanyuren-a11y), [@xPeiPeix](https://github.com/xPeiPeix), [@elibosley](https://github.com/elibosley), [@f-liva](https://github.com/f-liva), [@ArthurPierce23](https://github.com/ArthurPierce23), [@ed1pl1](https://github.com/ed1pl1), [@anhnt256](https://github.com/anhnt256), [@tengchuen-creator](https://github.com/tengchuen-creator) and [@Battlelamb](https://github.com/Battlelamb) for the features and fixes they contributed to this release.
+
 ## Release 2026-12-06.1 - 2026-12-06
 
 <!-- happier-release-note-projections:v1

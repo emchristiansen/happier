@@ -1,3 +1,4 @@
+import { surfacePrimarySessionRuntimeIssue } from '@/agent/runtime/session/errors/surfacePrimarySessionRuntimeIssue';
 import { createClaudeSessionModelsReconciler } from './sessionModels/reconcileClaudeSessionModelsState';
 import { MessageQueue2 } from "@/agent/runtime/modeMessageQueue";
 import type { EnhancedMode } from "./loop";
@@ -921,6 +922,22 @@ export class Session {
 
     /** The task turn live now (null when none), to bind a deferred effect to the turn it concerns. */
     readCurrentTaskTurnId = (): string | null => this.currentTaskId;
+
+    failCurrentTaskTurn = async (error: Error): Promise<void> => {
+        const providerTurnId = this.currentTaskId;
+        this.currentTaskId = null;
+        if (!providerTurnId && !this.client.sessionTurnLifecycle) return;
+
+        await surfacePrimarySessionRuntimeIssue({
+            provider: 'claude',
+            providerTurnId,
+            cause: 'status_error',
+            error,
+            session: this.client,
+        }).catch((surfaceError) => {
+            logger.infoFile('[Session] Failed to record Claude turn failure', surfaceError);
+        });
+    }
 
     abortCurrentTaskTurn = () => {
         const id = this.currentTaskId ?? randomUUID();

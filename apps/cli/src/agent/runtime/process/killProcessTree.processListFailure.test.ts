@@ -1,9 +1,10 @@
 import { existsSync, readFileSync } from 'node:fs';
-import psList from 'ps-list';
+import { readProcessInstanceFingerprintSync } from '@happier-dev/cli-common/processInstance';
+import psList from '@/agent/runtime/process/listProcessParents';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('ps-list', () => ({
+vi.mock('@/agent/runtime/process/listProcessParents', () => ({
   // Process enumeration is an OS boundary; never copy its paths, stderr or argv into diagnostics.
   default: vi.fn().mockRejectedValue(Object.assign(new Error('process listing unavailable: private-native-value'), {
     code: 'ENOENT',
@@ -31,7 +32,7 @@ describe('killProcessTree process-list failure', () => {
     spawnedPids.clear();
   });
 
-  it('terminates the known root but rejects and records unverified descendant cleanup when process enumeration fails', async () => {
+  it.each([false, true])('terminates a known root with an unavailable census (saved identity: %s)', async (savedIdentity) => {
     if (process.platform === 'win32') return; // The survivor falsifier uses POSIX subtree semantics.
     const { parent, childPid } = await spawnInlineNodeParentWithChild();
     spawnedPids.add(parent.pid!);
@@ -39,7 +40,10 @@ describe('killProcessTree process-list failure', () => {
     logger.flushSync();
     const before = existsSync(logger.getLogPath()) ? readFileSync(logger.getLogPath(), 'utf8') : '';
 
-    await expect(killProcessTree(parent, { graceMs: 250 })).rejects.toMatchObject({
+    const processInstanceFingerprint = savedIdentity ? readProcessInstanceFingerprintSync(parent.pid!) : null;
+    if (savedIdentity) expect(processInstanceFingerprint).toBeTruthy();
+    const root = processInstanceFingerprint ? { pid: parent.pid!, processInstanceFingerprint } : parent;
+    await expect(killProcessTree(root, { graceMs: 250 })).rejects.toMatchObject({
       code: 'process_tree_termination_incomplete',
       discoveryFailed: true,
       discoveryErrorCode: 'ENOENT',

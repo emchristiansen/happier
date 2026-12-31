@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const psListMock = vi.hoisted(() => vi.fn<() => Promise<Array<{ pid: number; ppid: number; name: string }>>>());
-vi.mock('ps-list', () => ({ default: psListMock }));
+vi.mock('@/agent/runtime/process/listProcessParents', () => ({ default: psListMock }));
 
 import { killProcessTree, killProcessTreeGuarded, type ProcessTreeRootIdentity } from './killProcessTree';
 

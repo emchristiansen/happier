@@ -218,7 +218,7 @@ function createLocalHarness(options?: {
       invokeLocal: vi.fn(async () => ({})),
     },
     sendClaudeSessionMessage: vi.fn(),
-    sendClaudeSessionMessageCommittedExact: vi.fn(async () => {}),
+    enqueueClaudeTranscriptMessages: vi.fn(async () => {}),
     sendRecoveredClaudeTranscriptMessages: vi.fn(async () => true),
     fetchCommittedClaudeJsonlMessageBaseline: vi.fn(async () => ({
       keys: new Set<string>(),
@@ -228,6 +228,7 @@ function createLocalHarness(options?: {
     sendAgentMessage: vi.fn(),
     sendAgentMessageCommitted: vi.fn(async () => {}),
     sendSessionEvent,
+    enqueueSessionEvent: vi.fn(async () => {}),
     peekActionablePendingMessageQueueV2Count: vi.fn().mockResolvedValue(0),
     discardPendingMessageQueueV2All: vi.fn().mockResolvedValue(0),
     discardCommittedMessageLocalIds: vi.fn().mockResolvedValue(0),
@@ -338,7 +339,7 @@ describe('claudeLocalLauncher', () => {
         // both paths provide committed custody for the same visible transcript.
         const committedMessages = [
           ...vi.mocked(client.sendRecoveredClaudeTranscriptMessages!).mock.calls.flatMap(([rows]) => rows.map(({ message }) => message)),
-          ...vi.mocked(client.sendClaudeSessionMessageCommittedExact!).mock.calls.map(([message]) => message),
+          ...vi.mocked(client.enqueueClaudeTranscriptMessages!).mock.calls.flatMap(([rows]) => rows.map(({ message }) => message)),
         ];
         expect(committedMessages).toEqual(expect.arrayContaining([
           expect.objectContaining({ uuid: 'fresh-local-user' }),
@@ -413,7 +414,7 @@ describe('claudeLocalLauncher', () => {
       && snapshot.agents.find(agent => agent.id === 'a')?.status === 'active'
       && snapshot.agents.find(agent => agent.id === 'b')?.status === 'complete')).toBe(true);
     expect(client.sendClaudeSessionMessage).not.toHaveBeenCalled();
-    expect(client.sendClaudeSessionMessageCommittedExact).not.toHaveBeenCalled();
+    expect(client.enqueueClaudeTranscriptMessages).not.toHaveBeenCalled();
   });
 
   it('restores idle activity for owned local relaunches and retries while surfacing process errors', async () => {
@@ -1380,7 +1381,7 @@ describe('claudeLocalLauncher', () => {
 
   it('propagates hook-driven local lifecycle to ACP turn markers and ready events', async () => {
     vi.useFakeTimers();
-    const { session, client, sendSessionEvent } = createLocalHarness();
+    const { session, client } = createLocalHarness();
     const localStarted = createDeferred<void>();
     const releaseLocal = createDeferred<void>();
 
@@ -1402,7 +1403,7 @@ describe('claudeLocalLauncher', () => {
 
     const agentTypes = (client.sendAgentMessage as ReturnType<typeof vi.fn>).mock.calls.map((call) => call[1]?.type);
     expect(agentTypes).toEqual(expect.arrayContaining(['task_started', 'task_complete']));
-    expect(sendSessionEvent).toHaveBeenCalledWith({ type: 'ready' });
+    expect(client.enqueueSessionEvent).toHaveBeenCalledWith({ type: 'ready' });
   });
 
   it('ignores fd3 idle-clear fallback while hook-driven lifecycle is active', async () => {
@@ -1556,7 +1557,7 @@ describe('claudeLocalLauncher', () => {
   });
 
   it('emits local compaction lifecycle events from transcript markers', async () => {
-    const { session, client, sendSessionEvent } = createLocalHarness();
+    const { session, client } = createLocalHarness();
     let scannerOptions: SessionScannerOptions | null = null;
 
     mockCreateSessionScanner.mockImplementation(async (opts: SessionScannerOptions) => {
@@ -1564,7 +1565,7 @@ describe('claudeLocalLauncher', () => {
       return createSessionScannerStub();
     });
     mockClaudeLocal.mockImplementationOnce(async () => {
-      scannerOptions?.onMessage({
+      await scannerOptions?.onMessage({
         type: 'user',
         uuid: 'compact_command_marker',
         isMeta: true,
@@ -1573,7 +1574,7 @@ describe('claudeLocalLauncher', () => {
           content: [{ type: 'text', text: '<command-name>/compact</command-name>' }],
         },
       } as any);
-      scannerOptions?.onMessage({
+      await scannerOptions?.onMessage({
         type: 'system',
         uuid: 'compact_boundary_1',
         subtype: 'compact_boundary',
@@ -1584,17 +1585,17 @@ describe('claudeLocalLauncher', () => {
     const { claudeLocalLauncher } = await import('./claudeLocalLauncher');
     await expect(claudeLocalLauncher(session)).resolves.toEqual({ type: 'exit', code: 0 });
 
-    expect(sendSessionEvent).toHaveBeenCalledWith(expect.objectContaining({
+    expect(client.enqueueSessionEvent).toHaveBeenCalledWith(expect.objectContaining({
       type: 'context-compaction',
       phase: 'started',
     }));
-    expect(sendSessionEvent).toHaveBeenCalledWith(expect.objectContaining({
+    expect(client.enqueueSessionEvent).toHaveBeenCalledWith(expect.objectContaining({
       type: 'context-compaction',
       phase: 'completed',
       providerSessionId: 'sid_after_compact',
     }));
-    const transcriptPayload = vi.mocked(client.sendClaudeSessionMessageCommittedExact!).mock.calls
-      .map(([message]) => JSON.stringify(message))
+    const transcriptPayload = vi.mocked(client.enqueueClaudeTranscriptMessages!).mock.calls
+      .flatMap(([rows]) => rows.map(({ message }) => JSON.stringify(message)))
       .join('\n');
     expect(transcriptPayload).not.toContain('<command-name>/compact</command-name>');
     expect(transcriptPayload).not.toContain('<local-command-stdout>');
@@ -1852,14 +1853,11 @@ describe('claudeLocalLauncher', () => {
 
     expect(result).toEqual({ type: 'exit', code: 0 });
 
-    const sendClaudeSessionMessageMock = client.sendClaudeSessionMessageCommittedExact as ReturnType<typeof vi.fn>;
-    const diffCall = sendClaudeSessionMessageMock.mock.calls.find((call: any[]) => {
-      const content = Array.isArray(call?.[0]?.message?.content) ? call[0].message.content : [];
-      return content.some((block: any) => block?.type === 'tool_use' && block?.name === 'Diff');
-    });
-
-    expect(diffCall).toBeTruthy();
-    const diffCallBlock = diffCall?.[0]?.message?.content?.find(
+    const messages = vi.mocked(client.enqueueClaudeTranscriptMessages!).mock.calls
+      .flatMap(([rows]) => rows.map(({ message }) => message));
+    const diffCallBlock = messages.flatMap(message => (
+      message.type === 'assistant' && Array.isArray(message.message?.content) ? message.message.content : []
+    )).find(
       (block: any) => block?.type === 'tool_use' && block?.name === 'Diff',
     );
     expect(diffCallBlock?.input?._happier).toMatchObject({
@@ -1878,21 +1876,21 @@ describe('claudeLocalLauncher', () => {
       }),
     ]);
 
-    const finalAssistantIndex = sendClaudeSessionMessageMock.mock.calls.findIndex((call: any[]) => {
-      const content = Array.isArray(call?.[0]?.message?.content) ? call[0].message.content : [];
-      return content.some((block: any) => block?.type === 'text' && block?.text === 'Done.');
-    });
-    const diffCallIndex = sendClaudeSessionMessageMock.mock.calls.findIndex((call: any[]) => {
-      const content = Array.isArray(call?.[0]?.message?.content) ? call[0].message.content : [];
-      return content.some((block: any) => block?.type === 'tool_use' && block?.name === 'Diff');
-    });
+    const finalAssistantIndex = messages.findIndex(message => (
+      message.type === 'assistant' && Array.isArray(message.message?.content)
+      && message.message.content.some(block => block?.type === 'text' && block.text === 'Done.')
+    ));
+    const diffCallIndex = messages.findIndex(message => (
+      message.type === 'assistant' && Array.isArray(message.message?.content)
+      && message.message.content.some(block => block?.type === 'tool_use' && block.name === 'Diff')
+    ));
     expect(finalAssistantIndex).toBeGreaterThanOrEqual(0);
     expect(diffCallIndex).toBeGreaterThan(finalAssistantIndex);
 
-    const diffResult = sendClaudeSessionMessageMock.mock.calls.find((call: any[]) => {
-      const content = Array.isArray(call?.[0]?.message?.content) ? call[0].message.content : [];
-      return content.some((block: any) => block?.type === 'tool_result' && typeof block?.tool_use_id === 'string');
-    });
+    const diffResult = messages.find(message => (
+      message.type === 'user' && Array.isArray(message.message.content)
+      && message.message.content.some(block => block?.type === 'tool_result' && typeof block.tool_use_id === 'string')
+    ));
     expect(diffResult).toBeTruthy();
   });
 
@@ -2255,7 +2253,7 @@ describe('claudeLocalLauncher', () => {
         return true;
       },
     );
-    const sendClaudeSessionMessageCommittedExact = vi.fn<NonNullable<DeferredApiSessionTarget['sendClaudeSessionMessageCommittedExact']>>(
+    const enqueueClaudeTranscriptMessages = vi.fn<NonNullable<DeferredApiSessionTarget['enqueueClaudeTranscriptMessages']>>(
       async () => {},
     );
     const target: DeferredApiSessionTarget = {
@@ -2264,7 +2262,7 @@ describe('claudeLocalLauncher', () => {
       sendSessionEvent: vi.fn(),
       sendClaudeSessionMessage: vi.fn(),
       sendRecoveredClaudeTranscriptMessages,
-      sendClaudeSessionMessageCommittedExact,
+      enqueueClaudeTranscriptMessages,
       fetchCommittedClaudeJsonlMessageBaseline: vi.fn(async () => ({
         keys: committedBaselineKeys,
         complete: true,
@@ -2368,7 +2366,7 @@ describe('claudeLocalLauncher', () => {
       );
 
       await vi.waitFor(() => {
-        const liveMessages = sendClaudeSessionMessageCommittedExact.mock.calls.map(([msg]) => msg);
+        const liveMessages = enqueueClaudeTranscriptMessages.mock.calls.flatMap(([rows]) => rows.map(({ message }) => message));
         expect(liveMessages).toEqual(
           expect.arrayContaining([
             expect.objectContaining({ uuid: 't3-local-user' }),

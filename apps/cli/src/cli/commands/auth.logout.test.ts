@@ -25,8 +25,8 @@ describe('happier auth logout', () => {
   it('keeps the home and credentials when logout-all cannot confirm daemon shutdown', async () => {
     await withConfiguredDaemonTestHome({ prefix: 'auth-logout-incomplete-' }, async ({ homeDir }) => {
       const port = await reserveEphemeralPort();
-      const child = spawnStoppableHttpDaemon(port, 500);
-      const statePath = await writeDaemonStateFixture(homeDir, 'removed', { pid: child.pid, httpPort: port });
+      const child = spawnStoppableHttpDaemon(port, 500, { controlToken: 'logout' });
+      const statePath = await writeDaemonStateFixture(homeDir, 'removed', { pid: child.pid, httpPort: port, controlToken: 'logout' });
       const credentialsPath = join(homeDir, 'servers', 'removed', 'access.key');
       await writeFile(credentialsPath, 'preserve-me');
       try {

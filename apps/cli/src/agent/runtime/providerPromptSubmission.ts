@@ -1,8 +1,8 @@
 import { ResolvedMentionContextTooLargeError } from './prompt/resolveProviderPromptForDispatch';
 
 export class ProviderPromptSubmissionUnconfirmedError extends Error {
-  constructor() {
-    super('Provider prompt submission was unconfirmed');
+  constructor(cause?: unknown) {
+    super('Provider prompt submission was unconfirmed', { cause });
     this.name = 'ProviderPromptSubmissionUnconfirmedError';
   }
 }
@@ -74,6 +74,7 @@ export function steerSubmissionCallbacks(
   observe: import('@/api/session/sessionClient').SessionProviderInputOutcomeObserver | null,
   localIds: readonly string[],
   accepted?: (() => void) | null,
+  rejected?: (() => void) | null,
 ) {
   const localId = localIds.length === 1 ? localIds[0] : null;
   return {
@@ -82,9 +83,10 @@ export function steerSubmissionCallbacks(
       accepted?.();
     },
     onProviderPromptRejected() {
+      if (rejected) return rejected();
       if (localId) observe?.({ kind: 'rejected_before_effect', localId, reason: 'steering_unavailable' });
     },
-    onProviderPromptUncertain() {
+    onProviderPromptUnconfirmed() {
       if (localId) observe?.({ kind: 'effect_may_have_occurred', localId });
     },
   };

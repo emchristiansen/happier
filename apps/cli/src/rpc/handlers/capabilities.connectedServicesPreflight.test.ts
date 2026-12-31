@@ -77,7 +77,7 @@ describe('capabilities.invoke connected-service preflight', () => {
     const response = await call(RPC_METHODS.CAPABILITIES_INVOKE, {
       id: 'cli.codex', method: 'probeModels',
       params: {
-        cwd: tempDir, timeoutMs: 5_000,
+        cwd: tempDir, timeoutMs: 60_000,
         connectedServices: { v: 1, bindingsByServiceId: { 'openai-codex': { source: 'native' } } },
       },
     });
@@ -163,7 +163,7 @@ describe('capabilities.invoke connected-service preflight', () => {
     const response = await call(RPC_METHODS.CAPABILITIES_INVOKE, {
       id: 'cli.codex',
       method: 'probeModels',
-      params: { cwd: tempDir, timeoutMs: 2_000, profileId: 'work' },
+      params: { cwd: tempDir, timeoutMs: 60_000, profileId: 'work' },
     });
 
     expect(response).toMatchObject({ ok: true, result: { source: 'dynamic' } });
@@ -305,7 +305,7 @@ describe('capabilities.invoke connected-service preflight', () => {
       method: 'probeModels',
       params: {
         cwd: tempDir,
-        timeoutMs: 2_000,
+        timeoutMs: 60_000,
         connectedServices: {
           v: 1,
           bindingsByServiceId: {

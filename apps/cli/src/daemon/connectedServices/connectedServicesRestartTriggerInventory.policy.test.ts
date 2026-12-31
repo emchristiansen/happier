@@ -54,7 +54,7 @@
  */
 
 import { readdir, readFile } from 'node:fs/promises';
-import { sep } from 'node:path';
+import { join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it, vi } from 'vitest';
@@ -391,15 +391,14 @@ describe('connected-services restart/switch trigger inventory (K5 bypass guard)'
     ).toEqual([]);
   });
 
-  it('does not persist connected-service restart intent markers from product runtime paths', async () => {
+  it('restricts durable restart requests to the daemon turn-boundary owner', async () => {
+    // The fork persists a deferred restart across daemon replacement. Only the import
+    // and the guarded marker write in startDaemon may reference this primitive.
     const findings = await collectDurableConnectedServiceRestartIntentRuntimeSites();
-
-    expect(
-      findings,
-      `Connected-service restart requests must remain in-memory live-daemon state only.\n`
-      + `Persisted marker intents are legacy cleanup state; do not mark, preserve, or promote them from runtime paths.\n`
-      + `Runtime references:\n${findings.map((finding) => `  ${finding}`).join('\n')}`,
-    ).toEqual([]);
+    expect(findings.map(site => site.replace(/:\d+$/, ''))).toEqual(['daemon:/startDaemon.ts', 'daemon:/startDaemon.ts']);
+    const source = await readFile(join(daemonDir, 'startDaemon.ts'), 'utf8');
+    expect(source).toContain('recordIntent: () => recordConnectedServiceRestartIntent(input.tracked)');
+    expect(source).toContain('await markSessionMarkerConnectedServiceRestartIntent({ pid: tracked.pid, requestedAtMs: Date.now() })');
   });
 
   it('permits restoring retry timers but forbids synchronous runtime-auth recovery during hydration', async () => {

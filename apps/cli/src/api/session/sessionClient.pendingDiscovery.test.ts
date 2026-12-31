@@ -974,7 +974,7 @@ describe("authoritative pending discovery through the session client and consume
     snapshot = { ...snapshot, pendingCount: 0, pendingVersion: 3 };
     settle = async () => committed(false);
     ack.reject(new Error("socket has been disconnected after commit"));
-    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.advanceTimersByTimeAsync(60_000);
     expect(client.hasCanonicalPendingProviderInputDelivery(originalPrompt.localId)).toBe(false);
     expect(client.getCommittedUserMessageSeq(originalPrompt.localId)).toBe(7);
     expect(providerEntries).toBe(1);

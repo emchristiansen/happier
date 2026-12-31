@@ -423,6 +423,31 @@ describe('SessionProviderInputConsumer drainPending', () => {
     }));
   });
 
+  it('rejoins a retryable active-turn claim once without another eligibility wake', async () => {
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    const materialize = vi.fn().mockResolvedValueOnce({ type: 'retryable_transport', retryAfterMs: 1_000 }).mockResolvedValue({ type: 'no_pending' });
+    const consumer = createDrainConsumer({
+      materializeNextPendingMessageSafely: materialize,
+      waitForPendingEligibilityUpdate: (signal) => new Promise<boolean>((resolve) => {
+        signal?.addEventListener('abort', () => resolve(false), { once: true });
+      }),
+    });
+    const pump = consumer.pumpPendingWhileActive({ abortSignal: controller.signal });
+    try {
+      await vi.advanceTimersByTimeAsync(999);
+      expect(materialize).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(materialize).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(materialize).toHaveBeenCalledTimes(2);
+    } finally {
+      controller.abort();
+      await pump;
+      vi.useRealTimers();
+    }
+  });
+
   it('arms the Pending wake before an active-turn pass and drains once for the wake without polling', async () => {
     const metadataWakes: Array<(updated: boolean) => void> = [];
     const materializeNextPendingMessageSafely = vi

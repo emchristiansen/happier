@@ -13,18 +13,18 @@ describe('resolveTmuxCommandTimeoutMs', () => {
     }
   });
 
-  it('defaults to 15000ms', () => {
+  it('defaults to 60000ms', () => {
     delete process.env.HAPPIER_CLI_TMUX_COMMAND_TIMEOUT_MS;
-    expect(resolveTmuxCommandTimeoutMs()).toBe(15_000);
+    expect(resolveTmuxCommandTimeoutMs()).toBe(60_000);
   });
 
   it('uses positive integer env override', () => {
-    process.env.HAPPIER_CLI_TMUX_COMMAND_TIMEOUT_MS = '22000';
-    expect(resolveTmuxCommandTimeoutMs()).toBe(22_000);
+    process.env.HAPPIER_CLI_TMUX_COMMAND_TIMEOUT_MS = '82000';
+    expect(resolveTmuxCommandTimeoutMs()).toBe(82_000);
   });
 
   it('falls back for invalid override', () => {
     process.env.HAPPIER_CLI_TMUX_COMMAND_TIMEOUT_MS = '0';
-    expect(resolveTmuxCommandTimeoutMs()).toBe(15_000);
+    expect(resolveTmuxCommandTimeoutMs()).toBe(60_000);
   });
 });

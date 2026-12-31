@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import { type Fastify } from "../../../types";
 import { connectExternalIdentity } from "@/app/auth/providers/identity";
-import { auth } from "@/app/auth/auth";
+import { issueSignInToken } from "@/app/auth/signIn/signIn";
 import { Context } from "@/context";
 import { decryptString } from "@/modules/encrypt";
 import { findOAuthProviderById } from "@/app/oauth/providers/registry";
@@ -122,7 +122,7 @@ export function registerExternalAuthFinalizeKeylessRoute(app: Fastify) {
 
         const existingIdentity = await db.accountIdentity.findFirst({
             where: { provider: providerId, providerUserId },
-            select: { accountId: true },
+            select: { id: true, accountId: true },
         });
         if (existingIdentity) {
             const existingAccount = await db.account.findUnique({
@@ -136,8 +136,24 @@ export function registerExternalAuthFinalizeKeylessRoute(app: Fastify) {
                 await db.repeatKey.deleteMany({ where: { key: pendingKey } });
                 return reply.code(409).send({ error: "restore-required" });
             }
-            await db.repeatKey.deleteMany({ where: { key: pendingKey } });
-            const token = await auth.createToken(existingIdentity.accountId);
+            const consumed = await db.repeatKey.deleteMany({ where: { key: pendingKey } });
+            if (consumed.count === 0) return reply.code(400).send({ error: "invalid-pending" });
+            try {
+                await connectExternalIdentity({
+                    providerId,
+                    ctx: Context.create(existingIdentity.accountId),
+                    profile: pendingProfile,
+                    accessToken,
+                    refreshToken,
+                    existingIdentityId: existingIdentity.id,
+                });
+            } catch (error) {
+                if (error instanceof Error && error.message === "not-eligible") {
+                    return reply.code(403).send({ error: "not-eligible" });
+                }
+                throw error;
+            }
+            const token = await issueSignInToken(existingIdentity.accountId);
             return reply.send({ success: true, token });
         }
 
@@ -202,7 +218,7 @@ export function registerExternalAuthFinalizeKeylessRoute(app: Fastify) {
             throw error;
         }
 
-        const token = await auth.createToken(account.id);
+        const token = await issueSignInToken(account.id);
         return reply.send({ success: true, token });
     });
 }

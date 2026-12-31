@@ -20,13 +20,13 @@ import { lazySchema, TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
 const HOLD_TEXT_MAX_LENGTH = 500;
 
-const until = z.strictObject({ kind: z.literal('until'), untilMs: z.number().int().nonnegative() });
-const untilReleased = z.strictObject({ kind: z.literal('until_released') });
+const until = lazySchema(() => z.strictObject({ kind: z.literal('until'), untilMs: z.number().int().nonnegative() }));
+const untilReleased = lazySchema(() => z.strictObject({ kind: z.literal('until_released') }));
 export const ConnectedServiceMemberHoldLifetimeSchema = lazySchema(() => z.discriminatedUnion('kind', [until, untilReleased]));
 
 export type ConnectedServiceMemberHoldLifetime = z.infer<typeof ConnectedServiceMemberHoldLifetimeSchema>;
 
-const storedHold = z.looseObject({
+const storedHold = lazySchema(() => z.looseObject({
   model: z.string().trim().toLowerCase().min(1).optional(),
   serviceId: z.string().trim().min(1),
   profileId: z.string().trim().min(1),
@@ -34,7 +34,7 @@ const storedHold = z.looseObject({
   source: z.string().trim().min(1).max(HOLD_TEXT_MAX_LENGTH),
   heldAtMs: z.number().int().nonnegative(),
   lifetime: z.discriminatedUnion('kind', [until.loose(), untilReleased.loose()]),
-});
+}));
 
 // Validate new holds against this CLI's catalog, but preserve fields written by newer CLIs.
 export const ConnectedServiceMemberHoldSchema = lazySchema(() => z.strictObject({

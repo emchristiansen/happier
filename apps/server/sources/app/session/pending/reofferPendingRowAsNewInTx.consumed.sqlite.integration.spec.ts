@@ -41,7 +41,7 @@ describe("consumed pending rows are never re-offered (SQLite)", () => {
             socket: {}, binding, completeActivitySnapshot: { state: "idle", activeCount: 0 },
         });
         if (registered.status !== "registered") throw new Error(`registration failed: ${registered.status}`);
-        const trustedPublisherFence = { ...binding, committedFence: registered.committedFence };
+        const trustedPublisherFence = { ...binding, publisherGeneration: registered.publisherGeneration };
         return { account, session, trustedPublisherFence };
     }
 

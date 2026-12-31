@@ -40,7 +40,10 @@ const TEST_SESSION_DRAFT_ADDRESS = { kind: 'session' as const, sessionId: 's1' }
 let operationAccountScope: { serverId: string; accountId: string } = TEST_SERVER_ACCOUNT_SCOPE;
 
 const machineDirectSessionStatusGetSpy = vi.hoisted(() => vi.fn());
-const machineDirectSessionTakeoverSpy = vi.hoisted(() => vi.fn(async () => ({ ok: true })));
+const machineDirectSessionTakeoverSpy = vi.hoisted(() => vi.fn<
+  (request: unknown, options?: unknown) => Promise<import('@happier-dev/protocol').DirectSessionTakeoverResponse>
+>(async () => ({ ok: true })));
+const showModalSpy = vi.hoisted(() => vi.fn<import('@/modal').IModal['show']>(() => 'modal-id'));
 const actionOperationRpcSpy = vi.hoisted(() => vi.fn());
 const usageLimitSessionRpcSpy = vi.hoisted(() => vi.fn());
 let operationAccountId = '';
@@ -315,7 +318,7 @@ installSessionShellCommonModuleMocks({
   },
   modal: async () => {
     const { createModalModuleMock } = await import('@/dev/testkit/mocks/modal');
-    const modalMock = createModalModuleMock();
+    const modalMock = createModalModuleMock({ spies: { show: showModalSpy } });
     modalMock.spies.alert.mockImplementation((...args) => modalAlertSpy(...args));
     modalMock.spies.confirm.mockImplementation((...args) => modalConfirmSpy(...args));
     return modalMock.module;
@@ -1216,6 +1219,7 @@ describe('SessionView (direct sessions)', () => {
     clearWorkspaceReviewCommentDraftsSpy.mockReset();
     setWorkspaceReviewCommentDraftIncludedSpy.mockReset();
     machineDirectSessionTakeoverSpy.mockReset();
+    showModalSpy.mockClear();
     operationAccountId = `shell-import-${++operationTestIndex}`;
     operationAccountScope = { ...TEST_SERVER_ACCOUNT_SCOPE, accountId: operationAccountId };
     actionOperationRpcSpy.mockReset();
@@ -2535,6 +2539,29 @@ describe('SessionView (direct sessions)', () => {
 
     expect(findAgentInput(screen).props.connectionStatus?.text).toBe('status.backgroundActive');
     expect(findAgentInput(screen).props.showAbortButton).toBe(false);
+  });
+
+  it('keeps a failed last turn readable while background work goes on', async () => {
+    storageState.sessions.s1 = {
+      ...storageState.sessions.s1,
+      active: true,
+      presence: 'online',
+      thinking: false,
+      latestTurnStatus: 'failed',
+      lastRuntimeIssue: {
+        v: 1, scope: 'primary_session', status: 'failed',
+        code: 'auth_error', source: 'auth_error', occurredAt: Date.now(),
+      },
+      runtimeActivityState: 'active',
+      runtimeActivityActiveCount: 1,
+      runtimeActivityObservedAt: Date.now(),
+      runtimeActivityRevision: 1,
+    };
+
+    const screen = await renderSessionViewAndSettle();
+
+    expect(findAgentInput(screen).props.connectionStatus?.text)
+      .toMatch(/^status\.backgroundActive · status\.lastTurnFailedBecause/);
   });
 
   it('shows the main status as restarting while quota recovery is switching accounts', async () => {
@@ -4436,6 +4463,33 @@ describe('SessionView (direct sessions)', () => {
     agentInput = findAgentInput(screen);
     expect(agentInput.props.value).toBe('draft stays here');
 
+  });
+
+  it('keeps the first message until direct takeover succeeds in the selected workspace', async () => {
+    showDirectSessionTakeoverDialogSpy.mockResolvedValueOnce({ action: 'direct', forceStop: false });
+    machineDirectSessionTakeoverSpy.mockResolvedValueOnce({
+      ok: false,
+      errorCode: 'internal_error',
+      error: 'Choose a working directory on this machine.',
+      errorDetail: { kind: 'workspace_path_platform_mismatch' },
+    }).mockResolvedValueOnce({ ok: true });
+    const screen = await renderSessionView();
+    await act(async () => { findAgentInput(screen).props.onChangeText('continue in this workspace'); });
+    await act(async () => { await findAgentInput(screen).props.onSend(); });
+
+    await vi.waitFor(() => expect(showModalSpy).toHaveBeenCalled());
+    const picker = showModalSpy.mock.lastCall?.[0];
+    expect(picker?.props).toMatchObject({ machineId: 'machine-1', selectionMode: 'directory' });
+    expect(findAgentInput(screen).props.value).toBe('continue in this workspace');
+    expect(syncSubmitMessageSpy).not.toHaveBeenCalled();
+
+    await act(async () => { picker?.props?.onResolve('/mnt/c/Users/me/project'); });
+    expect(machineDirectSessionTakeoverSpy).toHaveBeenLastCalledWith({
+      machineId: 'machine-1', sessionId: 's1', workspaceDirectory: '/mnt/c/Users/me/project',
+    }, { serverId: 'server-1' });
+    expect(syncSubmitMessageSpy).toHaveBeenCalledTimes(1);
+    expect(syncSubmitMessageSpy.mock.lastCall?.[1]).toBe('continue in this workspace');
+    await screen.unmount();
   });
 
   it('keeps the composer text visible while a direct takeover send prompt is still pending', async () => {

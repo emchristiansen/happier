@@ -26,6 +26,7 @@ import {
     PENDING_DELIVERY_REOFFER_TIER,
     normalizePendingDeliveryBlockedReason,
     normalizePendingDeliveryStatusV1,
+    type PendingCustodyDeliveryStatus,
     pendingDeliveryStatusV1ToPersistedFields,
     PendingProviderActionSchema,
     PendingRequestedActionV1Schema,
@@ -58,7 +59,7 @@ import { warn } from "@/utils/logging/log";
 import {
     acquireTrustedPendingPublisherAuthority,
     type TrustedPendingPublisherFence,
-} from "@/app/session/pending/pendingPublisherAuthority";
+} from "@/app/presence/publisherWriteAuthority";
 import {
     armPendingActivationAuthorizationInTx,
     markPendingActivationAuthorizationFailedInTx,
@@ -2079,4 +2080,29 @@ export async function settleExitedPublisherReceiptsInTx(
             });
         });
     }
+}
+
+const visibleDiscardedPendingWhere = {
+    OR: [
+        { discardedReason: null },
+        { discardedReason: { notIn: [...PENDING_DELIVERY_HIDDEN_DISCARDED_REASONS_V1] } },
+    ],
+};
+
+/** Read the Pending list's current delivery statuses for the publisher's held identities. */
+export async function readPendingCustodyDeliveryStatusesInTx(
+    tx: PendingServiceTx,
+    sessionId: string,
+    localIds: readonly string[],
+): Promise<PendingCustodyDeliveryStatus[]> {
+    if (localIds.length === 0) return [];
+    const rows = await tx.sessionPendingMessage.findMany({
+        where: {
+            sessionId,
+            localId: { in: [...new Set(localIds)] },
+            OR: [{ status: "queued" }, { status: "discarded", ...visibleDiscardedPendingWhere }],
+        },
+        select: { localId: true, status: true, deliveryState: true, deliveryBlockedReason: true, discardedReason: true },
+    });
+    return rows.map(row => ({ localId: row.localId, deliveryStatus: normalizePendingDeliveryStatusV1(row) }));
 }

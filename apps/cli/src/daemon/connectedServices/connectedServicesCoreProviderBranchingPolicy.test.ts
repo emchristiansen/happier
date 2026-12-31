@@ -27,6 +27,19 @@ const providerQuotaLeafImportPattern =
  * Paths are relative to `daemonConnectedServicesRoot`.
  */
 const allowedDaemonProviderLiteralFiles: Readonly<Record<string, string>> = {
+  // The fork routes Claude quota evidence, credential restarts and model checks through these adapters.
+  'accountGroups/quotas/ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore.ts': 'Claude quota evidence',
+  'accountGroups/quotas/modelScopedQuota.ts': 'Claude model-specific quota windows',
+  'accountUsage/store.ts': 'Claude account usage attribution',
+  'continuation/createConnectedServiceContinuationMessageDispatcher.ts': 'Claude credential-interruption identity',
+  'continuation/credentialRestartContinuation.ts': 'Claude restart continuation',
+  'refresh/claudeRefreshRestart.ts': 'Claude provider idle gate',
+  'refresh/createConnectedServicesAuthUpdatedRestartHandler.ts': 'Claude idle-aware restart',
+  'refresh/createRefreshedConnectedServiceAuthUpdatedHandler.ts': 'Claude credential application',
+  'refresh/readClaudeProviderTaskActivity.ts': 'Claude task lifecycle',
+  'runtimeAuth/handleConnectedServiceRuntimeAuthFailureForSession.ts': 'Claude stale launch revision rejection',
+  'runtimeAuth/resolveConnectedServiceAuthGroupRequiredModelIds.ts': 'Claude model admission',
+  'sessionAuthSwitch/prepareSessionSwitchAccount.ts': 'Claude account reachability',
   'broker/trackedSessionBrokerSelectionIdentity.ts':
     'the canonical tracked-session metadata reader retains provider-owned env keys only for '
     + 'released daemon-marker compatibility; current writers publish the generic identity',

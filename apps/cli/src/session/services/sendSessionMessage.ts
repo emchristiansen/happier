@@ -487,6 +487,8 @@ export async function sendSessionMessage(params: Readonly<{
   pendingAdmissionMode?: 'continuation_if_no_queued_user_input';
   assertCanAdmit?: () => void;
   preserveAdmission?: (body: SessionUserMessageAdmissionBody) => Promise<SessionUserMessageAdmissionBody>;
+  /** Drops `pendingAdmissionMode` for this message. Asked after `canAdmit`, with the same Session. */
+  admitBesideQueuedInput?: (rawSession: RawSessionRecord) => Promise<boolean>;
   /** Recheck a synthetic input's authority after transport lookup, before Pending custody. */
   canAdmit?: (context: Readonly<{ rawSession: RawSessionRecord; metadata: Record<string, unknown> | null }>) => boolean | Promise<boolean>;
 }>): Promise<SendSessionMessageResult> {
@@ -569,6 +571,8 @@ export async function sendSessionMessage(params: Readonly<{
   if (params.canAdmit && !(await params.canAdmit({ rawSession: sessionTarget.rawSession, metadata: asRecord(decryptedMetadata) }))) {
     return { ok: true, sessionId, localId, waited: false, suppressed: true };
   }
+  const pendingAdmissionMode = params.pendingAdmissionMode && await params.admitBesideQueuedInput?.(sessionTarget.rawSession)
+    ? undefined : params.pendingAdmissionMode;
   const preAdmissionSeq = readNonnegativeInteger(sessionTarget.rawSession.seq);
   const admission = await admitSessionUserMessageToPendingQueue({
     credentials: params.credentials,
@@ -588,7 +592,7 @@ export async function sendSessionMessage(params: Readonly<{
       deliveryIntent: shouldResumeInactiveSession ? 'runtime_bootstrap' : 'ordinary',
       ...(params.requestedAction ? { requestedAction: params.requestedAction } : {}),
     }),
-    ...(params.pendingAdmissionMode ? { pendingAdmissionMode: params.pendingAdmissionMode } : {}),
+    ...(pendingAdmissionMode ? { pendingAdmissionMode } : {}),
   });
 
   if (admission.status === 'unconfirmed') {

@@ -14,6 +14,8 @@ export type ToolCall = {
     completedAt: number | null;
     description: string | null;
     result?: any;
+    /** Initial model reported by the native subagent result or observed on its linked transcript. */
+    subagentModelId?: string;
     permission?: {
         id: string;
         status: 'pending' | 'approved' | 'denied' | 'canceled';
@@ -93,3 +95,7 @@ export type ToolCallMessage = {
 } & TranscriptObservationMetadata;
 
 export type Message = UserTextMessage | AgentTextMessage | ToolCallMessage | ModeSwitchMessage;
+
+export function isThinkingTranscriptMessage(message: Message | undefined): boolean {
+    return message?.kind === 'agent-text' && message.isThinking === true;
+}

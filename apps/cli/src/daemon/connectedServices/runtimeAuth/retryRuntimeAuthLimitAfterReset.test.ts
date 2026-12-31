@@ -376,7 +376,7 @@ describe('expired limit trial admission and source ownership', () => {
       await h.arm(); await lane.entered;
       const queued = observeNextAcquisition(h.switchCore);
       const wake = h.wake(); await queued;
-      await vi.advanceTimersByTimeAsync(30_000); await wake;
+      await vi.advanceTimersByTimeAsync(60_000); await wake;
       expect(h.spawnSession).not.toHaveBeenCalled(); expect(h.post).not.toHaveBeenCalled();
       const deferredIntent = h.scheduler.readByKey(recoveryKey);
       expect(deferredIntent).toMatchObject({ status: 'waiting', lastError: 'limit_reset_retry_deferred', limitResetRetryCount: 0 });

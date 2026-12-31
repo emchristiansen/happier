@@ -350,6 +350,14 @@ export async function inspectDaemonRunningStateAndCleanupStaleState(): Promise<D
   return { status: 'starting', state };
 }
 
+/** Undici reports every transport failure as `fetch failed`; its cause names the reason. */
+function describeDaemonPostFailure(error: unknown): string {
+  if (!(error instanceof Error)) return 'Unknown error';
+  if (!(error.cause instanceof Error)) return error.message;
+  const code = (error.cause as NodeJS.ErrnoException).code;
+  return `${error.message} (${[code, error.cause.message].filter(Boolean).join(': ')})`;
+}
+
 /** Settles as `promise` does, unless `signal` aborts first; then rejects with the abort reason. */
 function settleUnlessAborted<T>(promise: Promise<T>, signal: AbortSignal | null): Promise<T> {
   if (!signal) return promise;
@@ -386,7 +394,7 @@ async function daemonExchange(path: string, body: unknown, options: DaemonPostOp
     state = await settleUnlessAborted(readDaemonState(), signal);
   } catch (error) {
     if (!signal?.aborted) throw error;
-    const errorMessage = `Request failed: ${path}, ${error instanceof Error ? error.message : 'Unknown error'}`;
+    const errorMessage = `Request failed: ${path}, ${describeDaemonPostFailure(error)}`;
     logger.debug(`[CONTROL CLIENT] ${errorMessage}`);
     return { kind: 'failure', code: timeoutSignal?.aborted ? 'daemon_timeout' : 'daemon_request_failed', error: errorMessage };
   }
@@ -449,7 +457,7 @@ async function daemonExchange(path: string, body: unknown, options: DaemonPostOp
     const rawBody = await response.text();
     return { kind: 'response', status: response.status, ok: response.ok, rawBody };
   } catch (error) {
-    const message = `Request failed: ${path}, ${error instanceof Error ? error.message : 'Unknown error'}`;
+    const message = `Request failed: ${path}, ${describeDaemonPostFailure(error)}`;
     logger.debug(`[CONTROL CLIENT] ${message}`);
     const cause = error instanceof Error ? error.cause ?? error : error;
     const systemCode = typeof cause === 'object' && cause !== null && 'code' in cause && typeof cause.code === 'string'

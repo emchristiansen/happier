@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { openAccountScopedBlobCiphertext, sealAccountScopedBlobCiphertext, type AccountScopedCryptoMaterial } from '@happier-dev/protocol';
+import { lazySchema, openAccountScopedBlobCiphertext, sealAccountScopedBlobCiphertext, type AccountScopedCryptoMaterial } from '@happier-dev/protocol';
 import { z } from 'zod';
 
 import { isValidEnvVarKey } from '@/terminal/runtime/envVarSanitization';
@@ -14,14 +14,14 @@ function recordPath(serverDirectory: string, sessionId: string): string {
   return join(serverDirectory, 'session-create-env', name + '.json');
 }
 
-const envelope = z.discriminatedUnion('t', [
+const envelope = lazySchema(() => z.discriminatedUnion('t', [
   z.object({ t: z.literal('encrypted'), c: z.string() }),
   z.object({ t: z.literal('plain'), v: z.unknown() }),
-]);
-const payload = z.object({
+]));
+const payload = lazySchema(() => z.object({
   sessionId: z.string(),
   environment: z.record(z.string().refine(isValidEnvVarKey), z.string()),
-});
+}));
 class InvalidSessionCreateEnvironment extends Error {
   constructor() {
     super('Invalid stored session environment');

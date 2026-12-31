@@ -1398,6 +1398,22 @@ function isRuntimeAuthLimitResetIntent(intent: RuntimeAuthRecoveryIntent): boole
 // readable (`credential_revision_missing`) belongs to that moment, not to the session: the next
 // attempt reads the current revision. Waiting on it never ends a recovery (Eric, 2026-12-05; 13
 // Codex sessions were dead-lettered on 5/5 superseded attempts on 2026-12-07).
+/** A usage-limit wait that may end before its reset. A user who turned continuation off keeps the wait. */
+function isParkedUsageLimitIntent(intent: RuntimeAuthRecoveryIntent): boolean {
+  return intent.status === 'waiting' && Boolean(intent.attemptId)
+    && intent.classification.kind === 'usage_limit' && intent.resumePromptMode !== 'off';
+}
+
+/**
+ * A parked wait that another member of the pool can end. Without a deadline the first attempt still
+ * runs: it probes and switches the pool itself, so those events must not start it a second time.
+ */
+function isParkedPoolIntent(
+  intent: RuntimeAuthRecoveryIntent,
+): intent is RuntimeAuthRecoveryIntent & Readonly<{ groupId: string }> {
+  return intent.groupId !== null && intent.nextRetryAtMs !== null && isParkedUsageLimitIntent(intent);
+}
+
 function isRuntimeAuthDurableWaitIntent(intent: RuntimeAuthRecoveryIntent): boolean {
   return intent.lastError !== null && isRuntimeAuthDurableWaitIntentError(intent.lastError);
 }
@@ -1643,7 +1659,10 @@ export class RuntimeAuthRecoveryScheduler {
       // treats zero as no attempt ceiling; targeted recovery keeps its budget.
       // A credential-revision wait has no ceiling in any recovery, a limit-reset one included,
       // and neither has a pool usage-limit recovery.
-      getMaxAttempts: (intent) => observeProofWithoutRecovery(intent)
+      getMaxAttempts: (intent) => !isPoolUsageLimitRecoveryIntent(intent)
+        && intent.lastError === 'connected_service_continuation_turn_projection_pending'
+        ? intent.maxAttempts
+        : observeProofWithoutRecovery(intent)
         ? 0
         : (intent.lastError !== null && isRetryableConnectedServiceCredentialApplyFailure(intent.lastError))
           || isPoolUsageLimitRecoveryIntent(intent)
@@ -2046,7 +2065,12 @@ export class RuntimeAuthRecoveryScheduler {
           }
           return { status: 'wait', lastError: 'retryable_recovery_result' };
         } catch (error) {
-          const decision = retryGroupAfterAccountAttemptFailure(classifyHandlerError(error), intent.groupId);
+          // A superseded turn cannot be repaired by rotating the account pool.
+          const projectionFailure = error instanceof Error && 'code' in error && (
+            error.code === 'connected_service_continuation_failure_superseded'
+            || error.code === 'connected_service_continuation_turn_projection_unavailable'
+          );
+          const decision = retryGroupAfterAccountAttemptFailure(classifyHandlerError(error), projectionFailure ? null : intent.groupId);
           if (!decision.retryable) {
             return {
               status: 'terminal',
@@ -2554,21 +2578,51 @@ export class RuntimeAuthRecoveryScheduler {
     matchesSource: (classification: ConnectedServiceRuntimeFailureClassification) => boolean;
     matchesProfile?: (classification: ConnectedServiceRuntimeFailureClassification) => boolean;
     matchesAllowance: (providerLimitId: string | null) => boolean;
+    /** The observed account serves another member of the failed member's pool and now has quota there. */
+    matchesRecoveredPoolMember?: (classification: ConnectedServiceRuntimeFailureClassification) => boolean;
   }>): Promise<void> {
     await this.scheduler.wakeMatching({
       reason: 'quota_observed',
       matches: (intent) => {
         const source = intent.classification;
         const sourceOrganizationId = source.sourceProviderOrganizationId ?? null;
-        if (intent.status !== 'waiting' || !intent.attemptId || source.kind !== 'usage_limit'
-          || intent.resumePromptMode === 'off' || input.fetchedAtMs <= intent.armedAtMs
-          || !input.matchesAllowance(source.providerLimitId ?? null)) return false;
+        if (!isParkedUsageLimitIntent(intent) || input.fetchedAtMs <= intent.armedAtMs) return false;
+        if (isParkedPoolIntent(intent) && input.matchesRecoveredPoolMember?.(source)) return true;
+        if (!input.matchesAllowance(source.providerLimitId ?? null)) return false;
         if (intent.groupId === null) return Boolean(this.deps.continueAfterUsageLimitReset && input.matchesProfile?.(source));
         return input.providerAccountId !== null && source.sourceProviderAccountId === input.providerAccountId
           && sourceOrganizationId === input.providerOrganizationId
           && (source.quotaScope !== 'organization' || sourceOrganizationId !== null)
           && input.matchesSource(source);
       },
+      isSameAttempt: (observed, current) => observed.attemptId === current.attemptId,
+    });
+  }
+
+  /** Pools with a session that waits for quota; another member of the pool can end that wait. */
+  listParkedUsageLimitPools(): ReadonlyArray<Readonly<{ serviceId: string; groupId: string }>> {
+    const pools = new Map<string, Readonly<{ serviceId: string; groupId: string }>>();
+    for (const intent of this.scheduler.list()) {
+      if (!isParkedPoolIntent(intent)) continue;
+      const pool = { serviceId: intent.serviceId, groupId: intent.groupId };
+      pools.set(JSON.stringify([pool.serviceId, pool.groupId]), pool);
+    }
+    return [...pools.values()];
+  }
+
+  /**
+   * The session now runs on another account of its pool, for example because the user switched it.
+   * The wait for the failed account is over, so its recovery owner decides again now.
+   */
+  async wakeAfterPoolSwitch(input: Readonly<{
+    sessionId: string;
+    target: Readonly<{ serviceId: string; groupId: string; profileId: string }>;
+  }>): Promise<void> {
+    await this.scheduler.wakeMatching({
+      reason: 'pool_switched',
+      matches: (intent, sessionId) => sessionId === input.sessionId && isParkedPoolIntent(intent)
+        && intent.serviceId === input.target.serviceId && intent.groupId === input.target.groupId
+        && intent.profileId !== input.target.profileId,
       isSameAttempt: (observed, current) => observed.attemptId === current.attemptId,
     });
   }

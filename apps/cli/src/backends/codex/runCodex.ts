@@ -2042,6 +2042,7 @@ export async function runCodex(opts: {
         directory,
         sessionMetadata: mcpSession.getMetadataSnapshot?.() ?? null,
         commandMode: 'current-process',
+        advertiseBuiltInDirectEndpoint: useCodexAppServer,
     });
     happierMcpServer = happierBridge.happierMcpServer;
     mcpServers = happierBridge.mcpServers;

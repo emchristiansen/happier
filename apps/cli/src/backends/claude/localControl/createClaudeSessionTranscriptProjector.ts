@@ -1,4 +1,5 @@
 import type { Metadata } from '@/api/types';
+import type { SessionTranscriptCommitOrder } from '@/api/session/sessionClient';
 import { updateMetadataBestEffort } from '@/api/session/sessionWritesBestEffort';
 import { mergeSessionWorkStateMetadataV1 } from '@/session/workState/sessionWorkStateMetadata';
 import { logger } from '@/ui/logger';
@@ -9,7 +10,6 @@ import { createClaudeRawMessageTurnDiffBridge } from '../utils/createClaudeRawMe
 import { buildClaudeJsonlMessageKey } from '../utils/claudeJsonlMessageKey';
 import { readClaudeJsonlTimestampMs } from '../utils/claudeJsonlTimestamp';
 import type { PrepareClaudeTranscriptReplay } from '../utils/sessionScanner';
-import { isClaudeInternalTranscriptMessage } from '../utils/isClaudeInternalTranscriptMessage';
 import { buildClaudeTodoWriteWorkState, createClaudeTaskToolWorkStateTracker } from '../workState/claudeWorkState';
 import { createClaudeGoalWorkStateSource } from '../workState/claudeGoalSource';
 import {
@@ -109,6 +109,7 @@ export function createClaudeSessionTranscriptProjector(params: Readonly<{
    */
   workflowActivitySource?: ClaudeWorkflowActivitySource | null;
 }>): Readonly<{
+  runInOrder: SessionTranscriptCommitOrder['runInOrder'];
   observe(message: RawJSONLines): Promise<void>;
   prepareCommitted: PrepareClaudeTranscriptReplay;
   observeRaw(
@@ -146,14 +147,8 @@ export function createClaudeSessionTranscriptProjector(params: Readonly<{
   reset(): void;
 }> {
   const workflowActivitySource = params.workflowActivitySource ?? null;
-  let sendVisibleMessage = (message: RawJSONLines): void => {
-    params.session.client.sendClaudeSessionMessage(message);
-  };
   const turnDiffBridge = createClaudeRawMessageTurnDiffBridge({
     getSessionId: () => params.session.sessionId ?? params.session.client.sessionId ?? 'unknown',
-    sendMessage: (message) => {
-      sendVisibleMessage(message);
-    },
   });
   const publishWorkStateSnapshot = (snapshot: ClaudeLocalWorkStateSnapshot): void => {
     // CWF4 coherence: a canonical Workflow run's agents live in the durable `activity/workflow_run.v1`
@@ -259,7 +254,7 @@ export function createClaudeSessionTranscriptProjector(params: Readonly<{
     sessionId: params.session.sessionId ?? params.session.client.sessionId,
     sequence: ++compactionSequence,
   });
-  const maybeEmitCompactionEvents = (message: RawJSONLines): void => {
+  const resolveCompactionEvent = (message: RawJSONLines) => {
     if (isClaudeSidechainTranscriptMessage(message)) return;
 
     if (isClaudeMainChainCompactBoundary(message)) {
@@ -273,13 +268,12 @@ export function createClaudeSessionTranscriptProjector(params: Readonly<{
       const lifecycleId = activeCompactionLifecycleId ?? providerEventId ?? nextCompactionLifecycleId();
       activeCompactionLifecycleId = null;
       suppressNextLocalCommandCompactStart = true;
-      params.session.client.sendSessionEvent(buildClaudeCompactionCompletedEvent({
+      return buildClaudeCompactionCompletedEvent({
         lifecycleId,
         source: 'provider-event',
         ...(providerEventId ? { providerEventId } : {}),
         ...(providerSessionId ? { providerSessionId } : {}),
-      }));
-      return;
+      });
     }
 
     const compactCommandMarkerKind = readCompactCommandMarkerKind(message);
@@ -291,9 +285,9 @@ export function createClaudeSessionTranscriptProjector(params: Readonly<{
     suppressNextLocalCommandCompactStart = false;
     if (activeCompactionLifecycleId !== null) return;
     activeCompactionLifecycleId = nextCompactionLifecycleId();
-    params.session.client.sendSessionEvent(buildClaudeCompactionStartedEvent({
+    return buildClaudeCompactionStartedEvent({
       lifecycleId: activeCompactionLifecycleId,
-    }));
+    });
   };
 
   const observeWithVisibleSender = (
@@ -301,36 +295,20 @@ export function createClaudeSessionTranscriptProjector(params: Readonly<{
     sender: (visibleMessage: RawJSONLines) => void,
     options?: ClaudeWorkflowActivityObservationContext,
   ): void => {
-      const previousSender = sendVisibleMessage;
-      sendVisibleMessage = sender;
-      try {
-      if (options?.historicalReplay !== true) {
-        maybeAdoptEffectiveModel(message);
-        maybeProjectWorkState(message);
-        maybeEmitCompactionEvents(message);
-        // The scanner never forwards `rate_limit_event` here (it is internal); the raw channel below
-        // ingests it. A direct caller's row is still recorded, once per row.
-        recordQuotaEvidence(message);
-        const rateLimitDetails = mapClaudeProviderFailureToUsageDetails(message);
-        if (rateLimitDetails) surfaceRateLimit(rateLimitDetails);
-      }
-      if (isClaudeInternalTranscriptMessage(message)) {
-        return;
-      }
-      const bridged = turnDiffBridge.observe(message);
-      if (bridged) {
-        sendVisibleMessage(bridged);
-        turnDiffBridge.flushAfterForwardIfNeeded();
-      }
-      } finally {
-        sendVisibleMessage = previousSender;
-      }
+    if (options?.historicalReplay !== true) {
+      maybeAdoptEffectiveModel(message);
+      maybeProjectWorkState(message);
+      recordQuotaEvidence(message);
+      const rateLimitDetails = mapClaudeProviderFailureToUsageDetails(message);
+      if (rateLimitDetails) surfaceRateLimit(rateLimitDetails);
+    }
+    turnDiffBridge.observe(message, sender);
   };
 
   let observationTail: Promise<void> = Promise.resolve();
-  const enqueueObservation = (observe: () => Promise<void>): Promise<void> => {
+  const runInOrder: SessionTranscriptCommitOrder['runInOrder'] = (observe) => {
     const current = observationTail.then(observe);
-    observationTail = current.catch(() => {});
+    observationTail = current.then(() => undefined, () => undefined);
     return current;
   };
 
@@ -358,17 +336,22 @@ export function createClaudeSessionTranscriptProjector(params: Readonly<{
   };
 
   return {
+    runInOrder,
     async observe(message) {
-      return enqueueObservation(async () => {
-        const commits: Promise<void>[] = [];
+      return runInOrder(async () => {
+        const compactionEvent = resolveCompactionEvent(message);
+        if (compactionEvent) {
+          if (!params.session.client.enqueueSessionEvent) throw new Error('Transcript journal admission is unavailable');
+          await params.session.client.enqueueSessionEvent(compactionEvent);
+        }
+        const rows: Array<{ message: RawJSONLines }> = [];
         observeWithVisibleSender(message, (visibleMessage) => {
-          const commit = params.session.client.sendClaudeSessionMessageCommittedExact;
-          if (!commit) {
-            throw new Error('Claude live transcript ordering requires exact committed custody');
-          }
-          commits.push(commit.call(params.session.client, visibleMessage));
+          rows.push({ message: visibleMessage });
         });
-        await Promise.all(commits);
+        if (rows.length === 0) return;
+        const admit = params.session.client.enqueueClaudeTranscriptMessages;
+        if (!admit) throw new Error('Claude transcript journal admission is unavailable');
+        await admit.call(params.session.client, rows);
       });
     },
     prepareCommitted(messages) {
@@ -393,7 +376,7 @@ export function createClaudeSessionTranscriptProjector(params: Readonly<{
         }, { historicalReplay: true });
       }
       // Projection is synchronous and ordered. History admission can finish independently
-      // while the existing observation tail still serializes live exact commits.
+      // while the existing observation tail still serializes live admissions.
       return async () => {
         if (batch.length === 0) return;
         const admit = params.session.client.sendRecoveredClaudeTranscriptMessages;

@@ -296,6 +296,7 @@ const acpCatalogTranslationExtension = {
     acpCatalogCapabilities: 'Funzionalità',
     acpCatalogTransportProfile: 'Profilo di trasporto',
     acpCatalogSupportsLoadSession: 'Supporta la ripresa delle sessioni',
+    acpCatalogSupportsInFlightSteer: 'Supporta i messaggi durante un turno',
     acpCatalogSupportsModes: 'Supporta modalità',
     acpCatalogSupportsModels: 'Supporta modelli',
     acpCatalogSupportsConfigOptions: 'Supporta opzioni di configurazione',
@@ -837,6 +838,8 @@ export const it: TranslationStructure = {
         codeNotFound: 'Non troviamo ancora questo codice. Se hai appena completato l’acquisto, riprova tra un minuto.',
         codeConflict: 'Questo account ha già un altro codice sostenitore.',
         thanksTitle: 'Grazie.',
+        thanksAgainTitle: 'Grazie, ancora.',
+        thanksNumberPending: 'Il tuo numero apparirà sul tuo pass non appena lo store avrà confermato l’acquisto.',
         thanksNumberLine: ({ number }: { number: string }) => `Sostenitore N. ${number}`,
         thanksBody: ({ number }: { number: string }) => `Sei il sostenitore N. ${number}. Il pacchetto resta tuo.`,
         contributorHeadline: 'Contributore di Happier',
@@ -1531,6 +1534,11 @@ export const it: TranslationStructure = {
     moreActions: "Altre azioni",
     moreActionsHint: "Apre un menu con altre azioni",
     cancel: "Annulla",
+    primaryModifierBypassWarning: {
+        title: 'Avviso',
+        body: ({ modifier }: { modifier: string }) => `Mantenendo ${modifier} mentre fai clic su questo controllo, la conferma verrà bypassata. Devi confermarlo una sola volta su questo dispositivo. Vale per l’interruzione delle sessioni, la rimozione dei messaggi e l’invio immediato dei messaggi.`,
+        acknowledge: 'Ho capito',
+    },
     close: "Chiudi",
     minimizeWindow: "Riduci a icona la finestra",
     maximizeWindow: "Ingrandisci la finestra",
@@ -1865,6 +1873,7 @@ export const it: TranslationStructure = {
       fxSubtitleExperimental: "FX CLI (sperimentale)",
       droidSubtitleExperimental: "Factory Droid CLI (sperimentale)",
       codebuddySubtitleExperimental: "CodeBuddy Code CLI (sperimentale)",
+      gooseSubtitleExperimental: "goose CLI (sperimentale)",
       customAcpSubtitleExperimental: "CLI ACP personalizzata (sperimentale)",
       grokSubtitleExperimental: "Grok Build CLI (sperimentale)",
       piSubtitleExperimental: "Pi CLI (sperimentale)",
@@ -1999,6 +2008,10 @@ export const it: TranslationStructure = {
     working: "al lavoro...",
     workingRetained: "al lavoro, in attesa di aggiornamenti…",
     keptInAttention: "mantenuta in attenzione",
+    lastTurnFailed: 'L’ultimo turno non è riuscito',
+    lastTurnFailedBecause: ({ reason }: { reason: string }) => `L’ultimo turno non è riuscito: ${reason}`,
+    failureSignInRequired: 'accesso richiesto',
+    failureUsageLimit: 'limite di utilizzo raggiunto',
     archiving: "archiviazione…",
     backgroundActive: ({ count }: { count: number }) => `${count} in esecuzione in background`,
     activityUnknown: "stato dell'attività non disponibile",
@@ -2750,6 +2763,7 @@ export const it: TranslationStructure = {
     systemTaskCurrentStepLabel: "Passaggio corrente",
     systemTaskLatestUpdateLabel: "Ultimo aggiornamento",
     systemTaskBridgeUnavailable: "Le attività di sistema non sono ancora disponibili in questa build.",
+    desktopSetupHelperMissing: "Happier Desktop non trova lo strumento di configurazione incluso (hsetup). Apri l’app installata. Se il problema persiste, esegui di nuovo il programma di installazione ufficiale.",
     systemTaskStartFailed: "Impossibile avviare l’attività di sistema.",
     appearance: "Aspetto",
     appearanceSubtitle: "Personalizza l'aspetto dell'app",
@@ -3162,8 +3176,8 @@ export const it: TranslationStructure = {
         subtitle: ({ settings, resolved }: { settings: string; resolved: string }) => `settings.json: ${settings} • risolto: ${resolved}`,
       },
       accountMismatch: {
-        title: "Mismatch account (UI vs daemon)",
-        subtitle: ({ ui, machine }: { ui: string; machine: string }) => `UI: ${ui} • Demone: ${machine}`,
+        title: "L’app e la CLI usano account diversi",
+        subtitle: ({ ui, machine }: { ui: string; machine: string }) => `App: ${ui} • CLI: ${machine}`,
         steps: {
           signInSameAccount: "Assicurati che UI e CLI usino lo stesso account sullo stesso server.",
           cliReauth: "Nel CLI: disconnettiti e autentica di nuovo sul server corretto.",
@@ -3216,6 +3230,7 @@ export const it: TranslationStructure = {
       toggleSubtitleDefaultOn: "Mostra la quota e gli orari di reset degli account di questo servizio.",
       noticeTitle: "Informazioni sullo stato dell’account",
       noticeBody: "Legge l’utilizzo dal servizio account di Google. Google non supporta ufficialmente l’accesso di terze parti a questi servizi; l’attivazione è a tua discrezione.",
+      devinNoticeBody: "Invia la credenziale di accesso della CLI Devin al servizio account di Devin per leggere i limiti di utilizzo.",
       learnMore: "Scopri di più",
     },
     importAccounts: {
@@ -3673,9 +3688,9 @@ export const it: TranslationStructure = {
       openGithubTokenTemplateTitle: "Crea token GitHub",
       openGithubTokenTemplateSubtitle: "Apri GitHub con i permessi necessari a Happier già compilati",
       disconnectConfirmBody: ({ service, profileId }: { service: string; profileId: string }) =>
-        `Disconnettere ${service} (${profileId})?`,
+        `Rimuovere ${service} (${profileId})?`,
       disconnectGroupCleanupConfirmBody: ({ service, profileId, groups }: { service: string; profileId: string; groups: string }) =>
-        `Disconnettere ${service} (${profileId}) e rimuoverlo da ${groups}?`,
+        `Rimuovere ${service} (${profileId}) ed escluderlo da ${groups}?`,
       prompts: {
         profileIdTitle: "ID profilo",
         profileIdBody: "Usa un’etichetta breve come work, personal, alt.",
@@ -3724,8 +3739,8 @@ export const it: TranslationStructure = {
         runtimeCooldownOverrideConfirm: "Passa comunque",
         disconnectGroupCleanupRetryTitle: "Rimuovere dai Pool?",
         disconnectGroupCleanupRetryBody: ({ service, profileId }: { service: string; profileId: string }) =>
-          `${service} (${profileId}) è ancora usato da un Pool di account. Rimuoverlo dai Pool e disconnetterlo?`,
-        disconnectGroupCleanupRetryConfirm: "Rimuovi e disconnetti",
+          `${service} (${profileId}) è ancora usato da un Pool di account. Escluderlo dai Pool ed eliminarlo?`,
+        disconnectGroupCleanupRetryConfirm: "Escludi ed elimina",
       },
       profiles: {
         empty: "Nessun profilo ancora.",
@@ -4299,6 +4314,7 @@ export const it: TranslationStructure = {
 
   settingsDesktop: {
     nativeTitleBarTitle: 'Usa la barra del titolo di Windows',
+    windowControlsLoadFailed: 'Impossibile caricare le impostazioni dei controlli della finestra.',
     nativeTitleBarSubtitle: 'Mostra la cornice e i controlli della finestra standard di Windows.',
     nativeTitleBarChangeFailed: 'Impossibile modificare la barra del titolo. Riprova.',
     nativeTitleBarPersistenceFailed: 'Impossibile caricare o salvare la preferenza della barra del titolo. Modificala di nuovo per riprovare.',
@@ -5195,6 +5211,7 @@ export const it: TranslationStructure = {
             fx: { title: "FX" },
             droid: { title: "Factory Droid" },
             codebuddy: { title: "CodeBuddy" },
+            goose: { title: "goose" },
             grok: {
                 title: "Grok Build"
             },
@@ -5499,6 +5516,8 @@ export const it: TranslationStructure = {
       large: "Grande",
       xlarge: "Molto grande",
       xxlarge: "Molto molto grande",
+      huge: "Enorme",
+      giant: "Gigante",
     },
     itemDensity: "Densità elementi",
     itemDensityDescription: "Scegli quanto grandi devono apparire righe e impostazioni in tutta l'app",
@@ -6810,7 +6829,6 @@ export const it: TranslationStructure = {
             viewLess: "Mostra meno",
           steerNow: "Inserisci ora",
           sendNow: "Invia ora",
-          sendToAgentNow: "Invia ora all’agente",
           sendNowInterrupt: "Invia ora (interrompi)",
           interruptAndRunNow: "Interrompi ed esegui ora",
           continueWaiting: "Continua ad aspettare",
@@ -6847,9 +6865,7 @@ export const it: TranslationStructure = {
         sendConfirm: {
           title: "Inviare ora?",
           interruptTitle: "Inviare ora (interrompere)?",
-          backgroundTitle: "Inviare ora all’agente?",
           body: "Questo fermerà il turno corrente e invierà questo messaggio immediatamente.",
-          backgroundBody: "L’agente riceverà questo messaggio ora. Il lavoro in background continuerà.",
           resumeBody: "Questo riprenderà la sessione e invierà immediatamente il messaggio.",
         },
         discarded: {
@@ -6894,7 +6910,7 @@ export const it: TranslationStructure = {
       viewOnlyMode: "Solo visualizzazione (sessione condivisa)",
       noEditPermission: "Hai accesso in sola lettura a questa sessione.",
       canEdit: "Può modificare",
-      canEditDescription: "Può inviare messaggi.",
+      canEditDescription: "Può inviare messaggi. L’agente li esegue sul tuo computer con il tuo accesso, quindi condividi solo con persone di cui ti fidi.",
       canManage: "Può gestire",
       canManageDescription: "Può gestire la condivisione.",
       manageSharingDenied:
@@ -7389,10 +7405,11 @@ export const it: TranslationStructure = {
         selectionTagsPromptMessage: 'Separa i tag con virgole.',
         selectionTagsPlaceholder: 'tag-uno, tag-due',
         selectionCancelA11yLabel: 'Annulla selezione sessioni',
-        selectionProgress: ({ completed, total }: { completed: number; total: number }) => `${completed} of ${total} complete`,
+        selectionProgress: ({ action, completed, total }: { action: string; completed: number; total: number }) => `${action} · ${completed} di ${total}`,
         selectionCancelRunningA11yLabel: 'Annulla l\'azione sulle sessioni selezionate',
-        selectionResult: ({ succeeded, failed, skipped }: { succeeded: number; failed: number; skipped: number }) => `${succeeded} succeeded, ${failed} failed, ${skipped} skipped`,
-        selectionDismissResultA11yLabel: 'Chiudi il risultato dell\'azione sulle sessioni selezionate',
+        selectionResult: ({ action, succeeded, failed, skipped, cancelled }: { action: string; succeeded: number; failed: number; skipped: number; cancelled: number }) => [action, ...[succeeded > 0 ? `${succeeded} completate` : null, failed > 0 ? `${failed} non riuscite` : null, skipped > 0 ? `${skipped} saltate` : null, cancelled > 0 ? `${cancelled} annullate` : null].filter(Boolean)].join(' · '),
+        selectionStop: 'Interrompi',
+        selectionSelectFailed: 'Seleziona non riuscite',
         selectionConfirm: ({ action, count }: { action: string; count: number }) => `${action} ${count} selected ${count === 1 ? 'session' : 'sessions'}?`,
         selectionConfirmA11yLabel: ({ action }: { action: string }) => `Confirm ${action}`,
         selectionMoveSheetSourceLabel: ({ count }: { count: number }) => `${count} selected ${count === 1 ? 'session' : 'sessions'}`,
@@ -7461,6 +7478,7 @@ export const it: TranslationStructure = {
         browseNoSearchResults: "Nessuna sessione corrisponde ancora a questa ricerca.",
     browseLoadMore: "Carica altre sessioni",
     browseFailedToLoad: "Impossibile caricare le sessioni del provider.",
+    browseRequiresDaemonUpgrade: "Aggiorna Happier su questa macchina per sfogliare le sessioni del provider.",
     browseLinkFailed: "Impossibile collegare la sessione del provider selezionata.",
     deleteCandidateActionsAccessibilityLabel: ({ title }: { title: string }) => `Altre azioni per ${title}`,
     deleteCandidateConfirmTitle: "Eliminare la sessione del provider?",
@@ -7537,8 +7555,10 @@ export const it: TranslationStructure = {
     fxSessionIdCopied: "ID sessione FX copiato negli appunti",
     droidSessionId: "ID sessione Factory Droid",
     codebuddySessionId: "ID sessione CodeBuddy",
+    gooseSessionId: "ID sessione goose",
     droidSessionIdCopied: "ID sessione Factory Droid copiato negli appunti",
     codebuddySessionIdCopied: "ID sessione CodeBuddy copiato negli appunti",
+    gooseSessionIdCopied: "ID sessione goose copiato negli appunti",
     customAcpSessionId: "ID sessione ACP personalizzata",
     grokSessionId: "ID sessione Grok",
     grokSessionIdCopied: "ID sessione Grok copiato negli appunti",
@@ -7612,6 +7632,7 @@ export const it: TranslationStructure = {
     pendingRequests: "Richieste in sospeso",
     activity: "Attività",
     thinking: "Pensando",
+    thinkingGroupCount: ({ count }: { count: number }) => `Pensiero ×${count}`,
     thinkingSince: "Pensando da",
     thinkingLevel: "Livello di pensiero",
     peerReportFrom: ({ name }: { name: string }) => `Report di ${name}`,
@@ -7770,8 +7791,20 @@ export const it: TranslationStructure = {
     },
     permissionMode: {
       title: "MODALITÀ PERMESSI",
+      approvalPresets: {
+        manualApproval: {
+          label: "Chiedi approvazione",
+          description: "L’agente chiede prima di usare gli strumenti che richiedono approvazione. Le sue regole restano valide.",
+        },
+        smartApproval: {
+          label: "Approvazione intelligente",
+          description: "L’agente valuta quali usi degli strumenti richiedono approvazione. Le sue regole restano valide.",
+        },
+      },
       effectiveLabel: ({ label }: { label: string }) => `Effettivo: ${label}`,
       nativeModeOverrides: ({ mode }: { mode: string }) => `La modalità agente ${mode} ha priorità su questa impostazione dei permessi. Cancella la selezione di Modalità per usare i permessi.`,
+      planModeGuidance: "Usa il controllo separato «Modalità» per passare a Plan quando il provider lo offre.",
+      agentDefaultPermissions: ({ agent }: { agent: string }) => `La modalità predefinita usa le impostazioni di approvazione di ${agent}.`,
       default: "Predefinito",
       readOnly: "Sola lettura",
       acceptEdits: "Accetta modifiche",
@@ -7803,6 +7836,7 @@ export const it: TranslationStructure = {
       fx: "FX",
       droid: "Factory Droid",
       codebuddy: "CodeBuddy",
+      goose: "goose",
       customAcp: "ACP personalizzato",
       pi: "Pi",
       copilot: "Copilot",
@@ -7969,6 +8003,9 @@ export const it: TranslationStructure = {
         more: ({ count }: { count: number }) => `+${count} altri`,
         elapsedSeconds: ({ seconds }: { seconds: string }) => `${seconds}s`,
         unknownToolTitle: "Strumento",
+        autoApproved: "approvato automaticamente",
+        autoReviewAsked: "la revisione automatica ti ha chiesto",
+        autoReviewAskedNoRule: "chiesto: nessuna regola di revisione automatica corrisponde",
       },
       taskOutputView: {
         waitingForTask: "In attesa che l’attività in background termini.",
@@ -8066,6 +8103,7 @@ export const it: TranslationStructure = {
       more: ({ count }: { count: number }) => `+${count} in più`,
     },
     taskLikeSummary: {
+        submitted: 'Inviato',
       createTaskWithSubject: ({ subject }: { subject: string }) => `Crea subagente: ${subject}`,
       createTask: "Crea subagente",
       listTasks: "Elenca subagenti",
@@ -8116,6 +8154,7 @@ export const it: TranslationStructure = {
         question: "Claude mostra una finestra di dialogo. Apri il terminale per esaminarla e scegliere come continuare.",
         openTerminal: "Apri terminale",
         description: "Esamina e rispondi alla finestra di dialogo nel terminale di Claude.",
+        closedInTerminal: "Chiuso nel terminale di Claude",
       },
       multipleQuestions: ({ count }: { count: number }) =>
         `${count} ${plural({ count, singular: "domanda", plural: "domande" })}`,
@@ -10735,6 +10774,12 @@ settingsSession: {
     crashReportsEnabled: "Le segnalazioni di crash sono condivise",
     dangerZone: "Zona pericolosa",
     logout: "Esci",
+    signOutEverywhere: "Esci ovunque",
+    signOutEverywhereSubtitle: "Disconnette tutti gli altri dispositivi e computer. Questo dispositivo resta connesso.",
+    signOutEverywhereBody: "Tutti gli altri telefoni, browser e computer vengono disconnessi e dovranno accedere di nuovo, compresa la CLI di Happier su questo computer. Questo dispositivo resta connesso.\n\nSe il tuo account ha una chiave segreta, salvala prima: i dispositivi disconnessi la dimenticano. Chi ha la chiave può ancora accedere.",
+    signOutEverywhereDone: "Disconnesso ovunque tranne qui",
+    signOutEverywhereDoneBody: "Solo questo dispositivo è ancora connesso.",
+    signOutEverywhereFailed: "Non siamo riusciti a confermare che gli altri dispositivi siano stati disconnessi. Controlla la connessione e riprova.",
     logoutSubtitle: "Disconnetti e cancella i dati locali",
     logoutConfirm:
       "Sei sicuro di voler uscire? Assicurati di aver fatto il backup della tua chiave segreta!",
@@ -10761,12 +10806,6 @@ settingsSession: {
     needsRestartMessage:
       "L'app deve riavviarsi per applicare la nuova impostazione della lingua.",
     restartNow: "Riavvia ora",
-  },
-
-  connectButton: {
-    authenticate: "Autentica terminale",
-    authenticateWithUrlPaste: "Autentica terminale incollando URL",
-    pasteAuthUrl: "Incolla l'URL di autenticazione dal terminale",
   },
 
   updates: {
@@ -10874,7 +10913,7 @@ settingsSession: {
       checking: "Controllo…",
       failedGeneric: "L’aggiornamento non è stato completato. Riprova.",
       remoteUnsupported: "Questa macchina non può aggiornare la riga di comando da remoto. Aggiornala direttamente sulla macchina.",
-      archiveExpandedByteLimit: "Il runtime scaricato supera il limite di dimensione per l’estrazione. Aggiorna Happier prima di riprovare.",
+      archiveExpandedByteLimit: "Il runtime scaricato supera il limite di dimensione per l’estrazione.",
       updateNotVerified: "L’aggiornamento è stato eseguito, ma la versione non è cambiata.",
       rolledBackLocal: "L’aggiornamento non è partito, quindi questo computer è tornato alla versione precedente.",
       smokeFailed: "La nuova versione non ha funzionato su questo computer, quindi non è cambiato nulla.",
@@ -11137,6 +11176,7 @@ settingsSession: {
   },
 
     navigation: {
+        sessionDocumentTitle: ({ name }: { name: string }) => `Happier - ${name}`,
       // Navigation titles and screen headers
       connectTerminal: "Connetti terminale",
       linkNewDevice: "Collega nuovo dispositivo",
@@ -11619,10 +11659,14 @@ settingsSession: {
       renameFailed: "Impossibile rinominare la macchina",
       actions: {
         removeMachine: "Rimuovi macchina",
-        removeMachineSubtitle:
-          "Revoca questa macchina e la rimuove dal tuo account.",
-        removeMachineConfirmBody:
-          "Questo revocherà l’accesso da questa macchina (incluse chiavi di accesso e assegnazioni automazioni). Puoi riconnetterla più tardi accedendo di nuovo dalla CLI.",
+        removeMachineSubtitle: "Disconnette questo computer e lo rimuove dal tuo account.",
+        removeMachineConfirmBody: "Il computer verrà disconnesso dal tuo account e le sue chiavi di accesso e assegnazioni di automazioni verranno eliminate. Conserva ciò che ha già scaricato. Per usarlo di nuovo, accedi dalla CLI.",
+        removeMachineSubtitleStaysSignedIn: "Rimuove questa macchina dal tuo elenco. Resta connessa.",
+        removeMachineConfirmBodyStaysSignedIn: "Il computer verrà rimosso dal tuo elenco, insieme alle sue chiavi di accesso e assegnazioni di automazioni. Non verrà disconnesso e può ricomparire qui. Per disconnetterlo, esegui prima \"happier auth logout\" su quel computer.",
+        removeMachineStillSignedIn: "Ancora connesso",
+        removeMachineReplacedBody: "Questo computer è nel tuo elenco anche come la macchina che ha sostituito questa. Per disconnetterlo, rimuovi anche quella macchina.",
+        removeMachineMaybeSignedIn: "Questo computer potrebbe essere ancora connesso",
+        removeMachineUnknownBody: "È stato rimosso dal tuo elenco, ma non possiamo sapere quali accessi usa. Per sicurezza, esci ovunque: tutti gli altri telefoni, browser e computer dovranno accedere di nuovo, e questo dispositivo resta connesso.\n\nSe il tuo account ha una chiave segreta, salvala prima.",
         removeMachineAlreadyRemoved:
           "Questa macchina è già stata rimossa dal tuo account.",
       },
@@ -11739,6 +11783,7 @@ settingsSession: {
         connectedServiceRuntimeAuthRecoveryStopped: "Ripristino del provider interrotto; nessun nuovo tentativo automatico",
         eventActionOpenLink: "Apri link",
         eventActionVerifyAccount: "Verifica account",
+        eventActionContinueWithHistory: "Continua con la cronologia",
     runtimeConfigOutcomeAppliesBeforeNextMessage: "Verrà applicato prima del tuo prossimo messaggio",
     runtimeConfigOutcomeQueuedUntilReady: "In coda finché non è pronto",
     runtimeConfigOutcomeAlreadySet: "Già impostato",
@@ -11842,6 +11887,13 @@ settingsSession: {
       codeCopied: "Codice copiato",
       copyFailed: "Copia non riuscita",
       mermaidRenderFailed: "Impossibile renderizzare il diagramma mermaid",
+      mermaidViewer: {
+          title: "Diagramma Mermaid",
+          open: "Espandi diagramma",
+          fit: "Adatta il diagramma allo schermo",
+          zoomIn: "Ingrandisci",
+          zoomOut: "Riduci",
+      },
       table: {
           open: "Apri tabella",
           copyCsv: "Copia come CSV",

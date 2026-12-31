@@ -3,6 +3,7 @@ import { getDefaultClaudeCodePath } from '../sdk/utils';
 import { prepareClaudeSubprocessEnv } from '../spawn/buildClaudeSubprocessEnv';
 import { probeClaudeInstalledRuntimeCapabilities, resolveClaudeHelpProbeTimeoutMs } from '../sessionControls/probeClaudeInstalledRuntimeCapabilities';
 import { randomUUID } from 'node:crypto';
+import { rm } from 'node:fs/promises';
 
 import type { AgentBackend, AgentMessage, AgentMessageHandler, SessionId, StartSessionResult } from '@/agent/core/AgentBackend';
 import { PushableAsyncIterable } from '@/utils/PushableAsyncIterable';
@@ -23,7 +24,7 @@ import {
   createClaudeProviderActivityLedger,
   normalizeClaudeProviderTaskEvent,
 } from '@/backends/claude/providerActivity/createClaudeProviderActivityLedger';
-import { hasClaudeQueuedUserTurns, readClaudeResultUserMessageUuids } from '@/backends/claude/remote/resultTurnBoundary';
+import { hasClaudeQueuedUserTurns, isClaudeTaskNotificationResult, readClaudeResultUserMessageUuids, readClaudeSdkResultFailureCode } from '@/backends/claude/remote/resultTurnBoundary';
 
 /**
  * One prompt this backend sent, settled by Claude's own result attribution.
@@ -378,6 +379,10 @@ export class ClaudeSdkAgentBackend implements AgentBackend {
       await this.stderrAppender?.close();
     } catch {}
     this.stderrAppender = null;
+    if (this.opts.settingsPath) {
+      // These launch settings can hold a key. Each start writes them again.
+      await rm(this.opts.settingsPath.replace(/\.json$/, '.overlay.json'), { force: true }).catch(() => {});
+    }
     this.query = null;
     this.emit({ type: 'status', status: 'stopped' });
   }
@@ -652,9 +657,9 @@ export class ClaudeSdkAgentBackend implements AgentBackend {
       const pending = this.pendingTurn;
       const answeredUuids = readClaudeResultUserMessageUuids(result);
       const namesPending = pending !== null && answeredUuids.includes(pending.uuid);
-      const answersPending = pending !== null && !pending.answered && (namesPending || answeredUuids.length === 0);
+      const answersPending = pending !== null && !pending.answered && (namesPending || (answeredUuids.length === 0 && !isClaudeTaskNotificationResult(result)));
 
-      if (result.subtype === 'success') {
+      if (result.subtype === 'success' && !readClaudeSdkResultFailureCode(result)) {
         if (answersPending) pending.answered = true;
         this.settlePendingTurnIfAnswerComplete();
         this.emitIdleIfProviderBackgroundWorkComplete();

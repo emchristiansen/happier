@@ -128,7 +128,7 @@ describe('resolveOpenCodeSseReadIdleTimeoutMs', () => {
     expect(clientModule.resolveOpenCodeSseReadIdleTimeoutMs).toBeTypeOf('function');
     expect(clientModule.resolveOpenCodeSseReadIdleTimeoutMs?.({
       HAPPIER_OPENCODE_SSE_READ_IDLE_TIMEOUT_MS: '1',
-    })).toBe(5_000);
+    })).toBe(60_000);
     expect(clientModule.resolveOpenCodeSseReadIdleTimeoutMs?.({
       HAPPIER_OPENCODE_SSE_READ_IDLE_TIMEOUT_MS: '999999',
     })).toBe(120_000);
@@ -170,11 +170,11 @@ describe('createOpenCodeServerRuntimeClient read idle configuration', () => {
       await client.subscribeGlobalEvents({ signal: new AbortController().signal, onEvent: vi.fn() });
       await vi.advanceTimersByTimeAsync(0);
       expect(streams).toHaveLength(1);
-      await vi.advanceTimersByTimeAsync(4_999);
+      await vi.advanceTimersByTimeAsync(59_999);
       expect(signals[0]?.aborted).toBe(false);
       await vi.advanceTimersByTimeAsync(1);
       expect(signals[0]?.aborted).toBe(true);
-      expect(signals[0]?.reason).toMatchObject({ code: 'OPENCODE_SSE_READ_IDLE_TIMEOUT', timeoutMs: 5_000 });
+      expect(signals[0]?.reason).toMatchObject({ code: 'OPENCODE_SSE_READ_IDLE_TIMEOUT', timeoutMs: 60_000 });
     } finally {
       for (const stream of streams) stream.close();
       await client.dispose();

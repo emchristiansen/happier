@@ -299,6 +299,7 @@ const zhHansAcpCatalogSettingsExtension = {
     acpCatalogCapabilities: '能力',
     acpCatalogTransportProfile: '传输配置',
     acpCatalogSupportsLoadSession: '支持恢复会话',
+    acpCatalogSupportsInFlightSteer: '支持在回合进行中接收消息',
     acpCatalogSupportsModes: '支持模式',
     acpCatalogSupportsModels: '支持模型',
     acpCatalogSupportsConfigOptions: '支持配置选项',
@@ -836,6 +837,8 @@ export const zhHans: TranslationStructure = {
         codeNotFound: '暂时找不到这个代码。如果你刚完成购买，请过一分钟再试。',
         codeConflict: '此账户已有另一个支持者代码。',
         thanksTitle: '谢谢你。',
+        thanksAgainTitle: '再次感谢。',
+        thanksNumberPending: '商店确认购买后，你的编号会显示在通行证上。',
         thanksNumberLine: ({ number }: { number: string }) => `支持者编号 ${number}`,
         thanksBody: ({ number }: { number: string }) => `你是第 ${number} 号支持者。礼包永久属于你。`,
         contributorHeadline: 'Happier 贡献者',
@@ -1513,6 +1516,11 @@ export const zhHans: TranslationStructure = {
     moreActions: "更多操作",
     moreActionsHint: "打开包含更多操作的菜单",
     cancel: "取消",
+    primaryModifierBypassWarning: {
+        title: '警告',
+        body: ({ modifier }: { modifier: string }) => `按住 ${modifier} 并点击此控件将绕过确认。你只需在此设备上确认一次。它适用于停止会话、移除消息和立即发送消息。`,
+        acknowledge: '知道了',
+    },
     close: "关闭",
     minimizeWindow: "最小化窗口",
     maximizeWindow: "最大化窗口",
@@ -1635,6 +1643,10 @@ export const zhHans: TranslationStructure = {
     working: "正在工作...",
     workingRetained: "工作中，等待更新…",
     keptInAttention: "已保留在需要注意",
+    lastTurnFailed: '上一轮失败',
+    lastTurnFailedBecause: ({ reason }: { reason: string }) => `上一轮失败：${reason}`,
+    failureSignInRequired: '需要登录',
+    failureUsageLimit: '已达用量上限',
     archiving: "正在归档…",
     backgroundActive: ({ count }: { count: number }) => `后台运行 ${count} 项`,
     activityUnknown: "活动状态不可用",
@@ -2346,6 +2358,7 @@ export const zhHans: TranslationStructure = {
     systemTaskCurrentStepLabel: "当前步骤",
     systemTaskLatestUpdateLabel: "最新进展",
     systemTaskBridgeUnavailable: "此构建中暂时无法使用系统任务。",
+    desktopSetupHelperMissing: "Happier 桌面版找不到随应用安装的设置工具（hsetup）。请打开已安装的应用。如果仍然报错，请重新运行官方安装程序。",
     systemTaskStartFailed: "无法启动系统任务。",
     appearance: "外观",
     appearanceSubtitle: "自定义应用外观",
@@ -2745,8 +2758,8 @@ export const zhHans: TranslationStructure = {
         subtitle: ({ settings, resolved }: { settings: string; resolved: string }) => `settings.json：${settings} • 解析：${resolved}`,
       },
       accountMismatch: {
-        title: "账号不匹配（UI vs 守护进程）",
-        subtitle: ({ ui, machine }: { ui: string; machine: string }) => `UI：${ui} • 守护进程：${machine}`,
+        title: "应用和 CLI 登录了不同的账号",
+        subtitle: ({ ui, machine }: { ui: string; machine: string }) => `应用: ${ui} • CLI: ${machine}`,
         steps: {
           signInSameAccount: "确保 UI 与 CLI 在同一服务器上登录同一账号。",
           cliReauth: "在 CLI 中退出并在正确服务器上重新登录。",
@@ -2799,6 +2812,7 @@ export const zhHans: TranslationStructure = {
       toggleSubtitleDefaultOn: "显示此服务账号的配额和重置时间。",
       noticeTitle: "关于账号状态",
       noticeBody: "从 Google 的账号服务读取用量。Google 并未正式支持第三方访问这些服务；是否启用由你自行决定。",
+      devinNoticeBody: "将 Devin CLI 登录凭据发送到 Devin 账户服务，以读取用量限额。",
       learnMore: "了解更多",
     },
     importAccounts: {
@@ -3244,9 +3258,9 @@ export const zhHans: TranslationStructure = {
       openGithubTokenTemplateTitle: "创建 GitHub 令牌",
       openGithubTokenTemplateSubtitle: "打开 GitHub，并预填 Happier 需要的权限",
       disconnectConfirmBody: ({ service, profileId }: { service: string; profileId: string }) =>
-        `断开 ${service}（${profileId}）？`,
+        `移除 ${service}（${profileId}）？`,
       disconnectGroupCleanupConfirmBody: ({ service, profileId, groups }: { service: string; profileId: string; groups: string }) =>
-        `断开 ${service}（${profileId}）并从 ${groups} 中移除？`,
+        `移除 ${service}（${profileId}）并将其从 ${groups} 中取出？`,
       prompts: {
         profileIdTitle: "配置 ID",
         profileIdBody: "使用 work、personal、alt 之类的短标签。",
@@ -3294,8 +3308,8 @@ export const zhHans: TranslationStructure = {
         runtimeCooldownOverrideConfirm: "仍然切换",
         disconnectGroupCleanupRetryTitle: "从池中移除？",
         disconnectGroupCleanupRetryBody: ({ service, profileId }: { service: string; profileId: string }) =>
-          `${service}（${profileId}）仍被账号池使用。要从池中移除并断开连接吗？`,
-        disconnectGroupCleanupRetryConfirm: "移除并断开",
+          `${service}（${profileId}）仍被账号池使用。要从池中取出并移除吗？`,
+        disconnectGroupCleanupRetryConfirm: "取出并移除",
       },
       profiles: {
         empty: "暂无配置。",
@@ -3848,6 +3862,7 @@ export const zhHans: TranslationStructure = {
 
   settingsDesktop: {
     nativeTitleBarTitle: '使用 Windows 标题栏',
+    windowControlsLoadFailed: '无法加载窗口控件设置。',
     nativeTitleBarSubtitle: '显示 Windows 标准窗口边框和控制按钮。',
     nativeTitleBarChangeFailed: '无法更改标题栏。请重试。',
     nativeTitleBarPersistenceFailed: '无法加载或保存标题栏偏好设置。请再次更改此设置以重试。',
@@ -4733,6 +4748,7 @@ export const zhHans: TranslationStructure = {
             fx: { title: "FX" },
             droid: { title: "Factory Droid" },
             codebuddy: { title: "CodeBuddy" },
+            goose: { title: "goose" },
             grok: {
                 title: "Grok Build"
             },
@@ -5019,6 +5035,8 @@ export const zhHans: TranslationStructure = {
       large: "大",
       xlarge: "特大",
       xxlarge: "超特大",
+      huge: "巨大",
+      giant: "最大",
     },
     itemDensity: "项目密度",
     itemDensityDescription: "选择应用内列表行和设置项的显示大小",
@@ -6273,7 +6291,6 @@ export const zhHans: TranslationStructure = {
             viewLess: "收起",
           steerNow: "立即插入",
           sendNow: "立即发送",
-          sendToAgentNow: "立即发送给智能体",
           sendNowInterrupt: "立即发送（中断）",
           interruptAndRunNow: "中断并立即运行",
           continueWaiting: "继续等待",
@@ -6310,9 +6327,7 @@ export const zhHans: TranslationStructure = {
         sendConfirm: {
           title: "立即发送？",
           interruptTitle: "立即发送（中断）？",
-          backgroundTitle: "立即发送给智能体？",
           body: "这会停止当前轮次并立即发送此消息。",
-          backgroundBody: "智能体将立即收到此消息。后台工作将继续。",
           resumeBody: "这将恢复会话并立即发送此消息。",
         },
         discarded: {
@@ -6355,7 +6370,7 @@ export const zhHans: TranslationStructure = {
       viewOnlyMode: "仅查看（共享会话）",
       noEditPermission: "您对此会话只有只读访问权限。",
       canEdit: "可编辑",
-      canEditDescription: "可发送消息。",
+      canEditDescription: "可发送消息。代理会在你的电脑上以你的访问权限执行这些消息，因此请只与你信任的人共享。",
       canManage: "可管理",
       canManageDescription: "可管理共享设置。",
       manageSharingDenied: "您没有权限管理此会话的共享设置。",
@@ -6837,10 +6852,11 @@ export const zhHans: TranslationStructure = {
         selectionTagsPromptMessage: '用逗号分隔标签。',
         selectionTagsPlaceholder: '标签一, 标签二',
         selectionCancelA11yLabel: '取消会话选择',
-        selectionProgress: ({ completed, total }: { completed: number; total: number }) => `${completed} of ${total} complete`,
+        selectionProgress: ({ action, completed, total }: { action: string; completed: number; total: number }) => `${action} · ${completed}/${total}`,
         selectionCancelRunningA11yLabel: '取消所选会话操作',
-        selectionResult: ({ succeeded, failed, skipped }: { succeeded: number; failed: number; skipped: number }) => `${succeeded} succeeded, ${failed} failed, ${skipped} skipped`,
-        selectionDismissResultA11yLabel: '关闭所选会话操作结果',
+        selectionResult: ({ action, succeeded, failed, skipped, cancelled }: { action: string; succeeded: number; failed: number; skipped: number; cancelled: number }) => [action, ...[succeeded > 0 ? `完成 ${succeeded}` : null, failed > 0 ? `失败 ${failed}` : null, skipped > 0 ? `跳过 ${skipped}` : null, cancelled > 0 ? `已取消 ${cancelled}` : null].filter(Boolean)].join(' · '),
+        selectionStop: '停止',
+        selectionSelectFailed: '选择失败项',
         selectionConfirm: ({ action, count }: { action: string; count: number }) => `${action} ${count} selected ${count === 1 ? 'session' : 'sessions'}?`,
         selectionConfirmA11yLabel: ({ action }: { action: string }) => `Confirm ${action}`,
         selectionMoveSheetSourceLabel: ({ count }: { count: number }) => `${count} selected ${count === 1 ? 'session' : 'sessions'}`,
@@ -6909,6 +6925,7 @@ export const zhHans: TranslationStructure = {
         browseNoSearchResults: "当前没有会话匹配此搜索。",
     browseLoadMore: "加载更多会话",
     browseFailedToLoad: "加载提供方会话失败。",
+    browseRequiresDaemonUpgrade: "请更新此设备上的 Happier 以浏览提供方会话。",
     browseLinkFailed: "关联所选提供方会话失败。",
     deleteCandidateActionsAccessibilityLabel: ({ title }: { title: string }) => `${title} 的更多操作`,
     deleteCandidateConfirmTitle: "删除提供方会话？",
@@ -6984,8 +7001,10 @@ export const zhHans: TranslationStructure = {
     fxSessionIdCopied: "FX 会话 ID 已复制到剪贴板",
     droidSessionId: "Factory Droid 会话 ID",
     codebuddySessionId: "CodeBuddy 会话 ID",
+    gooseSessionId: "goose 会话 ID",
     droidSessionIdCopied: "Factory Droid 会话 ID 已复制到剪贴板",
     codebuddySessionIdCopied: "CodeBuddy 会话 ID 已复制到剪贴板",
+    gooseSessionIdCopied: "goose 会话 ID 已复制到剪贴板",
     customAcpSessionId: "自定义 ACP 会话 ID",
     grokSessionId: "Grok 会话 ID",
     grokSessionIdCopied: "Grok 会话 ID 已复制到剪贴板",
@@ -7059,6 +7078,7 @@ export const zhHans: TranslationStructure = {
     pendingRequests: "待处理请求",
     activity: "活动",
     thinking: "思考中",
+    thinkingGroupCount: ({ count }: { count: number }) => `思考 ×${count}`,
     thinkingSince: "思考开始时间",
     thinkingLevel: "思考级别",
     peerReportFrom: ({ name }: { name: string }) => `来自${name}的报告`,
@@ -7214,8 +7234,20 @@ export const zhHans: TranslationStructure = {
     },
     permissionMode: {
       title: "权限模式",
+      approvalPresets: {
+        manualApproval: {
+          label: "请求批准",
+          description: "需要批准时，代理会在调用工具前询问。代理自身的工具规则仍然适用。",
+        },
+        smartApproval: {
+          label: "智能批准",
+          description: "代理会判断哪些工具调用需要批准。代理自身的工具规则仍然适用。",
+        },
+      },
       effectiveLabel: ({ label }: { label: string }) => `生效：${label}`,
       nativeModeOverrides: ({ mode }: { mode: string }) => `智能体模式 ${mode} 优先于此权限设置。清除模式覆盖后即可使用权限设置。`,
+      planModeGuidance: "如果提供商支持规划模式，请使用单独的“模式”控件切换。",
+      agentDefaultPermissions: ({ agent }: { agent: string }) => `默认模式使用 ${agent} 的审批设置。`,
       default: "默认",
       readOnly: "只读",
       acceptEdits: "接受编辑",
@@ -7247,6 +7279,7 @@ export const zhHans: TranslationStructure = {
       fx: "FX",
       droid: "Factory Droid",
       codebuddy: "CodeBuddy",
+      goose: "goose",
       customAcp: "Custom ACP",
       pi: "Pi",
       copilot: "Copilot",
@@ -7412,6 +7445,9 @@ export const zhHans: TranslationStructure = {
       more: ({ count }: { count: number }) => `+${count} 更多`,
       elapsedSeconds: ({ seconds }: { seconds: string }) => `${seconds}s`,
       unknownToolTitle: "工具",
+      autoApproved: "已自动批准",
+      autoReviewAsked: "自动审查请求确认",
+      autoReviewAskedNoRule: "请求确认：没有匹配的自动审查规则",
     },
     taskOutputView: {
       waitingForTask: "正在等待后台任务完成。",
@@ -7509,6 +7545,7 @@ export const zhHans: TranslationStructure = {
       more: ({ count }: { count: number }) => `+${count} 更多`,
     },
     taskLikeSummary: {
+        submitted: '已提交',
       createTaskWithSubject: ({ subject }: { subject: string }) => `创建子代理：${subject}`,
       createTask: "创建子代理",
       listTasks: "列出子代理",
@@ -7625,6 +7662,7 @@ export const zhHans: TranslationStructure = {
         question: "Claude 正在显示对话框。请打开终端查看并选择如何继续。",
         openTerminal: "打开终端",
         description: "在 Claude 终端中查看并回答该对话框。",
+        closedInTerminal: "已在 Claude 终端中关闭",
       },
       multipleQuestions: ({ count }: { count: number }) => `${count} 个问题`,
       other: "其他",
@@ -10048,6 +10086,12 @@ settingsSession: {
     crashReportsEnabled: "分享崩溃报告",
     dangerZone: "危险区域",
     logout: "登出",
+    signOutEverywhere: "在所有地方登出",
+    signOutEverywhereSubtitle: "登出所有其他设备和电脑。此设备保持登录。",
+    signOutEverywhereBody: "所有其他手机、浏览器和电脑都会被登出，需要重新登录，包括这台电脑上的 Happier CLI。此设备保持登录。\n\n如果你的账号有密钥，请先保存：被登出的设备会清除它。持有密钥的人仍然可以登录。",
+    signOutEverywhereDone: "已在其他所有地方登出",
+    signOutEverywhereDoneBody: "现在只有此设备仍处于登录状态。",
+    signOutEverywhereFailed: "无法确认其他设备是否已登出。请检查网络连接后重试。",
     logoutSubtitle: "登出并清除本地数据",
     logoutConfirm: "您确定要登出吗？请确保您已备份密钥！",
     encryptionUpdateFailed: "更新加密设置失败",
@@ -10071,12 +10115,6 @@ settingsSession: {
     needsRestart: "语言已更改",
     needsRestartMessage: "应用需要重启以应用新的语言设置。",
     restartNow: "立即重启",
-  },
-
-  connectButton: {
-    authenticate: "认证终端",
-    authenticateWithUrlPaste: "通过 URL 粘贴认证终端",
-    pasteAuthUrl: "粘贴来自您终端的认证 URL",
   },
 
   updates: {
@@ -10184,7 +10222,7 @@ settingsSession: {
       checking: "正在检查…",
       failedGeneric: "更新未完成，请重试。",
       remoteUnsupported: "这台机器无法远程更新其命令行工具。请在该机器上直接更新。",
-      archiveExpandedByteLimit: "下载的运行时超过了解压大小限制。请更新 Happier 后重试。",
+      archiveExpandedByteLimit: "下载的运行时超过了解压大小限制。",
       updateNotVerified: "更新已运行，但版本没有变化。",
       rolledBackLocal: "更新未能启动，因此这台电脑已恢复到之前的版本。",
       smokeFailed: "新版本无法在这台电脑上运行，因此没有任何更改。",
@@ -10443,6 +10481,7 @@ settingsSession: {
   },
 
   navigation: {
+      sessionDocumentTitle: ({ name }: { name: string }) => `Happier - ${name}`,
     // Navigation titles and screen headers
     connectTerminal: "连接终端",
     linkNewDevice: "链接新设备",
@@ -10917,10 +10956,14 @@ settingsSession: {
       renameFailed: "设备重命名失败",
       actions: {
         removeMachine: "移除设备",
-        removeMachineSubtitle:
-          "撤销此设备并将其从你的账号中移除。",
-        removeMachineConfirmBody:
-          "这将撤销此设备的访问权限（包括访问密钥与自动化分配）。你以后可以通过在 CLI 再次登录来重新连接。",
+        removeMachineSubtitle: "登出这台电脑，并将其从你的账号中移除。",
+        removeMachineConfirmBody: "这会让这台电脑登出你的账号，并删除它的访问密钥与自动化分配。它已下载的内容会保留。若要再次使用，请在 CLI 重新登录。",
+        removeMachineSubtitleStaysSignedIn: "将此设备从列表中移除。它仍保持登录。",
+        removeMachineConfirmBodyStaysSignedIn: "这会将这台电脑从列表中移除，并删除它的访问密钥与自动化分配。它不会被登出，并且可能再次出现在这里。若要登出，请先在那台电脑上运行 \"happier auth logout\"。",
+        removeMachineStillSignedIn: "仍处于登录状态",
+        removeMachineReplacedBody: "这台电脑还以替换了此设备的那台设备出现在你的列表中。若要登出它，请把那台设备也移除。",
+        removeMachineMaybeSignedIn: "这台电脑可能仍处于登录状态",
+        removeMachineUnknownBody: "它已从列表中移除，但我们无法确定它使用哪些登录。为确保安全，请在所有地方登出：所有其他手机、浏览器和电脑都需要重新登录，此设备保持登录。\n\n如果你的账号有密钥，请先保存。",
         removeMachineAlreadyRemoved:
           "此设备已从你的账号中移除。",
       },
@@ -11030,6 +11073,7 @@ settingsSession: {
         connectedServiceRuntimeAuthRecoveryStopped: "提供商恢复已停止；不会自动重试",
         eventActionOpenLink: "打开链接",
         eventActionVerifyAccount: "验证帐号",
+        eventActionContinueWithHistory: "带着历史记录继续",
     runtimeConfigOutcomeAppliesBeforeNextMessage: "将在你下一条消息前生效",
     runtimeConfigOutcomeQueuedUntilReady: "已排队，等待就绪",
     runtimeConfigOutcomeAlreadySet: "已设置",
@@ -11131,6 +11175,13 @@ settingsSession: {
     codeCopied: "代码已复制",
     copyFailed: "复制失败",
     mermaidRenderFailed: "渲染 mermaid 图表失败",
+    mermaidViewer: {
+        title: "Mermaid 图表",
+        open: "展开图表",
+        fit: "将图表适配到屏幕",
+        zoomIn: "放大",
+        zoomOut: "缩小",
+    },
     table: {
         open: "打开表格",
         copyCsv: "复制为 CSV",
@@ -11526,6 +11577,7 @@ settingsSession: {
       fxSubtitleExperimental: "FX 命令行（实验）",
       droidSubtitleExperimental: "Factory Droid 命令行（实验）",
       codebuddySubtitleExperimental: "CodeBuddy Code 命令行（实验）",
+      gooseSubtitleExperimental: "goose 命令行（实验）",
       customAcpSubtitleExperimental: "自定义 ACP 命令行（实验）",
       grokSubtitleExperimental: "Grok Build 命令行（实验）",
       piSubtitleExperimental: "Pi 命令行（实验）",

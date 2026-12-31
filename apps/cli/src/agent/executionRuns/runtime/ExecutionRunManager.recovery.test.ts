@@ -6,12 +6,7 @@ import type { ConnectedServiceRuntimeFailureClassification } from '@/daemon/conn
 import type { ExecutionRunConnectedServiceRegistrationV1 } from '@/daemon/connectedServices/runsBridge/contract';
 import { ExecutionRunManager } from './ExecutionRunManager';
 
-const { notifyFailure } = vi.hoisted(() => ({ notifyFailure: vi.fn() }));
-// Local daemon HTTP transport is a genuine system boundary; reporter/outbox/policy stay real.
-vi.mock('@/daemon/controlClient', async (importOriginal) => ({
-  ...await importOriginal<typeof import('@/daemon/controlClient')>(),
-  notifyDaemonConnectedServiceRuntimeAuthFailure: notifyFailure,
-}));
+import * as daemonControl from '@/daemon/controlClient';
 
 const capacity: ConnectedServiceRuntimeFailureClassification = {
   kind: 'capacity', serviceId: 'openai-codex', profileId: null, groupId: null,
@@ -263,7 +258,7 @@ describe('execution-run recovery through the run controller', () => {
 
   it('reports usage limits under the child registration and waits for the shared pool-exhaustion disposition', async () => {
     vi.useFakeTimers();
-    notifyFailure.mockReset();
+    const notifyFailure = vi.spyOn(daemonControl, 'notifyDaemonConnectedServiceRuntimeAuthFailure');
     const retryAtMs = Date.now() + 120_000;
     notifyFailure.mockResolvedValue({ ok: true, resumePromptMode: 'standard', result: {
       status: 'switch_attempted', result: { status: 'no_eligible_member', groupExhausted: true, retryAtMs },

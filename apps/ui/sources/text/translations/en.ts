@@ -361,6 +361,7 @@ const acpCatalogTranslationExtension = {
     acpCatalogCapabilities: 'Capabilities',
     acpCatalogTransportProfile: 'Transport profile',
     acpCatalogSupportsLoadSession: 'Supports session resume',
+    acpCatalogSupportsInFlightSteer: 'Supports messages during a turn',
     acpCatalogSupportsModes: 'Supports modes',
     acpCatalogSupportsModels: 'Supports models',
     acpCatalogSupportsConfigOptions: 'Supports config options',
@@ -691,6 +692,8 @@ export const en = {
         codeNotFound: 'We couldn’t find that code yet. If you just finished checkout, try again in a minute.',
         codeConflict: 'This account already has a different supporter code.',
         thanksTitle: 'Thank you.',
+        thanksAgainTitle: 'Thank you, again.',
+        thanksNumberPending: 'Your number appears on your pass as soon as the store confirms your purchase.',
         thanksNumberLine: ({ number }: { number: string }) => `Supporter No. ${number}`,
         thanksBody: ({ number }: { number: string }) => `You’re supporter No. ${number}. The pack is yours to keep.`,
         contributorHeadline: 'Happier Contributor',
@@ -1370,6 +1373,11 @@ export const en = {
 	        moreActions: 'More actions',
 	        moreActionsHint: 'Opens a menu with more actions',
 	        cancel: 'Cancel',
+	        primaryModifierBypassWarning: {
+	            title: 'Warning',
+	            body: ({ modifier }: { modifier: string }) => `Holding ${modifier} while clicking this control will bypass confirmation. You only need to acknowledge this once on this device. It applies to stopping sessions, removing messages, and sending messages now.`,
+	            acknowledge: 'Acknowledge',
+	        },
 	        close: 'Close',
 	        minimizeWindow: "Minimize window",
 	        maximizeWindow: "Maximize window",
@@ -1493,6 +1501,10 @@ export const en = {
         working: 'working...',
         workingRetained: 'working, awaiting updates…',
         keptInAttention: 'Kept in attention',
+        lastTurnFailed: 'Last turn failed',
+        lastTurnFailedBecause: ({ reason }: { reason: string }) => `Last turn failed: ${reason}`,
+        failureSignInRequired: 'sign-in required',
+        failureUsageLimit: 'usage limit reached',
         archiving: 'archiving…',
         backgroundActive: ({ count }: { count: number }) => `${count} running in background`,
         activityUnknown: 'activity status unavailable',
@@ -2209,6 +2221,7 @@ export const en = {
         systemTaskCurrentStepLabel: 'Current step',
         systemTaskLatestUpdateLabel: 'Latest update',
         systemTaskBridgeUnavailable: 'System tasks are not available in this build yet.',
+        desktopSetupHelperMissing: "Happier Desktop could not find its bundled setup tool (hsetup). Open the installed app. If this persists, run the official installer again.",
         systemTaskStartFailed: 'Could not start the system task.',
         appearance: 'Appearance',
         appearanceSubtitle: 'Customize how the app looks',
@@ -2596,8 +2609,8 @@ export const en = {
                     `settings.json: ${settings} • resolved: ${resolved}`,
             },
             accountMismatch: {
-                title: 'Account mismatch (UI vs daemon)',
-                subtitle: ({ ui, machine }: { ui: string; machine: string }) => `UI: ${ui} • Daemon: ${machine}`,
+                title: "The app and CLI use different accounts",
+                subtitle: ({ ui, machine }: { ui: string; machine: string }) => `App: ${ui} • CLI: ${machine}`,
                 steps: {
                     signInSameAccount: 'Make sure UI and CLI are signed in to the same account on the same server.',
                     cliReauth: 'In CLI: log out, then run auth again for the correct server.',
@@ -2650,6 +2663,7 @@ export const en = {
             toggleSubtitleDefaultOn: "Show quota and reset times for this service's accounts.",
             noticeTitle: "About account status",
             noticeBody: "Reads usage from Google's account service. Google doesn't officially support third-party access to these services; enabling this is at your discretion.",
+            devinNoticeBody: "Sends your Devin CLI sign-in credential to Devin’s account service to read usage limits.",
             learnMore: "Learn more",
         },
         importAccounts: {
@@ -3087,9 +3101,9 @@ export const en = {
             openGithubTokenTemplateTitle: 'Create GitHub token',
             openGithubTokenTemplateSubtitle: 'Open GitHub with the permissions Happier needs prefilled',
             disconnectConfirmBody: ({ service, profileId }: { service: string; profileId: string }) =>
-                `Disconnect ${service} (${profileId})?`,
+                `Remove ${service} (${profileId})?`,
             disconnectGroupCleanupConfirmBody: ({ service, profileId, groups }: { service: string; profileId: string; groups: string }) =>
-                `Disconnect ${service} (${profileId}) and remove it from ${groups}?`,
+                `Remove ${service} (${profileId}) and take it out of ${groups}?`,
             prompts: {
                 profileIdTitle: 'Profile id',
                 profileIdBody: 'Use a short label like work, personal, alt.',
@@ -3137,8 +3151,8 @@ export const en = {
                 runtimeCooldownOverrideConfirm: 'Switch anyway',
                 disconnectGroupCleanupRetryTitle: 'Remove from pools?',
                 disconnectGroupCleanupRetryBody: ({ service, profileId }: { service: string; profileId: string }) =>
-                    `${service} (${profileId}) is still used by an account pool. Remove it from pools and disconnect it?`,
-                disconnectGroupCleanupRetryConfirm: 'Remove and disconnect',
+                    `${service} (${profileId}) is still used by an account pool. Take it out of the pools and remove it?`,
+                disconnectGroupCleanupRetryConfirm: 'Take out and remove',
             },
             profiles: {
                 empty: 'No profiles yet.',
@@ -3671,6 +3685,7 @@ export const en = {
 
     settingsDesktop: {
         nativeTitleBarTitle: 'Use Windows title bar',
+        windowControlsLoadFailed: 'Couldn’t load the window controls settings.',
         nativeTitleBarSubtitle: 'Show the standard Windows frame and window controls.',
         nativeTitleBarChangeFailed: 'The title bar could not be changed. Try again.',
         nativeTitleBarPersistenceFailed: 'The title bar preference could not be loaded or saved. Change it again to retry.',
@@ -4571,6 +4586,9 @@ export const en = {
             codebuddy: {
                 title: "CodeBuddy"
             },
+            goose: {
+                title: "goose"
+            },
             grok: {
                 title: "Grok Build"
             },
@@ -4866,6 +4884,8 @@ export const en = {
             large: 'Large',
             xlarge: 'Extra large',
             xxlarge: 'Extra extra large',
+            huge: 'Huge',
+            giant: 'Giant',
         },
         itemDensity: 'Item Density',
         itemDensityDescription: 'Choose how large list rows and settings items appear throughout the app',
@@ -6138,7 +6158,6 @@ export const en = {
                 viewLess: 'View less',
                 steerNow: 'Steer now',
                 sendNow: 'Send now',
-                sendToAgentNow: 'Send to agent now',
                 sendNowInterrupt: 'Send now (interrupt)',
                 interruptAndRunNow: 'Interrupt and run now',
                 continueWaiting: 'Continue waiting',
@@ -6175,9 +6194,7 @@ export const en = {
             sendConfirm: {
                 title: 'Send now?',
                 interruptTitle: 'Send now (interrupt)?',
-                backgroundTitle: 'Send to agent now?',
                 body: 'This will stop the current turn and send this message immediately.',
-                backgroundBody: 'The agent will receive this now. Background work will continue.',
                 resumeBody: 'This will resume the session and send this message immediately.',
             },
             discarded: {
@@ -6222,7 +6239,7 @@ export const en = {
             viewOnlyMode: 'View-only (shared session)',
             noEditPermission: 'You have read-only access to this session.',
             canEdit: 'Can edit',
-            canEditDescription: 'Can send messages.',
+            canEditDescription: 'Can send messages. The Agent carries them out on your computer with your access, so share this only with people you trust.',
             canManage: 'Can manage',
             canManageDescription: 'Can manage sharing settings.',
             manageSharingDenied: 'You don’t have permission to manage sharing settings for this session.',
@@ -6700,10 +6717,11 @@ export const en = {
         selectionTagsPromptMessage: 'Separate tags with commas.',
         selectionTagsPlaceholder: 'tag-one, tag-two',
         selectionCancelA11yLabel: 'Cancel session selection',
-        selectionProgress: ({ completed, total }: { completed: number; total: number }) => `${completed} of ${total} complete`,
+        selectionProgress: ({ action, completed, total }: { action: string; completed: number; total: number }) => `${action} · ${completed} of ${total}`,
         selectionCancelRunningA11yLabel: 'Cancel selected-session action',
-        selectionResult: ({ succeeded, failed, skipped }: { succeeded: number; failed: number; skipped: number }) => `${succeeded} succeeded, ${failed} failed, ${skipped} skipped`,
-        selectionDismissResultA11yLabel: 'Dismiss selected-session action result',
+        selectionResult: ({ action, succeeded, failed, skipped, cancelled }: { action: string; succeeded: number; failed: number; skipped: number; cancelled: number }) => [action, ...[succeeded > 0 ? `${succeeded} done` : null, failed > 0 ? `${failed} failed` : null, skipped > 0 ? `${skipped} skipped` : null, cancelled > 0 ? `${cancelled} cancelled` : null].filter(Boolean)].join(' · '),
+        selectionStop: 'Stop',
+        selectionSelectFailed: 'Select failed',
         selectionConfirm: ({ action, count }: { action: string; count: number }) => `${action} ${count} selected ${count === 1 ? 'session' : 'sessions'}?`,
         selectionConfirmA11yLabel: ({ action }: { action: string }) => `Confirm ${action}`,
         selectionMoveSheetSourceLabel: ({ count }: { count: number }) => `${count} selected ${count === 1 ? 'session' : 'sessions'}`,
@@ -6778,6 +6796,7 @@ export const en = {
         browseNoSearchResults: 'No sessions match this search yet.',
         browseLoadMore: 'Load more sessions',
         browseFailedToLoad: 'Failed to load provider sessions.',
+        browseRequiresDaemonUpgrade: 'Update Happier on this machine to browse provider sessions.',
         browseLinkFailed: 'Failed to link the selected provider session.',
         deleteCandidateActionsAccessibilityLabel: ({ title }: { title: string }) => `More actions for ${title}`,
         deleteCandidateConfirmTitle: 'Delete provider session?',
@@ -6838,8 +6857,10 @@ export const en = {
         fxSessionIdCopied: 'FX Session ID copied to clipboard',
         droidSessionId: 'Factory Droid Session ID',
         codebuddySessionId: 'CodeBuddy Session ID',
+        gooseSessionId: 'goose Session ID',
         droidSessionIdCopied: 'Factory Droid Session ID copied to clipboard',
         codebuddySessionIdCopied: 'CodeBuddy Session ID copied to clipboard',
+        gooseSessionIdCopied: 'goose Session ID copied to clipboard',
         customAcpSessionId: 'Custom ACP Session ID',
         grokSessionId: "Grok Session ID",
         grokSessionIdCopied: "Grok Session ID copied to clipboard",
@@ -6915,6 +6936,7 @@ export const en = {
         pendingRequests: 'Pending Requests',
         activity: 'Activity',
         thinking: 'Thinking',
+        thinkingGroupCount: ({ count }: { count: number }) => `Thinking ×${count}`,
         thinkingSince: 'Thinking Since',
         thinkingLevel: 'Thinking level',
         peerReportFrom: ({ name }: { name: string }) => `Report from ${name}`,
@@ -7066,8 +7088,20 @@ export const en = {
         },
         permissionMode: {
             title: 'PERMISSION MODE',
+            approvalPresets: {
+                manualApproval: {
+                    label: "Ask for approval",
+                    description: "The agent asks before tool calls that require approval. Its own tool rules still apply.",
+                },
+                smartApproval: {
+                    label: "Smart approval",
+                    description: "The agent assesses which tool calls need approval. Its own tool rules still apply.",
+                },
+            },
             effectiveLabel: ({ label }: { label: string }) => `Effective: ${label}`,
             nativeModeOverrides: ({ mode }: { mode: string }) => `Agent Mode ${mode} overrides this permission setting. Clear the Mode override to use the permission setting.`,
+            planModeGuidance: "Use the separate “Mode” control to switch to Plan when the provider offers it.",
+            agentDefaultPermissions: ({ agent }: { agent: string }) => `Default uses the approval settings for ${agent}.`,
             default: 'Default',
             readOnly: 'Read Only',
             acceptEdits: 'Accept Edits',
@@ -7098,6 +7132,7 @@ export const en = {
             fx: 'FX',
             droid: 'Factory Droid',
             codebuddy: 'CodeBuddy',
+            goose: 'goose',
             customAcp: 'Custom ACP',
             pi: 'Pi',
             copilot: 'Copilot',
@@ -7249,6 +7284,9 @@ export const en = {
             more: ({ count }: { count: number }) => `+${count} more`,
             elapsedSeconds: ({ seconds }: { seconds: string }) => `${seconds}s`,
             unknownToolTitle: 'Tool',
+            autoApproved: "auto-approved",
+            autoReviewAsked: "auto-review asked you",
+            autoReviewAskedNoRule: "asked you: no auto-review rule matched",
         },
         taskOutputView: {
             waitingForTask: 'Waiting for the background task to finish.',
@@ -7345,6 +7383,7 @@ export const en = {
             more: ({ count }: { count: number }) => `+${count} more`,
         },
         taskLikeSummary: {
+            submitted: 'Submitted',
             createTaskWithSubject: ({ subject }: { subject: string }) => `Create subagent: ${subject}`,
             createTask: 'Create subagent',
             listTasks: 'List subagents',
@@ -7426,6 +7465,7 @@ export const en = {
                 question: 'Claude is showing a dialog. Open the terminal to review it and choose how to continue.',
                 openTerminal: 'Open Claude terminal',
                 description: 'Review and answer the dialog in Claude’s terminal.',
+                closedInTerminal: 'Closed in Claude’s terminal',
             },
             multipleQuestions: ({ count }: { count: number }) => `${count} questions`,
             other: 'Other',
@@ -9886,6 +9926,12 @@ settingsSession: {
         crashReportsEnabled: 'Crash reports are shared',
         dangerZone: 'Danger Zone',
         logout: 'Logout',
+        signOutEverywhere: "Sign out everywhere",
+        signOutEverywhereSubtitle: "Signs out every other device and computer. This device stays signed in.",
+        signOutEverywhereBody: "Every other phone, browser and computer is signed out and has to sign in again, including the Happier CLI on this computer. This device stays signed in.\n\nIf your account has a secret key, save it first: devices that are signed out forget it. Anyone who has the key can still sign in.",
+        signOutEverywhereDone: "Signed out everywhere else",
+        signOutEverywhereDoneBody: "Only this device is still signed in.",
+        signOutEverywhereFailed: "We couldn’t confirm that your other devices were signed out. Check your connection and try again.",
         logoutSubtitle: 'Sign out and clear local data',
         logoutConfirm: 'Are you sure you want to logout? Make sure you have backed up your secret key!',
         encryptionUpdateFailed: 'Failed to update encryption setting',
@@ -9909,12 +9955,6 @@ settingsSession: {
         needsRestart: 'Language Changed',
         needsRestartMessage: 'The app needs to restart to apply the new language setting.',
         restartNow: 'Restart Now',
-    },
-
-    connectButton: {
-        authenticate: 'Authenticate Terminal',
-        authenticateWithUrlPaste: 'Authenticate Terminal with URL paste',
-        pasteAuthUrl: 'Paste the auth URL from your terminal',
     },
 
     updates: {
@@ -10022,7 +10062,7 @@ settingsSession: {
             checking: 'Checking…',
             failedGeneric: 'The update didn’t finish. Try again.',
             remoteUnsupported: 'This machine can’t update its command line remotely. Update it on the machine.',
-            archiveExpandedByteLimit: "The downloaded runtime exceeds the extraction size limit. Update Happier before retrying.",
+            archiveExpandedByteLimit: "The downloaded runtime exceeds the extraction size limit.",
             updateNotVerified: 'The update ran, but the version didn’t change.',
             rolledBackLocal: 'The update didn’t start, so this computer went back to the previous version.',
             smokeFailed: 'The new version didn’t run on this computer, so nothing changed.',
@@ -10273,6 +10313,7 @@ settingsSession: {
     },
 
     navigation: {
+        sessionDocumentTitle: ({ name }: { name: string }) => `Happier - ${name}`,
         // Navigation titles and screen headers
         connectTerminal: 'Connect Terminal',
         linkNewDevice: 'Link New Device',
@@ -10679,8 +10720,14 @@ settingsSession: {
         renameFailed: 'Failed to rename machine',
         actions: {
             removeMachine: 'Remove Machine',
-            removeMachineSubtitle: 'Revokes this machine and removes it from your account.',
-            removeMachineConfirmBody: 'This will revoke access from this machine (including access keys and automation assignments). You can reconnect later by signing in again from the CLI.',
+            removeMachineSubtitle: "Signs this computer out and removes it from your account.",
+            removeMachineConfirmBody: "This signs the computer out of your account and deletes its access keys and automation assignments. It keeps anything it already downloaded. To use it again, sign in from the CLI.",
+            removeMachineSubtitleStaysSignedIn: "Removes this machine from your list. It stays signed in.",
+            removeMachineConfirmBodyStaysSignedIn: "This removes the computer from your list and deletes its access keys and automation assignments. It does not sign the computer out, and it can reappear here. To sign it out, first run \"happier auth logout\" on that computer.",
+            removeMachineStillSignedIn: "Still signed in",
+            removeMachineReplacedBody: "This computer is also in your list as the machine that replaced this one. To sign it out, remove that machine too.",
+            removeMachineMaybeSignedIn: "This computer may still be signed in",
+            removeMachineUnknownBody: "It was removed from your list, but we can’t tell which sign-ins it uses. To be sure, sign out everywhere: every other phone, browser and computer has to sign in again, and this device stays signed in.\n\nIf your account has a secret key, save it first.",
             removeMachineAlreadyRemoved: 'This machine has already been removed from your account.',
         },
         replacementRepair: {
@@ -10782,6 +10829,7 @@ settingsSession: {
         connectedServiceRuntimeAuthRecoveryStopped: "Provider recovery stopped; it will not retry automatically",
         eventActionOpenLink: "Open link",
         eventActionVerifyAccount: "Verify account",
+        eventActionContinueWithHistory: "Continue with history",
         runtimeConfigOutcomeAppliesBeforeNextMessage: 'Applies before your next message',
         runtimeConfigOutcomeQueuedUntilReady: 'Queued until ready',
         runtimeConfigOutcomeAlreadySet: 'Already set',
@@ -10878,6 +10926,13 @@ settingsSession: {
         codeCopied: 'Code copied',
         copyFailed: 'Failed to copy',
         mermaidRenderFailed: 'Failed to render mermaid diagram',
+        mermaidViewer: {
+            title: "Mermaid diagram",
+            open: "Expand diagram",
+            fit: "Fit diagram to screen",
+            zoomIn: "Zoom in",
+            zoomOut: "Zoom out",
+        },
         table: {
             open: 'Open table',
             copyCsv: 'Copy as CSV',
@@ -11340,6 +11395,7 @@ settingsSession: {
             fxSubtitleExperimental: 'FX CLI (experimental)',
             droidSubtitleExperimental: 'Factory Droid CLI (experimental)',
             codebuddySubtitleExperimental: 'CodeBuddy Code CLI (experimental)',
+            gooseSubtitleExperimental: 'goose CLI (experimental)',
             customAcpSubtitleExperimental: 'Custom ACP CLI (experimental)',
             grokSubtitleExperimental: "Grok Build CLI (experimental)",
             piSubtitleExperimental: 'Pi CLI (experimental)',

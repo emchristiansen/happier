@@ -126,8 +126,8 @@ describe('fetchEncryptedTranscriptWindow', () => {
       timeoutMs: Number.POSITIVE_INFINITY,
     });
 
-    expect(mockGet.mock.calls[0]![1].timeout).toBe(10_000);
-    expect(mockGet.mock.calls[1]![1].timeout).toBe(10_000);
+    expect(mockGet.mock.calls[0]![1].timeout).toBe(60_000);
+    expect(mockGet.mock.calls[1]![1].timeout).toBe(60_000);
   });
 
   it('parses plaintext transcript rows (no filtering)', async () => {

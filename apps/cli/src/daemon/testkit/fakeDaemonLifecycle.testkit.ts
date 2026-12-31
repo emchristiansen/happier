@@ -6,7 +6,6 @@ import { configuration, reloadConfiguration } from '@/configuration'
 import { createEnvKeyScope } from '@/testkit/env/envScope'
 import { createTempDir, removeTempDir } from '@/testkit/fs/tempDir'
 import {
-  spawnDetachedInlineNodeTestProcess,
   spawnDetachedTestProcess,
   waitForProcessExit,
 } from '@/testkit/process/spawn'
@@ -171,7 +170,7 @@ export function spawnStoppableHttpDaemon(
   stopStatus = 200,
   options: Readonly<{ controlToken?: string; exitOnStop?: boolean; pingStatus?: number; lockFile?: string; stateFile?: string; retainLockAfterControlClose?: boolean; successorLockPid?: number }> = {},
 ): { pid: number; kill: () => Promise<boolean> } {
-  const child = spawnDetachedInlineNodeTestProcess(
+  const child = spawnDetachedTestProcess(process.execPath, ['-e',
     [
       'const http = require("http");',
       'const fs = require("fs");',
@@ -198,8 +197,8 @@ export function spawnStoppableHttpDaemon(
       '});',
       `server.listen(${port}, "127.0.0.1");`,
       'setInterval(() => {}, 1000);',
-    ].join('\n'),
-  )
+    ].join('\n'), 'happier.mjs', 'daemon', 'start-sync',
+  ])
   const pid = child.pid
 
   if (!pid) {

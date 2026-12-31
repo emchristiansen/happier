@@ -25,8 +25,8 @@ afterAll(async () => { await rm(osBoundary.home, { recursive: true, force: true 
 
 // Genuine OS enumeration failure; native spawn, socket startup, and cleanup remain real.
 const enumeration = vi.hoisted(() => ({ denied: false }));
-vi.mock('ps-list', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('ps-list')>();
+vi.mock('@/agent/runtime/process/listProcessParents', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/agent/runtime/process/listProcessParents')>();
   return { default: () => enumeration.denied
     ? Promise.reject(new Error('process listing unavailable')) : actual.default() };
 });

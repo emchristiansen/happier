@@ -1,14 +1,18 @@
-import psList from 'ps-list';
+import enumerateParents from './listProcessParents';
+import { readProcessInstanceFingerprintSync } from '@happier-dev/cli-common/processInstance';
 
 import {
   killProcessTree as terminateProcessTree,
   killProcessTreeGuarded as terminateProcessTreeGuarded,
+  type ProcessTreeRoot,
   type ProcessTreeTerminationOptions,
   type ProcessTreeTerminationResult,
 } from '../../../../scripts/process_tree.cjs';
 import { logger } from '@/ui/logger';
 
-type ProcessTreeRoot = Readonly<{ pid?: number; exitCode?: number | null; signalCode?: NodeJS.Signals | null }>;
+export function isProcessTreeTerminationIncomplete(error: unknown): error is Error & { code: 'process_tree_termination_incomplete' } {
+  return error instanceof Error && 'code' in error && error.code === 'process_tree_termination_incomplete';
+}
 
 /**
  * What a guard knows about the root pid right now: still the intended process instance, positively
@@ -65,7 +69,7 @@ export function processTreeTerminationProvesTreeStopped(result: ProcessTreeTermi
 }
 
 export async function killProcessTree(proc: ProcessTreeRoot, opts?: ProcessTreeTerminationOptions): Promise<ProcessTreeTerminationResult> {
-  return await withCleanupDiagnostic(() => terminateProcessTree(proc, opts, psList));
+  return await withCleanupDiagnostic(() => terminateProcessTree(proc, { ...opts, readProcessInstanceFingerprint: readProcessInstanceFingerprintSync }, enumerateParents));
 }
 
 /**
@@ -74,8 +78,8 @@ export async function killProcessTree(proc: ProcessTreeRoot, opts?: ProcessTreeT
  * later exits or changes identity.
  */
 export async function killProcessTreeGuarded(
-  proc: ProcessTreeRoot,
+  proc: Parameters<typeof terminateProcessTreeGuarded>[0],
   opts: ProcessTreeTerminationOptions & Readonly<{ readRootIdentity: () => ProcessTreeRootIdentity }>,
 ): Promise<GuardedProcessTreeKillOutcome> {
-  return await withCleanupDiagnostic(() => terminateProcessTreeGuarded(proc, opts, psList));
+  return await withCleanupDiagnostic(() => terminateProcessTreeGuarded(proc, opts, enumerateParents));
 }

@@ -22,6 +22,7 @@ import {
 import {
     mapPendingMaterializationError,
     materializeNextPendingMessageForCurrentPublisherInTx,
+    readPendingCustodyDeliveryStatusesInTx,
 } from "@/app/session/pending/pendingMessageService";
 import {
     resolvePendingMaterializeDeliveryStateOptIn,
@@ -35,12 +36,14 @@ import {
     AcceptedPendingSettlementRequestSchema,
     AcceptedPendingSettlementResponseV1Schema,
     AcceptedPendingSettlementResponseV2Schema,
+    PendingClaimCustodySchema,
     readPendingLocalId,
     ExecutionRunPublicStateSchema,
     SESSION_MESSAGE_NO_USER_ATTENTION_IMPACT,
     SESSION_TRANSCRIPT_OBSERVATION_CAPABILITY_EVENT_V1,
     SESSION_TRANSCRIPT_OBSERVATION_CAPABILITY_V1,
     SESSION_TRANSCRIPT_OBSERVATION_EVENT_V1,
+    isPendingForegroundState,
     isRecoveredHistoryTranscriptObservationProvenance,
     isSessionAgentTransitionDividerLocalId,
     SessionTranscriptObservationV1Schema,
@@ -1096,7 +1099,7 @@ export function sessionUpdateHandler(
                         ...(request.v === 2 ? { outcome: request.outcome } : {}),
                         trustedPublisherFence: {
                             ...trusted.binding,
-                            committedFence: publisher.committedFence,
+                            publisherGeneration: publisher.publisherGeneration,
                         },
                     }),
                 });
@@ -1248,11 +1251,12 @@ export function sessionUpdateHandler(
                     return;
                 }
                 const deliveryTiming = deliveryTimingParseResult.value;
-                if (
-                    foregroundState !== "ready"
-                    && foregroundState !== "active_steerable"
-                    && foregroundState !== "active_unsteerable"
-                ) {
+                const custody = PendingClaimCustodySchema.safeParse(data);
+                if (!custody.success) {
+                    respond({ ok: false, error: "invalid-params" });
+                    return;
+                }
+                if (!isPendingForegroundState(foregroundState)) {
                     respond({ ok: false, error: 'invalid-params' });
                     return;
                 }
@@ -1263,6 +1267,7 @@ export function sessionUpdateHandler(
                 }
                 const commonMaterializeParams = {
                     ...(data?.claimBatch === true && !requestedLocalId ? { claimBatch: true } : {}),
+                    acceptedCustodyLocalIds: custody.data.acceptedCustodyLocalIds,
                     ...(heldLocalIds.data !== undefined ? { heldLocalIds: heldLocalIds.data } : {}),
                     actorUserId: userId,
                     sessionId: sid,
@@ -1299,14 +1304,22 @@ export function sessionUpdateHandler(
                 const current = await trusted.presence.runAsCurrentPublisherInTx({
                     socket,
                     binding: trusted.binding,
-                    action: async (publisher, tx) => await materializeNextPendingMessageForCurrentPublisherInTx({
-                        ...commonMaterializeParams,
-                        tx,
-                        trustedPublisherFence: {
-                            ...trusted.binding,
-                            committedFence: publisher.committedFence,
-                        },
-                    }),
+                    action: async (publisher, tx) => {
+                        const result = await materializeNextPendingMessageForCurrentPublisherInTx({
+                            ...commonMaterializeParams,
+                            tx,
+                            trustedPublisherFence: {
+                                ...trusted.binding,
+                                publisherGeneration: publisher.publisherGeneration,
+                            },
+                        });
+                        return {
+                            result,
+                            ...(result.ok && custody.data.custodyLocalIds ? {
+                                custodyDeliveryStatuses: await readPendingCustodyDeliveryStatusesInTx(tx, sid, custody.data.custodyLocalIds),
+                            } : {}),
+                        };
+                    },
                 });
                 if (current.status !== "current") {
                     warnPendingPublisherAuthorityRefused({
@@ -1319,7 +1332,8 @@ export function sessionUpdateHandler(
                     respond({ ok: false, error: "forbidden" });
                     return;
                 }
-                const result = current.value;
+                const { result, custodyDeliveryStatuses } = current.value;
+                const custodyReply = custodyDeliveryStatuses ? { custodyDeliveryStatuses } : {};
 
                 if (!result.ok) {
                     if (result.error === "forbidden") {
@@ -1343,6 +1357,7 @@ export function sessionUpdateHandler(
                     const response = {
                         ok: true,
                         didMaterialize: false,
+                        ...custodyReply,
                         pendingCount: result.pendingCount,
                         pendingBlockedCount: result.pendingBlockedCount,
                         pendingVersion: result.pendingVersion,
@@ -1384,6 +1399,7 @@ export function sessionUpdateHandler(
                 respond({
                     ok: true,
                     didMaterialize: true,
+                    ...custodyReply,
                     didWrite: result.didWriteMessage,
                     pendingCount: result.pendingCount,
                     pendingBlockedCount: result.pendingBlockedCount,

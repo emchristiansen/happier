@@ -142,7 +142,7 @@ describe('ApiClient connected service auth groups v3', () => {
     expect(axios.get).toHaveBeenCalledWith(
       expect.stringContaining('/v3/connect/openai-codex/groups/main'),
       expect.objectContaining({
-        timeout: 30_000,
+        timeout: 60_000,
       }),
     );
   });
@@ -160,7 +160,7 @@ describe('ApiClient connected service auth groups v3', () => {
     expect(axios.get).toHaveBeenCalledWith(
       expect.stringContaining('/v3/connect/openai-codex/groups/main'),
       expect.objectContaining({
-        timeout: 45_000,
+        timeout: 60_000,
       }),
     );
   });

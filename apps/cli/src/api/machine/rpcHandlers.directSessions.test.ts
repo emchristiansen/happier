@@ -20,6 +20,13 @@ const updateSessionMetadataWithRetryMock = vi.fn();
 
 const historyState = vi.hoisted(() => ({ serverDir: '/tmp/happier-test-active-server', homeDir: '/tmp/happier-test-home' }));
 
+// Keep the filesystem reader real, but isolate the unmanaged-machine scenario from
+// the workstation's system-wide Claude policy.
+vi.mock('@/backends/claude/settings/readClaudeManagedRetention', async importOriginal => ({
+  ...await importOriginal<typeof import('@/backends/claude/settings/readClaudeManagedRetention')>(),
+  resolveClaudeManagedSettingsDir: () => join(process.env.HAPPIER_CLAUDE_CONFIG_DIR!, 'system-policy'),
+}));
+
 vi.mock('@/configuration', () => ({
   configuration: {
     get activeServerDir() { return historyState.serverDir; },

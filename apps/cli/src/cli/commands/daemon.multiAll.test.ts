@@ -32,11 +32,11 @@ describe('happier daemon --all', () => {
           await writeDaemonSettingsFixture(homeDir);
 
           const port = await reserveEphemeralPort();
-          const daemon = spawnStoppableHttpDaemon(port);
+          const daemon = spawnStoppableHttpDaemon(port, 200, { controlToken: 'stop-all' });
           expect(await waitForHttpReady(port, { timeoutMs: 2_000 })).toBe(true);
 
           const statePath = await writeDaemonStateFixture(homeDir, 'company', {
-            pid: daemon.pid,
+            pid: daemon.pid, controlToken: 'stop-all',
             httpPort: port,
           });
           expect(existsSync(statePath)).toBe(true);
@@ -71,6 +71,8 @@ describe('happier daemon --all', () => {
         startedWithCliVersion: '0.0.0-successor', controlToken: 'successor-token',
       }) + '\n';
       const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+        if (String(url).endsWith('/ping') && !String(url).includes(':'+port+'/')) return Response.json({ status: 'ok' });
+        if (String(url).endsWith('/ping') && readFileSync(statePath, 'utf8') !== successorRaw) return Response.json({ status: 'ok' });
         if (String(url).endsWith('/ping')) throw Object.assign(new Error('Control closed'), { cause: { code: 'ECONNREFUSED' } });
         process.kill(predecessor.pid, 'SIGTERM');
         writeFileSync(statePath, successorRaw, 'utf-8');

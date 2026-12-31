@@ -58,6 +58,7 @@ import {
 } from '@/agent/executionRuns/runtime/executionRunManager/activityMarkers';
 import { deriveExecutionRunRuntimeActivityContribution, readExecutionRunTurnInFlight } from '@/agent/executionRuns/runtime/executionRunRuntimeActivity';
 import { readExecutionRunErrorCode } from '@/agent/executionRuns/runtime/executionRunErrors';
+import { normalizeExecutionRunSendDelivery } from '@/agent/executionRuns/runtime/turnDelivery';
 import { logger } from '@/ui/logger';
 import { disposeExecutionRunBackendController } from './settleExecutionRunControllerOccurrence';
 import type { ResumedExecutionRunBackend } from './resumeBackendController';
@@ -795,9 +796,8 @@ export class ExecutionRunManager {
         return { ok: false, errorCode: 'execution_run_busy', error: 'Run is busy' };
       }
 
-      const delivery = params.delivery;
-      const normalized = delivery === undefined ? 'prompt' : delivery;
-      if (normalized === 'prompt') {
+      const delivery = normalizeExecutionRunSendDelivery(params.delivery);
+      if (delivery === 'prompt') {
         return { ok: false, errorCode: 'execution_run_busy', error: 'Run is busy' };
       }
       // enqueue: bounded runner will implement delivery semantics while the turn is running
@@ -815,9 +815,7 @@ export class ExecutionRunManager {
         };
         const queuedMessage = {
           message: params.message,
-          delivery: (normalized === 'prompt' || normalized === 'steer_if_supported' || normalized === 'interrupt')
-            ? normalized
-            : 'prompt',
+          delivery,
           resolve: () => finish({ ok: true }),
           reject: (e: Error) => finish({
             ok: false,

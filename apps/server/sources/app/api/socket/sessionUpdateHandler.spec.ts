@@ -236,7 +236,7 @@ describe("sessionUpdateHandler", () => {
                 accountId: "user-1",
                 machineId: "machine-1",
                 sessionId: "s-1",
-                committedFence: new Date(1_000),
+                publisherGeneration: currentPublisher.publisherGeneration,
             },
         }));
         expect(callback).toHaveBeenCalledWith(expect.objectContaining({
@@ -1478,7 +1478,7 @@ describe("sessionUpdateHandler", () => {
                 accountId: "user-1",
                 machineId: "machine-1",
                 sessionId: "s-provider",
-                committedFence: currentPublisher.committedFence,
+                publisherGeneration: currentPublisher.publisherGeneration,
             },
         });
 
@@ -1748,7 +1748,7 @@ describe("sessionUpdateHandler", () => {
                 accountId: "user-1",
                 machineId: "machine-1",
                 sessionId: "s-runtime-idle",
-                committedFence: currentPublisher.committedFence,
+                publisherGeneration: currentPublisher.publisherGeneration,
             },
         });
         expect(callback).toHaveBeenCalledWith({

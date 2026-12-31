@@ -394,6 +394,7 @@ export async function claudeLocal(opts: {
                 // No ultracode setting for the pin: the pinned `--effort` already overrides any saved
                 // ultracode (native 2.1.280), and Claude Code keeps only the last `--settings`, so an
                 // overlay added for the pin would silently discard a user's own `--settings`.
+                interactiveTerminal: true,
                 launchSettings: buildClaudePermissionModeLaunchSettings(permissionMode),
             });
             if (settingsOverlay) {

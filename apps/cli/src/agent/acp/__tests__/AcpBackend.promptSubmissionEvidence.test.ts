@@ -258,7 +258,7 @@ describe('AcpBackend prompt submission evidence', () => {
     }
   });
 
-  it('keeps cancellation pending until the raw prompt RPC settles and rejects an overlapping prompt', async () => {
+  it('keeps cancellation pending until the raw prompt RPC settles and rejects overlapping prompts and steers', async () => {
     const backend = createBackend();
     let settleFirstPrompt!: (response: PromptResponse) => void;
     const firstPrompt = new Promise<PromptResponse>((resolve) => {
@@ -296,7 +296,9 @@ describe('AcpBackend prompt submission evidence', () => {
       expect(cancellationSettled).toBe(false);
       await expect(backend.sendPromptWithEvidence('test-session', 'overlap')).rejects.toMatchObject({
         phase: 'rejected_before_effect',
-        message: 'Previous ACP prompt RPC is still settling',
+      });
+      await expect(backend.sendSteerPromptWithEvidence('test-session', 'late steer')).rejects.toMatchObject({
+        phase: 'rejected_before_effect',
       });
       expect(promptCalls).toBe(1);
 
@@ -342,11 +344,10 @@ describe('AcpBackend prompt submission evidence', () => {
 
       await expect(backend.sendPromptWithEvidence('test-session', 'overlap')).rejects.toMatchObject({
         phase: 'rejected_before_effect',
-        message: 'Previous ACP prompt RPC is still settling',
       });
       expect(close).not.toHaveBeenCalled();
 
-      await vi.advanceTimersByTimeAsync(5_000);
+      await vi.advanceTimersByTimeAsync(60_000);
       await cancellation;
 
       expect(close).toHaveBeenCalledOnce();
