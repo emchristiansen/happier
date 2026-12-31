@@ -1,7 +1,10 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 const loggingMocks = vi.hoisted(() => ({ log: vi.fn(), debug: vi.fn() }));
-vi.mock("@/utils/logging/log", () => loggingMocks);
+vi.mock("@/utils/logging/log", async (importOriginal) => ({
+    ...await importOriginal<typeof import("@/utils/logging/log")>(),
+    ...loggingMocks,
+}));
 
 import { createLightSqliteHarness, type LightSqliteHarness } from "@/testkit/lightSqliteHarness";
 import { db } from "@/storage/db";

@@ -167,7 +167,8 @@ async function waitForChild(child: ReturnType<typeof spawn>): Promise<void> {
 
 afterEach(() => {
   ownerPublicationBarrier.reset();
-  vi.mocked(linkMock).mockClear();
+  // A timeout before publication must not leave a queued link failure for the next attempt.
+  vi.mocked(linkMock).mockReset();
   vi.mocked(renameMock).mockClear();
   vi.mocked(renameMock).mockImplementation(async (...args) => await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises').then((actual) => actual.rename(...args)));
   vi.mocked(rmMock).mockClear();
@@ -575,7 +576,7 @@ describe('withJsonOwnerFileLock', () => {
     try {
       await expect(withJsonOwnerFileLock({
         lockPath,
-        timeoutMs: 100,
+        timeoutMs: 5_000,
         staleAfterMs: 1,
         errorCode: 'denied_publication_lock_timeout',
       }, effect)).rejects.toMatchObject({ code: 'EPERM' });

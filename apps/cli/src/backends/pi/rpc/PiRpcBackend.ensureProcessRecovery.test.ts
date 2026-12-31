@@ -36,6 +36,8 @@ rl.on('line', (line) => {
 
   switch (command.type) {
     case 'get_state':
+      // Exit while the parent is checking for idle after agent_end.
+      if (promptCount > 0 && process.env.CRASH_MODE === 'probe') process.exit(0);
       out({
         id: command.id,
         type: 'response',
@@ -61,6 +63,7 @@ rl.on('line', (line) => {
       out({ type: 'agent_end' });
       if (promptCount === 1) {
         const mode = process.env.CRASH_MODE || 'timeout';
+        if (mode === 'probe') return;
         if (mode === 'immediate') {
           setImmediate(() => process.exit(0));
         } else {
@@ -140,7 +143,7 @@ describe('PiRpcBackend ensureProcess recovery', () => {
     expect(boots[1]!.argv).toContain(sessionPath);
   });
 
-  it('recovers when the RPC process exits immediately after a turn (no EPIPE)', async () => {
+  it.each(['immediate', 'probe'])('recovers from a clean RPC exit after a turn (%s)', async (mode) => {
     workDir = makeTempDir('happier-pi-recovery-');
     const piDir = join(workDir, 'pi-agent');
     const sessionsDir = join(piDir, 'sessions', '--workdir--');
@@ -161,7 +164,7 @@ describe('PiRpcBackend ensureProcess recovery', () => {
         BOOT_LOG_PATH: bootLogPath,
         PI_CODING_AGENT_DIR: piDir,
         SESSION_FILE_PATH: sessionPath,
-        CRASH_MODE: 'immediate',
+        CRASH_MODE: mode,
       },
     });
 

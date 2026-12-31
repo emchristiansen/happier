@@ -29,7 +29,7 @@ describe("session turn mutations on SQLite", () => {
             data: {
                 accountId: account.id,
                 tag: `tag-${randomUUID()}`,
-                metadata: "{}",
+                content: { create: { metadata: "{}" } },
                 latestTurnId: "latest",
                 latestTurnStatus: "in_progress",
             },
