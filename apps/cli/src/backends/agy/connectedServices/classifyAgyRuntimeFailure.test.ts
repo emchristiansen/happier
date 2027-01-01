@@ -136,7 +136,7 @@ describe('Antigravity native turn-failure classification', () => {
     }
   });
 
-  it('fails the turn on a native failure chunk and reports the selected account to daemon recovery', async () => {
+  it.each(['group', 'profile'])('fails the turn and reports the same pool on a %s launch', async (kind) => {
     const outboxRoot = await mkdtemp(join(tmpdir(), 'agy-runtime-recovery-'));
     daemonBoundary.outboxRoot = outboxRoot;
     const reports: unknown[] = [];
@@ -151,8 +151,15 @@ describe('Antigravity native turn-failure classification', () => {
     });
     const backend = createFakeAcpRuntimeBackend();
     const runtime = createTestAcpRuntime({ provider: 'agy', directory: '/tmp', happierSessionId: 'agy-selected-recovery',
-      processEnv: { HAPPIER_CONNECTED_SERVICE_SELECTIONS_JSON: JSON.stringify([{ kind: 'group', serviceId: 'antigravity', groupId: 'selected-pool', activeProfileId: 'selected-profile', fallbackProfileId: 'fallback', generation: 7, credentialRevision: 'csr_abcdefghijklmnopqrstuv' }]) },
-      session: createBasicSessionClientWithOverrides({ sessionTurnLifecycle: lifecycle, sendAgentMessage: (provider, body) => { sent.push(body); void lifecycle.observeAcpLifecycleMarker({ provider, body }).pendingWrite; } }),
+      processEnv: { HAPPIER_CONNECTED_SERVICE_SELECTIONS_JSON: JSON.stringify([kind === 'profile'
+        ? { kind, serviceId: 'antigravity', profileId: 'selected-profile', credentialRevision: 'csr_abcdefghijklmnopqrstuv' }
+        : { kind: 'group', serviceId: 'antigravity', groupId: 'selected-pool', activeProfileId: 'selected-profile', fallbackProfileId: 'fallback', generation: 7, credentialRevision: 'csr_abcdefghijklmnopqrstuv' }]) },
+      session: createBasicSessionClientWithOverrides({ sessionTurnLifecycle: lifecycle,
+        getMetadataSnapshot: () => createTestMetadata({ flavor: 'agy', connectedServices: { v: 1, bindingsByServiceId: {
+          antigravity: { source: 'connected', selection: 'group', groupId: 'selected-pool',
+            member: { assignment: 'per_session', profileId: 'selected-profile', decisionId: 'spawn-1', reason: 'initial_sampled', appliedAtMs: 1 } },
+        } } }),
+        sendAgentMessage: (provider, body) => { sent.push(body); void lifecycle.observeAcpLifecycleMarker({ provider, body }).pendingWrite; } }),
       messageBuffer: new MessageBuffer(), mcpServers: {}, permissionHandler: createApprovedPermissionHandler(), onThinkingChange: () => {}, ensureBackend: async () => backend,
       hooks: await agent.getAcpRuntimeTurnHooks?.() });
     try {
@@ -165,8 +172,12 @@ describe('Antigravity native turn-failure classification', () => {
       await runtime.failTurn(error);
       await runtime.flushTurn();
       await expect.poll(() => reports.length).toBe(1);
+      expect(failedIssues[0]?.usageLimit?.connectedService).toEqual({
+        serviceId: 'antigravity', profileId: 'selected-profile', groupId: 'selected-pool',
+      });
       expect(reports[0]).toMatchObject({ sessionId: 'agy-selected-recovery', classification: {
-        kind: 'usage_limit', serviceId: 'antigravity', profileId: 'selected-profile', groupId: 'selected-pool', groupGeneration: 7,
+        kind: 'usage_limit', serviceId: 'antigravity', profileId: 'selected-profile', groupId: 'selected-pool', 
+        ...(kind === 'profile' ? { perSessionMemberHome: true } : { groupGeneration: 7 }),
         credentialRevision: 'csr_abcdefghijklmnopqrstuv',
         runtimeIssueFingerprint: buildUsageLimitIssueFingerprint(failedIssues[0]!),
       } });

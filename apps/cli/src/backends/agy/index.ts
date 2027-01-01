@@ -14,7 +14,7 @@ import type { ConnectedServiceCredentialLifecycleDescriptor } from '@/daemon/con
 import { createAgyConnectedServiceRuntimeAuthAdapter } from './connectedServices/createAgyConnectedServiceRuntimeAuthAdapter';
 import { agyQuotaFetcherDescriptor } from './connectedServices/quotaFetcher';
 import { agyUsageLimitRecoveryControlAdapter } from './connectedServices/agyUsageLimitRecoveryControlAdapter';
-import { classifyAgyAssistantTurnFailure, reportAgyTurnFailure } from './connectedServices/classifyAgyRuntimeFailure';
+import { classifyAgyAssistantTurnFailure, prepareAgyTurnFailure, reportAgyTurnFailure } from './connectedServices/classifyAgyRuntimeFailure';
 
 const agyCredentialLifecycle = {
   providerId: 'agy', serviceIds: ['antigravity'],
@@ -53,6 +53,7 @@ export const agent = {
   getConnectedServiceRuntimeAuthAdapter: async () => createAgyConnectedServiceRuntimeAuthAdapter(),
   getAcpRuntimeTurnHooks: async () => ({
     classifyAssistantTurnFailure: classifyAgyAssistantTurnFailure,
+    prepareTurnFailure: prepareAgyTurnFailure,
     onTurnFailure: reportAgyTurnFailure,
     createToolCallSidechainResolver: (await import('./acp/agySubagentSidechains')).createAgySubagentSidechainResolver,
   }),

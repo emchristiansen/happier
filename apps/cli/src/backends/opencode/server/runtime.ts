@@ -1,3 +1,4 @@
+import { attributeMemberHomeFailure } from '@/daemon/connectedServices/runtimeAuth/markPerSessionMemberHomeFailureReport';
 import { createSubAgentLaunchReceipt } from '@happier-dev/protocol/tools/v2';
 import { buildUsageLimitIssueFingerprint } from '@happier-dev/protocol';
 import { randomUUID } from 'node:crypto';
@@ -284,7 +285,7 @@ export function createOpenCodeServerRuntime(params: {
     error: unknown,
     providerTurnId: string | null = activeLifecycleMarkerId,
   ): void => {
-    const runtimeAuthClassification = runtimeAuthAdapter.classifyRuntimeAuthFailure({
+    const observed = runtimeAuthAdapter.classifyRuntimeAuthFailure({
       target: { agentId: provider, targetId: params.session.sessionId },
       error,
       selection: resolveOpenCodeRuntimeAuthSelection({
@@ -292,6 +293,7 @@ export function createOpenCodeServerRuntime(params: {
         error,
       }),
     });
+    const runtimeAuthClassification = observed && attributeMemberHomeFailure(params.session, env, observed);
     const errorWithClassification = runtimeAuthClassification
       ? error instanceof Error
         ? Object.assign(error, { runtimeAuthClassification })

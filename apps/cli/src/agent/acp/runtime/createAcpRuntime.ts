@@ -1,3 +1,5 @@
+import { attributeMemberHomeFailure } from '@/daemon/connectedServices/runtimeAuth/markPerSessionMemberHomeFailureReport';
+import { sanitizeConnectedServiceRuntimeFailureClassification } from '@/daemon/connectedServices/runtimeAuth/sanitizeConnectedServiceRuntimeFailureClassification';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { applyAcpModelSelection } from '@/agent/acp/applyAcpModelSelection';
@@ -597,6 +599,8 @@ export function createAcpRuntime(params: {
       stopReason: StopReason | null;
       providerSessionId: string | null;
     }>) => Error | null;
+    /** Some providers also classify unstructured errors at terminal admission. */
+    prepareTurnFailure?: (error: unknown, processEnv: NodeJS.ProcessEnv) => unknown;
     onTurnFailure?: (params: Readonly<{ error: unknown; issue?: SessionRuntimeIssueV1 | null; sessionId: string | null; session: AcpRuntimeSessionClient; processEnv: NodeJS.ProcessEnv }>) => Promise<void>;
     onBeginTurn?: () => void;
     onToolResult?: (params: { toolName: string; callId: string; result: unknown }) => void;
@@ -1430,6 +1434,26 @@ export function createAcpRuntime(params: {
     });
   };
 
+  // Attribute the same carrier consumed by the accepted-turn hook before
+  // constructing the issue, including on the compatibility-marker path.
+  const prepareTurnFailure = (error: unknown): unknown => {
+    const env = params.processEnv ?? process.env;
+    const carrier = params.hooks?.prepareTurnFailure?.(error, env) ?? error;
+    if (!carrier || typeof carrier !== 'object' || !('runtimeAuthClassification' in carrier)) return carrier;
+    const observed = sanitizeConnectedServiceRuntimeFailureClassification(carrier.runtimeAuthClassification);
+    if (!observed) return carrier;
+    const classification = attributeMemberHomeFailure(params.session, env, observed);
+    if (classification !== observed && carrier.runtimeAuthClassification && typeof carrier.runtimeAuthClassification === 'object') {
+      carrier.runtimeAuthClassification = {
+        ...carrier.runtimeAuthClassification,
+        groupId: classification.groupId,
+        credentialRevision: classification.credentialRevision,
+        perSessionMemberHome: true,
+      };
+    }
+    return carrier;
+  };
+
   const notifyAcceptedTurnFailure = (error: unknown, issue: SessionRuntimeIssueV1): void => {
     void params.hooks?.onTurnFailure?.({ error, issue, sessionId: params.happierSessionId ?? null,
       session: params.session, processEnv: params.processEnv ?? process.env }).catch(() => {
@@ -1444,6 +1468,7 @@ export function createAcpRuntime(params: {
     cause: 'status_error' | 'session_error' = 'status_error',
   ): Promise<Extract<ACPMessageData, { type: 'turn_failed' }> | null> | null => {
     if (isTurnCancellationError(detailRaw)) return null;
+    detailRaw = prepareTurnFailure(detailRaw);
     const compatibilityMarkerId = beginCapturedLifecycleTurn(turn);
     let failureTurnId: string | null = null;
     const issuePromise = surfacePrimarySessionRuntimeIssue({
@@ -1521,11 +1546,11 @@ export function createAcpRuntime(params: {
 
   const settlePromptFailure = async (detailRaw: unknown, turn: RuntimeTurnState): Promise<boolean> => {
     const failedTurn = captureTerminalTurn(turn);
-    const issueError = normalizeAcpPromptFailureRuntimeIssueError({
+    const issueError = prepareTurnFailure(normalizeAcpPromptFailureRuntimeIssueError({
       provider: params.provider,
       error: detailRaw,
       turnInFlight: failedTurn.turnInFlight,
-    });
+    }));
     const compatibilityMarkerId = beginCapturedLifecycleTurn(failedTurn);
     const issuePromise = surfacePrimarySessionRuntimeIssue({
       cause: 'session_error',
@@ -1533,7 +1558,7 @@ export function createAcpRuntime(params: {
       providerTurnId: failedTurn.providerTurnId,
       error: issueError,
       session: { sessionTurnLifecycle: params.session.sessionTurnLifecycle },
-      onFailureTurn: ({ issue }) => notifyAcceptedTurnFailure(detailRaw, issue),
+      onFailureTurn: ({ issue }) => notifyAcceptedTurnFailure(issueError, issue),
     });
     try {
       await flushCapturedTurnTranscript(turn, { reason: 'abort', interruptedReason: 'prompt-error' });
@@ -1566,7 +1591,7 @@ export function createAcpRuntime(params: {
       lifecycleAvailable: !!params.session.sessionTurnLifecycle,
       compatibilityMarkerSent,
     });
-    if (!params.session.sessionTurnLifecycle && issue) notifyAcceptedTurnFailure(detailRaw, issue);
+    if (!params.session.sessionTurnLifecycle && issue) notifyAcceptedTurnFailure(issueError, issue);
     clearToolCallCache();
     params.turnAssistantPreviewTracker?.reset();
     return true;

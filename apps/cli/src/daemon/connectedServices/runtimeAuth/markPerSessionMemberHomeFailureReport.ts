@@ -1,5 +1,6 @@
 import {
   findConnectedServiceBindingSelectionFromSessionMetadata,
+  readConnectedServiceChildSelectionsFromEnv,
   type ConnectedServiceChildSelection,
   type ConnectedServiceRuntimeAuthMetadataSession,
 } from '../connectedServiceChildEnvironment';
@@ -39,7 +40,7 @@ export function resolvePerSessionMemberHomeGroupId(input: Readonly<{
  * A report that already names a group, or that names another profile than the launched one, is
  * returned unchanged, as is any report from a runner not launched on a member home.
  */
-export function withPerSessionMemberHomeReport<T extends Readonly<{ profileId?: string | null; groupId?: string | null }>>(
+export function withPerSessionMemberHomeReport<T extends Readonly<{ profileId?: string | null; groupId?: string | null; credentialRevision?: string | null }>>(
   input: Readonly<{
     session: ConnectedServiceRuntimeAuthMetadataSession;
     launchSelection: ConnectedServiceChildSelection | null;
@@ -52,5 +53,21 @@ export function withPerSessionMemberHomeReport<T extends Readonly<{ profileId?: 
   if (!classification.profileId || classification.profileId !== launchSelection.profileId) return classification;
   const groupId = resolvePerSessionMemberHomeGroupId(input);
   if (groupId === null) return classification;
-  return { ...classification, groupId, perSessionMemberHome: true };
+  return {
+    ...classification, groupId, perSessionMemberHome: true,
+    ...(!classification.credentialRevision && launchSelection.credentialRevision
+      ? { credentialRevision: launchSelection.credentialRevision } : {}),
+  };
+}
+
+/** Resolve the launch once, before the failed turn and the daemon report diverge. */
+export function attributeMemberHomeFailure<T extends Readonly<{
+  serviceId: string;
+  profileId?: string | null;
+  groupId?: string | null;
+}>>(session: ConnectedServiceRuntimeAuthMetadataSession, env: NodeJS.ProcessEnv, classification: T): T {
+  if (classification.groupId || !classification.profileId) return classification;
+  const launchSelection = readConnectedServiceChildSelectionsFromEnv(env)
+    .find(selection => selection.serviceId === classification.serviceId) ?? null;
+  return withPerSessionMemberHomeReport({ session, launchSelection, classification });
 }

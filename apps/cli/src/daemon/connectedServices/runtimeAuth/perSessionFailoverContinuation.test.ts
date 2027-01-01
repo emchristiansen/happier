@@ -5,6 +5,9 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConnectedServiceAuthGroupPolicyV1Schema, V2SessionRecordSchema, type ConnectedServiceBindingsV1, type ConnectedServiceId } from '@happier-dev/protocol';
 
+import { classifyPrimarySessionRuntimeIssue } from '@/agent/runtime/session/errors/classifyPrimarySessionRuntimeIssue';
+import { classifyClaudeConnectedServiceRuntimeAuthFailure } from '@/backends/claude/connectedServices/classifyClaudeConnectedServiceRuntimeAuthFailure';
+import { resolveRuntimeAuthFailureSourceProfile } from './resolveRuntimeAuthFailureSourceProfile';
 import { classifyCodexConnectedServiceAuthFailure } from '@/backends/codex/connectedServices/classifyCodexConnectedServiceAuthFailure';
 import { classifyAgyRuntimeFailure } from '@/backends/agy/connectedServices/classifyAgyRuntimeFailure';
 import {
@@ -107,10 +110,15 @@ const CLAUDE: Provider = {
   serviceId: 'claude-subscription',
   groupId: 'pool',
   agentId: 'claude',
-  observe: (profileId) => ({
-    kind: 'usage_limit', serviceId: 'claude-subscription', profileId, groupId: null, credentialRevision: CREDENTIAL_REVISION,
-    resetsAtMs: null, retryAfterMs: null, planType: null, rateLimits: null, source: 'structured_provider_error',
-  }),
+  observe: (profileId) => {
+    const classification = classifyClaudeConnectedServiceRuntimeAuthFailure({
+      selection: { kind: 'profile', serviceId: 'claude-subscription', profileId, credentialRevision: CREDENTIAL_REVISION },
+      details: { v: 1, resetAtMs: null, retryAfterMs: null, quotaScope: 'account', recoverability: 'wait',
+        planType: null, overage: null, action: null, utilization: 100, limitCategory: 'usage_limit', connectedService: null },
+    });
+    if (!classification) throw new Error('expected a Claude usage-limit classification');
+    return classification;
+  },
 };
 
 /** Antigravity: the runner's own classifier, on the exact diagnostic the agy CLI prints at its quota. */
@@ -151,14 +159,14 @@ function immediateRestart(): RestartControl {
 type PendingEntry = Readonly<{ localId: string; text: string; continuation: boolean }>;
 
 /** The Happier server's Pending queue: a continuation is admitted only while no user message is queued. */
-function serveSession(sessionId: string, connectedServices: unknown, queuedBefore: readonly PendingEntry[]) {
+function serveSession(sessionId: string, connectedServices: unknown, queuedBefore: readonly PendingEntry[], lastRuntimeIssue: ReturnType<typeof classifyPrimarySessionRuntimeIssue>) {
   const pending: PendingEntry[] = [...queuedBefore];
   const continuationRequests: string[] = [];
   const rawSession = V2SessionRecordSchema.parse({
     id: sessionId, seq: 1, createdAt: 0, updatedAt: FAILED_AT_MS, active: true, activeAt: FAILED_AT_MS,
     encryptionMode: 'plain', metadata: JSON.stringify({ connectedServices }), metadataVersion: 1,
     agentState: null, agentStateVersion: 0, dataEncryptionKey: null,
-    latestTurnId: FAILED_TURN_ID, latestTurnStatus: 'failed', latestTurnStatusObservedAt: FAILED_AT_MS,
+    lastRuntimeIssue, latestTurnId: FAILED_TURN_ID, latestTurnStatus: 'failed', latestTurnStatusObservedAt: FAILED_AT_MS,
   });
   transport.fetchSessionById.mockImplementation(async () => rawSession);
   transport.callSessionRpc.mockResolvedValue({ ok: true });
@@ -192,7 +200,7 @@ async function failOver(provider: Provider, options: Readonly<{ queuedBefore: re
   });
   // a: the failing member. b: spent until its provider reset. c: held by an operator. d: the only
   // member a failover may draw. c carries the best score, so only the hold keeps it out.
-  const profiles = options.registered ? ['a', 'alias', 'b', 'c', 'd'] : ['a', 'b', 'c', 'd'];
+  const profiles = options.registered || provider === CODEX ? ['a', 'alias', 'b', 'c', 'd'] : ['a', 'b', 'c', 'd'];
   const group: any = {
     v: 1, serviceId, groupId, displayName: null, activeProfileId: 'a', generation: 1, runtimeStateRevision: 0, state: { v: 1 },
     policy,
@@ -238,7 +246,16 @@ async function failOver(provider: Provider, options: Readonly<{ queuedBefore: re
       environmentVariables: { [HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY]: JSON.stringify([{ ...launchSelection, profileId: 'd' }]) },
     },
   } as unknown as TrackedSession;
-  const server = serveSession(sessionId, connectedServices, options.queuedBefore);
+  const report = withPerSessionMemberHomeReport({
+    session: { getMetadataSnapshot: () => ({ connectedServices }) },
+    launchSelection,
+    classification: provider.observe('a'),
+  });
+  const issue = classifyPrimarySessionRuntimeIssue({
+    provider: provider.agentId, cause: 'status_error', error: { runtimeAuthClassification: report }, occurredAt: FAILED_AT_MS,
+  });
+  const server = serveSession(sessionId, connectedServices, options.queuedBefore, issue);
+  const accountId = (profileId: string) => profileId === 'alias' ? 'acct-a' : `acct-${profileId}`;
   const effects: string[] = [];
   const persisted: Array<Readonly<{ sessionId: string; bindings: ConnectedServiceBindingsV1 }>> = [];
 
@@ -250,7 +267,7 @@ async function failOver(provider: Provider, options: Readonly<{ queuedBefore: re
   };
   const coordinator = new PerSessionFailoverCoordinator({
     loadGroup: async () => group,
-    resolveProviderAccountId: async (_serviceId, profileId) => profileId === 'alias' ? 'acct-a' : `acct-${profileId}`,
+    resolveProviderAccountId: async (_serviceId, profileId) => accountId(profileId),
     buildState: async () => ({
       serviceId, groupId, activeProfileId: 'a', generation: 1, runtimeStateRevision: 0,
       lastSwitchAt: null, lastSwitchReason: null,
@@ -308,8 +325,8 @@ async function failOver(provider: Provider, options: Readonly<{ queuedBefore: re
     interruptedOriginId,
     resumePromptMode,
     customResumePrompt: null,
-    recoveryKind: 'usage_limit',
-    runtimeAuthRecovery: { armedAtMs: ARMED_AT_MS, isCurrent: () => true, readActiveTurnId: () => FAILED_TURN_ID },
+    serviceId, recoveryKind: 'usage_limit',
+    runtimeAuthRecovery: { groupId, armedAtMs: ARMED_AT_MS, isCurrent: () => true, readActiveTurnId: () => FAILED_TURN_ID },
     resolveInterruption: ({ sessionId: continuedSessionId, action, switchReason }) =>
       resolveConnectedServiceContinuationInterruptionForSwitch({
         sessionId: continuedSessionId,
@@ -321,11 +338,12 @@ async function failOver(provider: Provider, options: Readonly<{ queuedBefore: re
   });
   const continuationTargets: unknown[] = [];
 
-  const report = withPerSessionMemberHomeReport({
-    session: { getMetadataSnapshot: () => ({ connectedServices }) },
-    launchSelection,
-    classification: provider.observe('a'),
-  });
+  const resolveProviderQualifiedRuntimeAuthFailureSource = ({ classification }: { classification: ConnectedServiceRuntimeFailureClassification }) =>
+    resolveRuntimeAuthFailureSourceProfile({
+      classification,
+      getGroupMembers: async () => group.members,
+      resolveProviderAccountIdentity: async profileId => ({ providerAccountId: accountId(profileId) }),
+    });
   // The recovery owner as the daemon runs it; called again for a replay of the same failure (the
   // durable scheduler retrying the same recovery intent, or a duplicate report of the same failure).
   const registeredSource = () => ({
@@ -340,7 +358,7 @@ async function failOver(provider: Provider, options: Readonly<{ queuedBefore: re
     switchesThisTurn: 0,
     classification,
     recoveryInvocationSource: options.registered ? 'scheduler_retry' : 'daemon_report',
-    resolveRegisteredRuntimeAuthFailureSource: registeredSource,
+    resolveRegisteredRuntimeAuthFailureSource: registeredSource, resolveProviderQualifiedRuntimeAuthFailureSource,
     runtimeAuthApply: { directLiveHotAuth: 'unsupported' } satisfies ConnectedServiceRuntimeAuthApplyCapability,
     switchCoordinator: coordinator,
     restartSession: async () => {
@@ -363,7 +381,7 @@ async function failOver(provider: Provider, options: Readonly<{ queuedBefore: re
       const intake = createRuntimeAuthFailureReportIntake({
         authorizeConnectedServiceRuntimeAuthFailure: input => authorizeConnectedServiceRuntimeAuthFailureSource({
           ...input, getChildren: () => [tracked], runtimeAuthApply: { directLiveHotAuth: 'unsupported' },
-          resolveRegisteredRuntimeAuthFailureSource: registeredSource,
+          resolveRegisteredRuntimeAuthFailureSource: registeredSource, resolveProviderQualifiedRuntimeAuthFailureSource,
         }),
         handleConnectedServiceRuntimeAuthFailure: async () => { throw new Error('unexpected in-band switch'); },
         runtimeAuthRecoveryScheduler: scheduler,

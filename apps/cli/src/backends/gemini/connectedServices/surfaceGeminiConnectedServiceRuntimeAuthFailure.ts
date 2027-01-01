@@ -1,3 +1,4 @@
+import { attributeMemberHomeFailure } from '@/daemon/connectedServices/runtimeAuth/markPerSessionMemberHomeFailureReport';
 import { buildUsageLimitIssueFingerprint } from '@happier-dev/protocol';
 import type { SessionTurnLifecycle } from '@/agent/runtime/session/turn/types';
 import { surfacePrimarySessionRuntimeIssue } from '@/agent/runtime/session/errors/surfacePrimarySessionRuntimeIssue';
@@ -27,6 +28,7 @@ import {
  */
 export type GeminiRuntimeAuthFailureSessionClient = Readonly<{
   sessionId: string;
+  getMetadataSnapshot?: () => unknown;
   sessionTurnLifecycle?: SessionTurnLifecycle;
   sendSessionEvent?: (event: Readonly<{ type: 'message'; message: string }>) => void;
 }>;
@@ -75,6 +77,7 @@ export function classifyGeminiConnectedServiceRuntimeAuthFailure(params: Readonl
 export async function surfaceGeminiConnectedServiceRuntimeAuthFailure(params: Readonly<{
   session: GeminiRuntimeAuthFailureSessionClient;
   classification: ConnectedServiceRuntimeFailureClassification;
+  env?: NodeJS.ProcessEnv;
   failedTurn?: Readonly<{ sessionSeq?: number | null }>;
   logPrefix?: string;
   /** Boundary injection for tests: daemon local-control notify + outbox dir. */
@@ -82,7 +85,7 @@ export async function surfaceGeminiConnectedServiceRuntimeAuthFailure(params: Re
   reportOutboxDir?: string;
 }>): Promise<ConnectedServiceRuntimeAuthFailureDaemonReport> {
   const logPrefix = params.logPrefix ?? '[gemini]';
-  let classification = params.classification;
+  let classification = attributeMemberHomeFailure(params.session, params.env ?? process.env, params.classification);
   if (params.failedTurn) {
     // Canonical terminal admission is synchronous; recovery must not wait for its durable write.
     void surfacePrimarySessionRuntimeIssue({ provider: 'gemini', cause: 'status_error', session: params.session,
@@ -130,6 +133,7 @@ export async function reportGeminiConnectedServiceRuntimeAuthFailureBestEffort(p
   try {
     const recoveryReport = await surfaceGeminiConnectedServiceRuntimeAuthFailure({
       session: params.session,
+      env: params.env,
       classification,
       ...(params.failedTurn ? { failedTurn: params.failedTurn } : {}),
       ...(params.logPrefix ? { logPrefix: params.logPrefix } : {}),

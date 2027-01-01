@@ -1689,8 +1689,10 @@ export async function handleConnectedServiceRuntimeAuthFailureForSession(input: 
     }
   }
   let memberHomeQuotaHandoff: SwitchAfterClassifiedFailureInput['memberHomeQuotaHandoff'];
-  if (sourceAuthorization.status === 'current_credential_revision'
-    && sourceAuthorization.sourceBinding.groupId && sourceAuthorization.sourceBinding.generation === null
+  if ((sourceAuthorization.status === 'current_credential_revision'
+      || (sourceAuthorization.status === 'authorized' && input.classification?.perSessionMemberHome
+        && input.classification.sourceProviderAccountId && sourceAuthorization.sourceAttribution !== 'unattributed'))
+    && sourceAuthorization.sourceBinding?.groupId && sourceAuthorization.sourceBinding.generation === null
     && input.classification?.kind === 'usage_limit' && input.classification.profileId) {
     // Keep the failed request's identity through the ordinary pool switch. Neither
     // a new token nor a registration change proves the account has quota.

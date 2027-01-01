@@ -358,22 +358,23 @@ export class PerSessionFailoverCoordinator {
     // Exclude every profile of the exhausted provider account, including aliases
     // and renewed credentials, from both replay and a fresh draw.
     const handoff = input.memberHomeQuotaHandoff;
-    const unavailable = new Set<string>();
+    let excludedAccount: ((profileId: string) => Promise<boolean>) | undefined;
     if (handoff) {
       const readAccount = this.deps.resolveProviderAccountId;
       const failedAccount = handoff.failedProviderAccountId?.trim()
-        || (failedProfileId && await readAccount?.(serviceId, failedProfileId));
+        || (failedProfileId && await readAccount?.(serviceId, failedProfileId).catch(() => null))?.trim();
       if (!failedProfileId || !failedAccount || !readAccount) {
         return { status: 'quota_proof_unavailable', generation: state.generation, activeProfileId: servingProfileId };
       }
-      unavailable.add(failedProfileId);
-      await Promise.all(state.members.map(async ({ profileId, enabled }) => {
-        if (!enabled || profileId === failedProfileId) return;
-        const account = await readAccount(serviceId, profileId).catch(() => null);
-        if (!account || account === failedAccount) unavailable.add(profileId);
-      }));
+      // Freeze the failed identity, never its membership. Credentials can change
+      // during a reservation, including on a profile that was eligible at draw.
+      excludedAccount = async profileId => {
+        if (profileId === failedProfileId) return true;
+        const account = (await readAccount(serviceId, profileId).catch(() => null))?.trim();
+        return !account || account === failedAccount;
+      };
       if (!pendingTarget && servingProfileId && servingProfileId === handoff.registeredProfileId
-        && !unavailable.has(servingProfileId)
+        && !(await excludedAccount(servingProfileId))
         && isPerSessionMemberEligible(state, servingProfileId, this.deps.nowMs(), this.deps.quotaFreshnessMs,
           state.requiredModelIds ?? [], state.policy.strategy === 'per_session_uniform')) {
         return { status: 'observed_generation', activeProfileId: servingProfileId, generation: state.generation };
@@ -394,7 +395,7 @@ export class PerSessionFailoverCoordinator {
     }
 
     if (!isPerSessionConnectedServiceAuthGroupStrategy(state.policy.strategy)) {
-      return await this.convertToSharedGroup({ input, sessionId, serviceId, binding, state, failedProfileId });
+      return await this.convertToSharedGroup({ input, sessionId, serviceId, binding, state, failedProfileId, excludedAccount });
     }
 
     // The pending target failed before adoption (spec A.5, T20). Its health is recorded above; its
@@ -408,7 +409,7 @@ export class PerSessionFailoverCoordinator {
     // report" is not eligibility.
     const targetRefused = pendingTarget !== null && !targetFailed && this.deps.daemonState.refusedDecisionIds.has(pendingTarget.decisionId);
     const targetSuperseded = pendingTarget !== null && !targetFailed && pendingTarget.home !== 'group'
-      && (targetRefused || unavailable.has(pendingTarget.profileId) || !isPerSessionMemberEligible(state, pendingTarget.profileId, this.deps.nowMs(), this.deps.quotaFreshnessMs, state.requiredModelIds ?? [], state.policy.strategy === 'per_session_uniform'));
+      && (targetRefused || (excludedAccount && await excludedAccount(pendingTarget.profileId)) || !isPerSessionMemberEligible(state, pendingTarget.profileId, this.deps.nowMs(), this.deps.quotaFreshnessMs, state.requiredModelIds ?? [], state.policy.strategy === 'per_session_uniform'));
     if (targetSuperseded) {
       this.deps.log?.(targetRefused ? 'per_session_replay_target_refused' : 'per_session_replay_target_ineligible', { decisionId: pendingTarget.decisionId, profileId: pendingTarget.profileId });
     }
@@ -450,7 +451,7 @@ export class PerSessionFailoverCoordinator {
     }
     // Earlier targets the next decision replaces keep custody, untouched, until it is adopted.
     const replacesDecisionIds = new Set<string>(targetReplaced ? [pendingTarget.decisionId] : []);
-    const excluded = new Set(unavailable);
+    const excluded = new Set<string>();
     if (targetReplaced) excluded.add(pendingTarget.profileId);
     let candidateReplay = replay && !(targetSuperseded && replay.decisionId === pendingTarget.decisionId) ? replay : null;
     let lastRefusal: Readonly<{ profileId: string; errorCode: string; diagnostics: unknown }> | null = null;
@@ -463,6 +464,7 @@ export class PerSessionFailoverCoordinator {
       );
       // C3 recheck: a reserved decision whose target is no longer eligible is replaced, not applied.
       const replayUsable = candidateReplay && !excluded.has(candidateReplay.proposal.profileId)
+        && (!excludedAccount || !(await excludedAccount(candidateReplay.proposal.profileId)))
         && (candidateReplay.proposal.custody === 'proposed' || eligible(candidateReplay.proposal.profileId)) ? candidateReplay : null;
       if (candidateReplay && !replayUsable) {
         this.deps.log?.('per_session_replay_target_ineligible', { decisionId: candidateReplay.decisionId, profileId: candidateReplay.proposal.profileId });
@@ -495,6 +497,7 @@ export class PerSessionFailoverCoordinator {
           ...(memberRevoked ? { replacementReason: 'member_revoked' as const } : {}),
           ...(drawState.requiredModelIds ? { requiredModelIds: drawState.requiredModelIds } : {}),
           ...(excluded.size > 0 ? { additionallyExcludedProfileIds: new Set(excluded) } : {}),
+          ...(excludedAccount ? { isAccountExcluded: excludedAccount } : {}),
           reservationApi: this.deps.reservationApi,
           recentFailedAttemptCountsByProfileId: this.recentFailedAttemptCounts(this.sessionKey(input)),
           // A definite conflict re-reads the group so the redraw uses current eligibility (A.5 R2).
@@ -537,7 +540,7 @@ export class PerSessionFailoverCoordinator {
       // or persistence: the canonical hold refusal (held or unreadable) and the target's current
       // membership, health, quota and exact-model eligibility (t_1b770ae5 holds; spec A.5 C3).
       const admission = await this.applicationRefusal({
-        serviceId, groupId: input.groupId, sessionId, profileId: proposal.profileId, eligibility: true,
+        serviceId, groupId: input.groupId, sessionId, profileId: proposal.profileId, eligibility: true, excludedAccount,
       });
       const refusal = admission.refusal;
       if (refusal) {
@@ -593,6 +596,7 @@ export class PerSessionFailoverCoordinator {
     sessionId: string;
     profileId: string;
     eligibility: boolean;
+    excludedAccount?: (profileId: string) => Promise<boolean>;
   }>): Promise<Readonly<{
     refusal: Readonly<{ errorCode: string; diagnostics: unknown }> | null;
     /** The state the verdict was made on (null when the group could not be read). */
@@ -607,6 +611,9 @@ export class PerSessionFailoverCoordinator {
       fresh, params.profileId, nowMs, this.deps.quotaFreshnessMs, fresh.requiredModelIds ?? [], fresh.policy.strategy === 'per_session_uniform',
     )) {
       return { refusal: { errorCode: 'per_session_target_ineligible_at_application', diagnostics: { profileId: params.profileId } }, fresh };
+    }
+    if (params.excludedAccount && await params.excludedAccount(params.profileId)) {
+      return { refusal: { errorCode: 'per_session_target_account_unavailable', diagnostics: { profileId: params.profileId } }, fresh };
     }
     return { refusal: null, fresh };
   }
@@ -625,18 +632,19 @@ export class PerSessionFailoverCoordinator {
     binding: PerSessionSessionBinding;
     state: ConnectedServiceAuthGroupSwitchState;
     failedProfileId: string | null;
+    excludedAccount?: (profileId: string) => Promise<boolean>;
   }>): Promise<ConnectedServiceAuthGroupSwitchResult> {
     const pending = params.binding.materializedAssignment;
     if (pending?.home === 'group' && pending.profileId !== params.failedProfileId) {
       // A durable retry replays the old runner's original report, so the report proves nothing about
       // the restart; only the current runner's recorded launch bindings do (HPI-32).
       const mode = replayedApplicationMode(pending, undefined, params.binding);
-      if (mode === 'spawn_next_turn') {
+      if (mode === 'spawn_next_turn' || params.excludedAccount) {
         // The conversion's launch has not been performed, so replaying it requests a fresh effect, which
         // current holds govern exactly as for a first conversion (HPI-45). The committed target and the
         // last proved member are left untouched; a launch already performed awaits adoption instead.
         const { refusal } = await this.applicationRefusal({
-          serviceId: params.serviceId, groupId: params.input.groupId, sessionId: params.sessionId, profileId: pending.profileId, eligibility: false,
+          serviceId: params.serviceId, groupId: params.input.groupId, sessionId: params.sessionId, profileId: pending.profileId, eligibility: false, excludedAccount: params.excludedAccount,
         });
         if (refusal) {
           return {
@@ -657,7 +665,7 @@ export class PerSessionFailoverCoordinator {
     }
     // The shared member's own eligibility is the shared pipeline's; holds still govern this application.
     const { refusal } = await this.applicationRefusal({
-      serviceId: params.serviceId, groupId: params.input.groupId, sessionId: params.sessionId, profileId: target, eligibility: false,
+      serviceId: params.serviceId, groupId: params.input.groupId, sessionId: params.sessionId, profileId: target, eligibility: false, excludedAccount: params.excludedAccount,
     });
     if (refusal) {
       return { status: 'generation_apply_failed', activeProfileId: target, generation, errorCode: refusal.errorCode, diagnostics: refusal.diagnostics };

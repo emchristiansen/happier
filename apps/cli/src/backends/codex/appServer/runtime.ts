@@ -1,3 +1,4 @@
+import { attributeMemberHomeFailure } from '@/daemon/connectedServices/runtimeAuth/markPerSessionMemberHomeFailureReport';
 import { randomUUID } from 'node:crypto';
 import { canPublishSessionResumeIdentity } from '@/session/metadata/sessionIdentityPublication';
 import { join } from 'node:path';
@@ -1031,6 +1032,8 @@ function createCodexAppServerTurnFailure(
     > | null,
     /** The reset of a rate-limit read proven to describe this turn's account, read at the failure. */
     provenUsageLimitResetAtMs: number | null,
+    session: RuntimeSession,
+    env: NodeJS.ProcessEnv,
 ): Error {
     const payload = readCodexAppServerErrorPayload(value);
     const observedClassification = classifyCodexConnectedServiceAuthFailure({
@@ -1050,7 +1053,7 @@ function createCodexAppServerTurnFailure(
             : null,
     });
     const runtimeAuthClassification = withCodexUsageLimitResetFromRateLimits({
-        classification: observedClassification,
+        classification: observedClassification && attributeMemberHomeFailure(session, env, observedClassification),
         provenResetAtMs: provenUsageLimitResetAtMs,
     });
     return new CodexAppServerTurnFailure(
@@ -3701,6 +3704,8 @@ export function createCodexAppServerRuntime(params: Readonly<{
                 notificationParams,
                 identityAtStart,
                 provenUsageLimitResetAtMs,
+                params.session,
+                runtimeEnv,
             );
             // Context-window compaction retries are still local to the prompt
             // operation. All connected-service failures settle and report here.

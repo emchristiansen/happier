@@ -10071,9 +10071,14 @@ describe('createOpenCodeServerRuntime', () => {
     expect(JSON.stringify(session.sessionTurnLifecycle.failTurn.mock.calls)).toContain('Model not found: openai/does_not_exist');
   });
 
-  it('maps structured OpenCode usage-limit session errors into runtime issue details', async () => {
+  it.each(['profile', 'group'])('maps structured OpenCode usage-limit session errors on a %s launch', async (kind) => {
+    mockNotifyDaemonConnectedServiceRuntimeAuthFailure.mockClear();
     const client = createFakeClient();
     const session = createFakeSession('happy_sess_opencode_usage_error');
+    session.getMetadataSnapshot().connectedServices = { v: 1, bindingsByServiceId: {
+      openai: { source: 'connected', selection: 'group', groupId: 'team-pool',
+        member: { assignment: 'per_session', profileId: 'primary', decisionId: 'spawn-1', reason: 'initial_sampled', appliedAtMs: 1 } },
+    } };
     const acceptedIssues: Array<import('@happier-dev/protocol').SessionRuntimeIssueV1> = [];
     const lifecycle = createSessionTurnLifecycle({ sessionId: session.sessionId, enqueueSessionTurn: async (mutation) => {
       if (mutation.action === 'fail' && mutation.issue) acceptedIssues.push(mutation.issue);
@@ -10086,7 +10091,9 @@ describe('createOpenCodeServerRuntime', () => {
     const runtime = createOpenCodeServerRuntime({
       directory: '/tmp',
       env: {
-        [HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY]: JSON.stringify([{
+        [HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY]: JSON.stringify([kind === 'profile'
+          ? { kind, serviceId: 'openai', profileId: 'primary', credentialRevision: 'csr_abcdefghijklmnopqrstuv' }
+          : {
           kind: 'group',
           serviceId: 'openai',
           groupId: 'team-pool',
@@ -10168,6 +10175,7 @@ describe('createOpenCodeServerRuntime', () => {
       sessionId: 'happy_sess_opencode_usage_error',
       switchesThisTurn: 0,
       classification: expect.objectContaining({
+        ...(kind === 'profile' ? { perSessionMemberHome: true, credentialRevision: 'csr_abcdefghijklmnopqrstuv' } : {}),
         runtimeIssueFingerprint: buildUsageLimitIssueFingerprint(acceptedIssues[0]!),
         kind: 'usage_limit',
         serviceId: 'openai',

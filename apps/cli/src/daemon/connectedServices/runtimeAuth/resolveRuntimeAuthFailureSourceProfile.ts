@@ -1,7 +1,7 @@
 import { connectedServiceUsageRequiresOrganizationId, ConnectedServiceIdSchema } from '@happier-dev/protocol';
 import { logger } from '@/ui/logger';
 import type { ConnectedServiceRuntimeFailureClassification } from './types';
-import { resolveConnectedServiceGroupMemberByProviderAccountId, type ConnectedServiceGroupMemberProviderAccountIdentity } from '../shared/resolveConnectedServiceGroupMemberByProviderAccountId';
+import { resolveConnectedServiceGroupMemberProviderAccountResolution, type ConnectedServiceGroupMemberProviderAccountIdentity } from '../shared/resolveConnectedServiceGroupMemberByProviderAccountId';
 
 type RuntimeAuthFailureGroupMember = Readonly<{
   profileId: string;
@@ -17,8 +17,8 @@ function readNonEmptyString(value: unknown): string | null {
  *
  * Shared provider auth surfaces can advance while a long-lived runner keeps its original
  * selection environment. The provider account context observed from the live auth surface
- * identifies the failed member only when it uniquely matches current credentials. Unknown or
- * ambiguous context cannot authorize the launch tuple. Group generation and credential revision
+ * can identify an exhausted account even if several member homes share it. Only a unique
+ * match can redirect the reported profile. Group generation and credential revision
  * are removed when the matching member differs; exact-runtime providers can then re-establish
  * their stronger tuple through their existing live-source resolver.
  */
@@ -68,13 +68,22 @@ export async function resolveRuntimeAuthFailureSourceProfile(input: Readonly<{
   }
   if (!members || members.length === 0) return unproven('group_members_unavailable');
 
-  const sourceProfileId = await resolveConnectedServiceGroupMemberByProviderAccountId({
-    providerAccountId: hasProviderEvidence ? null : sourceProviderAccountId,
+  const accountQualifiedMemberQuota = input.classification.kind === 'usage_limit'
+    && input.classification.perSessionMemberHome && input.classification.profileId
+    && input.classification.credentialRevision && input.classification.groupGeneration == null
+    && sourceProviderAccountId && (!hasProviderEvidence || capturedOrganizationId === providerReportedOrganizationId);
+  const resolution = await resolveConnectedServiceGroupMemberProviderAccountResolution({
+    providerAccountId: hasProviderEvidence && !accountQualifiedMemberQuota ? null : sourceProviderAccountId,
     providerOrganizationId: providerReportedOrganizationId ?? capturedOrganizationId,
     members,
     resolveProviderAccountIdentity: input.resolveProviderAccountIdentity,
   });
-  if (!sourceProfileId) return unproven('member_identity_ambiguous_or_unknown');
+  // An account-qualified member-home quota failure needs the exhausted account,
+  // not a unique alias. Preserve the runner's tuple for registration checks.
+  // Organization-only evidence still cannot identify a shared account.
+  if (resolution.kind === 'ambiguous' && accountQualifiedMemberQuota) return input.classification;
+  if (resolution.kind !== 'unique_member') return unproven('member_identity_ambiguous_or_unknown');
+  const sourceProfileId = resolution.profileId;
   if (sourceProfileId === readNonEmptyString(input.classification.profileId)) {
     return input.classification;
   }

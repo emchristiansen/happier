@@ -112,6 +112,8 @@ export type DecidePerSessionGroupMemberInput = Readonly<{
   recentFailedAttemptCountsByProfileId: ReadonlyMap<string, number>;
   /** Members the caller already found ineligible for this decision (e.g. a pending target). */
   additionallyExcludedProfileIds?: ReadonlySet<string>;
+  /** Resolve live account ownership after reservation reads and on every redraw. */
+  isAccountExcluded?: (profileId: string) => Promise<boolean>;
   reservationApi: ConnectedServiceAssignmentReservationApi | null;
   /** Counts of this daemon's own live decisions, used only in degraded mode. */
   localReservationCountsByProfileId: () => ReadonlyMap<string, number>;
@@ -285,7 +287,7 @@ export async function decidePerSessionGroupMember(input: DecidePerSessionGroupMe
   // step 7, T22): every candidate's score, reservation count and probability, τ, δ and the choice.
   let lastDraw: ConnectedServiceAuthGroupCandidateSelection['perSessionDecision'] | null = null;
   let lastExcluded: ConnectedServiceAuthGroupCandidateSelection['excluded'] = [];
-  const choose = (counts: ReadonlyMap<string, number>, useDegraded: boolean): Choice | ConnectedServiceAuthGroupCandidateSelection => {
+  const choose = async (counts: ReadonlyMap<string, number>, useDegraded: boolean): Promise<Choice | ConnectedServiceAuthGroupCandidateSelection> => {
     lastDraw = null;
     if (namedStartEligible) {
       // An eligible explicit start is not a weighted draw.
@@ -295,6 +297,14 @@ export async function decidePerSessionGroupMember(input: DecidePerSessionGroupMe
         probability: null,
         ...resolveConnectedServiceAuthGroupSoftmaxParameters(input.policy, useDegraded),
       };
+    }
+    const isAccountExcluded = input.isAccountExcluded;
+    if (isAccountExcluded) {
+      const excluded = new Set(input.additionallyExcludedProfileIds);
+      await Promise.all(current.members.map(async ({ profileId, enabled }) => {
+        if (enabled && !excluded.has(profileId) && await isAccountExcluded(profileId)) excluded.add(profileId);
+      }));
+      current = { ...current, additionallyExcludedProfileIds: excluded };
     }
     const selection = drawMember(current, {
       counts,
@@ -358,7 +368,7 @@ export async function decidePerSessionGroupMember(input: DecidePerSessionGroupMe
     });
   };
   const degradedFrom = async (proposalRevision: number): Promise<PerSessionAssignmentDecision> => {
-    const degradedChoice = choose(localCounts(), true);
+    const degradedChoice = await choose(localCounts(), true);
     if (!isChoice(degradedChoice)) return { kind: 'no_candidate', selection: degradedChoice };
     const proposal = { ...proposalFrom(degradedChoice, proposalRevision, 'local_degraded', null), custody: 'local_degraded' as const };
     await input.persistProposal(proposal);
@@ -385,7 +395,7 @@ export async function decidePerSessionGroupMember(input: DecidePerSessionGroupMe
     }
     // R5: nothing has been sent for this decision, so a failed read permits local degraded selection.
     if (!snapshot) return await degradedFrom(1);
-    const first = choose(countLiveReservations(snapshot.reservations, input.nowMs(), input.decisionId), false);
+    const first = await choose(countLiveReservations(snapshot.reservations, input.nowMs(), input.decisionId), false);
     if (!isChoice(first)) return { kind: 'no_candidate', selection: first };
     proposal = proposedFrom(first, 1, snapshot.reservationRevision);
     await input.persistProposal(proposal);
@@ -481,7 +491,7 @@ export async function decidePerSessionGroupMember(input: DecidePerSessionGroupMe
       const next: Choice | ConnectedServiceAuthGroupCandidateSelection = proposal.reason === 'initial_requested' && namedStartEligible
         // A named start that is still eligible keeps its requested target through revision conflicts.
         ? proposal
-        : choose(countLiveReservations(put.reservations, input.nowMs(), input.decisionId), false);
+        : await choose(countLiveReservations(put.reservations, input.nowMs(), input.decisionId), false);
       if (!isChoice(next)) return { kind: 'no_candidate', selection: next };
       proposal = proposedFrom(next, proposal.proposalRevision + 1, put.reservationRevision);
       await input.persistProposal(proposal);

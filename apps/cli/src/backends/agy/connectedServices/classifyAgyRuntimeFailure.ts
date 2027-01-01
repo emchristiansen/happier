@@ -199,14 +199,21 @@ export function classifyAgyAssistantTurnFailure(params: Readonly<{
   return new AgyTurnFailure(message, classification ?? undefined, transient ? TRANSIENT_NOT_FOUND_CONTINUATION : undefined);
 }
 
+/** Raw ACP errors lack the classification carried by assistant failure chunks. */
+export function prepareAgyTurnFailure(error: unknown, processEnv: NodeJS.ProcessEnv): unknown {
+  if (error instanceof AgyTurnFailure) return error;
+  const selection = findConnectedServiceChildSelection(processEnv, 'antigravity');
+  if (!selection) return error;
+  const classification = classifyAgyRuntimeFailure({ target: { agentId: 'agy' }, error, selection });
+  return classification ? new AgyTurnFailure(failureText(error) ?? '', classification) : error;
+}
+
 /** Report the accepted failure of a connected-account turn; the daemon owns recovery. */
 export async function reportAgyTurnFailure(params: Readonly<{ error: unknown; issue?: SessionRuntimeIssueV1 | null; sessionId: string | null; session: AcpRuntimeSessionClient; processEnv: NodeJS.ProcessEnv }>): Promise<void> {
   const selection = findConnectedServiceChildSelection(params.processEnv, 'antigravity');
   if (!selection || !params.sessionId) return;
-  // A failed turn carries the classification made from all of its evidence; other errors are read here.
-  const classified = params.error instanceof AgyTurnFailure
-    ? params.error.runtimeAuthClassification ?? null
-    : classifyAgyRuntimeFailure({ target: { agentId: 'agy' }, error: params.error, selection });
+  const failure = prepareAgyTurnFailure(params.error, params.processEnv);
+  const classified = failure instanceof AgyTurnFailure ? failure.runtimeAuthClassification : null;
   if (!classified) return;
   const classification = withPerSessionMemberHomeReport({
     session: params.session,

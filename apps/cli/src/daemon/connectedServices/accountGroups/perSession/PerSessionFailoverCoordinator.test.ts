@@ -125,12 +125,48 @@ async function fixture(options: Readonly<{
   const coordinator = new PerSessionFailoverCoordinator(deps);
   // The daemon builds a coordinator for each failure call, sharing one daemon state.
   const freshCoordinator = () => new PerSessionFailoverCoordinator(deps);
-  return { coordinator, freshCoordinator, ledger, applyAssignment, recordFailure, switchSharedGroup, getBinding: () => binding };
+  return { deps, coordinator, freshCoordinator, ledger, applyAssignment, recordFailure, switchSharedGroup, getBinding: () => binding };
 }
 
 const failure = { sessionId: 's-1', serviceId: 'claude-subscription', groupId: 'pool', reason: 'usage_limit', observedProfileId: 'a' } as const;
 
 describe('PerSessionFailoverCoordinator', () => {
+  it.each(['conflict', 'reserved', 'new alias'] as const)('checks account identity again after reservation (%s)', async (stage) => {
+    const { deps, applyAssignment } = await fixture({ uniformSample: () => 0 });
+    const { api } = reservationService();
+    const draws: string[] = [];
+    const coordinator = new PerSessionFailoverCoordinator({
+      ...deps,
+      buildState: async (loaded, sessionId) => {
+        const state = await deps.buildState(loaded, sessionId);
+        if (stage !== 'new alias' || !draws.length) return state;
+        return {
+          ...state,
+          members: state.members.map(member => member.profileId === 'b' ? { ...member, profileId: 'alias' } : member),
+          memberStatesByProfileId: new Map(state.memberStatesByProfileId).set('alias', state.memberStatesByProfileId.get('b')!),
+        };
+      },
+      resolveProviderAccountId: async (_, profile) =>
+        profile === 'alias' || (profile === 'b' && draws.length > 0) ? 'acct-a' : `acct-${profile}`,
+      reservationApi: {
+        ...api,
+        putAssignmentReservation: async request => {
+          draws.push(request.body.profileId);
+          if (draws.length === 1 && stage !== 'reserved') {
+            return { kind: 'conflict', reservationRevision: 1, reservations: [] };
+          }
+          return api.putAssignmentReservation(request);
+        },
+      },
+    });
+    const result = await coordinator.switchAfterClassifiedFailure({
+      ...failure, memberHomeQuotaHandoff: { registeredProfileId: 'a', failedProviderAccountId: 'acct-a' },
+    });
+    expect(draws).toEqual(['b', 'c']);
+    expect(result).toMatchObject({ status: 'switched', activeProfileId: 'c' });
+    expect(applyAssignment).toHaveBeenCalledTimes(1);
+  });
+
   it('owns sessions in per_session_softmax groups and sessions that still carry their own assignment', async () => {
     expect(await (await fixture()).coordinator.owns(failure)).toBe(true);
     // A shared (never-assigned) session in a non-per-session group belongs to the shared pipeline.

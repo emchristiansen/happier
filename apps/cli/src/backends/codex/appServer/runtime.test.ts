@@ -9976,7 +9976,7 @@ describe('createCodexAppServerRuntime', () => {
         }));
     });
 
-    it('reports the canonical failed-turn fingerprint to group recovery and admits the next failed turn', async () => {
+    it.each(['profile', 'group'])('reports the canonical failed-turn fingerprint to group recovery on a %s launch', async (kind) => {
         const { root, fakeAppServer } = await createRuntimeFixture('happier-codex-canonical-failure-witness-');
         const failedIssues: SessionRuntimeIssueV1[] = [];
         let releaseFailureWrite: () => void = () => {};
@@ -9992,15 +9992,24 @@ describe('createCodexAppServerRuntime', () => {
         });
         const reports: Array<Parameters<NonNullable<Parameters<typeof createCodexAppServerRuntime>[0]['onUsageLimitGroupRecovery']>>[0]> = [];
         const runtime = createCodexAppServerRuntime({
-            directory: root, processEnv: createCodexAppServerProcessEnv(fakeAppServer), onThinkingChange: () => {},
+            directory: root, processEnv: createCodexAppServerProcessEnv(fakeAppServer, {
+                HAPPIER_CONNECTED_SERVICE_SELECTIONS_JSON: JSON.stringify([kind === 'profile'
+                    ? { kind, serviceId: 'openai-codex', profileId: 'primary', credentialRevision: 'csr_aaaaaaaaaaaaaaaaaaaaaa' }
+                    : { kind, serviceId: 'openai-codex', groupId: 'pool', generation: 1, activeProfileId: 'primary', fallbackProfileId: 'backup' }]),
+            }), onThinkingChange: () => {},
             initialConnectedServiceRuntimeIdentity: { serviceId: 'openai-codex', activeAccountId: 'provider-user',
-                profileId: 'primary', groupId: 'pool', generation: 1, credentialFingerprint: 'sha256:account1',
+                profileId: 'primary', ...(kind === 'group' ? { groupId: 'pool', generation: 1 } : {}),
+                credentialRevision: 'csr_aaaaaaaaaaaaaaaaaaaaaa', credentialFingerprint: 'sha256:account1',
                 source: 'spawn_selection', accountLabel: null },
             onUsageLimitGroupRecovery: async (report) => {
                 reports.push(report);
                 return { handled: false, report: null, statusCode: null, statusMessage: null };
             },
             session: { sessionId: 'canonical-failure-session', updateMetadata: async () => {}, sessionTurnLifecycle,
+                getMetadataSnapshot: () => ({ connectedServices: { v: 1, bindingsByServiceId: {
+                    'openai-codex': { source: 'connected', selection: 'group', groupId: 'pool',
+                        member: { assignment: 'per_session', profileId: 'primary', decisionId: 'spawn-1', reason: 'initial_sampled', appliedAtMs: 1 } },
+                } } }),
                 sendCodexMessage: () => {}, sendSessionEvent: () => {} } as unknown as Parameters<typeof createCodexAppServerRuntime>[0]['session'],
         });
         try {
@@ -10018,7 +10027,12 @@ describe('createCodexAppServerRuntime', () => {
                 const issue = failedIssues[turn];
                 if (!issue) throw new Error('Missing canonical failed-turn issue');
                 const fingerprint = buildUsageLimitIssueFingerprint(issue);
-                if (turn === 0) expect(reports[0]?.classification).toMatchObject({ runtimeIssueFingerprint: fingerprint });
+                if (turn === 0) {
+                    const source = { serviceId: 'openai-codex', profileId: 'primary', groupId: 'pool' };
+                    expect(issue.usageLimit?.connectedService).toEqual(source);
+                    expect(reports[0]?.classification).toMatchObject({ ...source, runtimeIssueFingerprint: fingerprint,
+                        ...(kind === 'profile' ? { perSessionMemberHome: true } : {}) });
+                }
                 expect(await expected).toMatchObject({ runtimeAuthClassification: { runtimeIssueFingerprint: fingerprint } });
             }
             expect(buildUsageLimitIssueFingerprint(failedIssues[1]!)).not.toBe(buildUsageLimitIssueFingerprint(failedIssues[0]!));

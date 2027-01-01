@@ -139,7 +139,7 @@ describe('classifyGeminiConnectedServiceRuntimeAuthFailure', () => {
 });
 
 describe('surfaceGeminiConnectedServiceRuntimeAuthFailure', () => {
-  it('reports each accepted terminal quota occurrence without waiting for durable failure publication', async () => {
+  it.each(['group', 'profile'])('reports each accepted terminal quota occurrence on a %s launch without waiting for durable publication', async (kind) => {
     const reportOutboxDir = await mkdtemp(join(tmpdir(), 'gemini-failure-occurrences-'));
     let releaseWrite: () => void = () => {};
     const writePending = new Promise<void>((resolve) => { releaseWrite = resolve; });
@@ -147,19 +147,35 @@ describe('surfaceGeminiConnectedServiceRuntimeAuthFailure', () => {
     const lifecycle = createSessionTurnLifecycle({ sessionId: 'gemini-occurrences', enqueueSessionTurn: async (mutation) => {
       if (mutation.action === 'fail' && mutation.issue) { acceptedIssues.push(mutation.issue); await writePending; }
     } });
-    const session = { ...buildSessionClient(), sessionTurnLifecycle: lifecycle };
+    const session = { ...buildSessionClient(), sessionTurnLifecycle: lifecycle,
+      getMetadataSnapshot: () => ({ connectedServices: { v: 1, bindingsByServiceId: {
+        gemini: { source: 'connected', selection: 'group', groupId: 'gemini-main',
+          member: { assignment: 'per_session', profileId: 'leeroy', decisionId: 'spawn-1', reason: 'initial_sampled', appliedAtMs: 1 } },
+      } } }),
+    };
+    const env = kind === 'group' ? GEMINI_GROUP_SELECTION_ENV : {
+      ...GEMINI_GROUP_SELECTION_ENV,
+      HAPPIER_CONNECTED_SERVICE_SELECTIONS_JSON: JSON.stringify([
+        { kind, serviceId: 'gemini', profileId: 'leeroy', credentialRevision: 'csr_abcdefghijklmnopqrstuv' },
+      ]),
+    };
     const classification = classifyGeminiConnectedServiceRuntimeAuthFailure({
-      error: { status: 429, message: 'RESOURCE_EXHAUSTED' }, env: GEMINI_GROUP_SELECTION_ENV });
+      error: { status: 429, message: 'RESOURCE_EXHAUSTED' }, env });
     if (!classification) throw new Error('Expected quota classification');
     const fingerprints: Array<string | null | undefined> = [];
     try {
       for (let turn = 0; turn < 2; turn += 1) {
         await lifecycle.beginTurn({ provider: 'gemini' });
-        for (let observer = 0; observer < 2; observer += 1) await surfaceGeminiConnectedServiceRuntimeAuthFailure({ session, classification, failedTurn: {},
+        for (let observer = 0; observer < 2; observer += 1) await surfaceGeminiConnectedServiceRuntimeAuthFailure({ session, env, classification, failedTurn: {},
           reportOutboxDir, notify: async (body) => {
+            expect(body.classification).toMatchObject({ groupId: 'gemini-main',
+              ...(kind === 'profile' ? { perSessionMemberHome: true } : {}) });
             fingerprints.push(sanitizeConnectedServiceRuntimeFailureClassification(body.classification)?.runtimeIssueFingerprint);
             return { ok: true, result: { status: 'recovery_superseded', reason: 'source_tuple_mismatch', serviceId: 'gemini' } };
           } });
+      }
+      for (const issue of acceptedIssues) {
+        expect(issue.usageLimit?.connectedService).toEqual({ serviceId: 'gemini', profileId: 'leeroy', groupId: 'gemini-main' });
       }
       expect(fingerprints).toEqual(acceptedIssues.map((issue) => buildUsageLimitIssueFingerprint(issue)));
       expect(fingerprints).toHaveLength(2);

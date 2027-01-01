@@ -1,3 +1,4 @@
+import { createTestMetadata } from '@/testkit/backends/sessionMetadata';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -2145,10 +2146,12 @@ describe('PiRpcBackend prompt error handling', () => {
   });
 
   it.each([
+    { memberHome: true, kind: 'usage_limit', serviceId: 'claude-subscription', profileId: 'claude-primary', groupId: 'claude-main', script: makeFakePiRpcUsageLimitScript },
     { kind: 'usage_limit', serviceId: 'claude-subscription', profileId: 'claude-primary', groupId: 'claude-main', script: makeFakePiRpcUsageLimitScript },
     { kind: 'dependency_failure', serviceId: 'openai-codex', profileId: 'codex-primary', groupId: 'codex-main', script: makeFakePiRpcCompactionDependencyFailureScript },
     { kind: 'rate_limit', serviceId: 'openai-codex', profileId: 'codex-primary', groupId: 'codex-main', script: (dir: string) => makeFakePiRpcStructuredTurnFailedScript(dir, { usageLimit: true }) },
   ] as const)('reports accepted Pi $kind with the exact canonical failed-turn issue fingerprint', async (input) => {
+    const memberHome = 'memberHome' in input;
     const workDir = makeTempDir('happier-pi-rpc-canonical-limit-');
     tempDirs.push(workDir);
     daemonBoundary.outboxRoot = workDir;
@@ -2161,7 +2164,9 @@ describe('PiRpcBackend prompt error handling', () => {
       enqueueSessionTurn: async (mutation) => { mutations.push(mutation); },
     });
     const env = { HAPPIER_PI_RPC_COMPACTION_RESUME_GRACE_MS: '10', [HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY]: JSON.stringify([
-      { kind: 'group', serviceId: input.serviceId, groupId: input.groupId, activeProfileId: input.profileId, fallbackProfileId: 'fallback', generation: 4 },
+      memberHome
+        ? { kind: 'profile', serviceId: input.serviceId, profileId: input.profileId, credentialRevision: 'csr_abcdefghijklmnopqrstuv' }
+        : { kind: 'group', serviceId: input.serviceId, groupId: input.groupId, activeProfileId: input.profileId, fallbackProfileId: 'fallback', generation: 4 },
       { kind: 'profile', serviceId: input.serviceId === 'openai-codex' ? 'claude-subscription' : 'openai-codex', profileId: 'other-provider' },
     ]) };
     const backend = new PiRpcBackend({ cwd: workDir, command: process.execPath, args: [fakeScript],
@@ -2169,6 +2174,10 @@ describe('PiRpcBackend prompt error handling', () => {
     const runtime = createTestAcpRuntime({ provider: 'pi', directory: workDir,
       happierSessionId, processEnv: env,
       session: { ...createBasicSessionClientWithOverrides({
+        getMetadataSnapshot: () => createTestMetadata({ flavor: 'pi', connectedServices: { v: 1, bindingsByServiceId: {
+          [input.serviceId]: { source: 'connected', selection: 'group', groupId: input.groupId,
+            member: { assignment: 'per_session', profileId: input.profileId, decisionId: 'spawn-1', reason: 'initial_sampled', appliedAtMs: 1 } },
+        } } }),
         sendAgentMessage: (provider, body) => {
           void sessionTurnLifecycle.observeAcpLifecycleMarker({ provider, body }).pendingWrite;
         },
@@ -2187,6 +2196,11 @@ describe('PiRpcBackend prompt error handling', () => {
       }
       const issues = mutations.flatMap((mutation) => mutation.action === 'fail' && mutation.issue ? [mutation.issue] : []);
       expect(issues).toHaveLength(2);
+      if (memberHome) for (const issue of issues) {
+        expect(issue.usageLimit?.connectedService).toEqual({
+          serviceId: input.serviceId, profileId: input.profileId, groupId: input.groupId,
+        });
+      }
       const fingerprints = issues.map((issue) => buildUsageLimitIssueFingerprint(issue));
       expect(new Set(fingerprints).size).toBe(2);
       await vi.waitFor(() => {
@@ -2196,6 +2210,7 @@ describe('PiRpcBackend prompt error handling', () => {
         expect(reports).toEqual(expect.arrayContaining(fingerprints.map((runtimeIssueFingerprint) => expect.objectContaining({
           sessionId: happierSessionId, classification: expect.objectContaining({
             kind: input.kind, serviceId: input.serviceId, profileId: input.profileId, groupId: input.groupId,
+            ...(memberHome ? { perSessionMemberHome: true, credentialRevision: 'csr_abcdefghijklmnopqrstuv' } : {}),
             runtimeIssueFingerprint,
           }),
         }))));
