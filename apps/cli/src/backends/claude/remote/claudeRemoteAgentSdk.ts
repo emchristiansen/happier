@@ -1703,9 +1703,13 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
         // result. Read-ahead must neither hide outstanding work nor release a
         // waiting send before the corresponding transcript boundary.
         const rootTools = { toolUseIds: new Set<string>(), toolResultIds: new Set<string>() };
+        // A streamed tool proposal can be replaced before Claude assembles the call.
+        // It protects the busy window, but may never produce its own tool_result.
+        const streamedRootToolIds = new Set<string>();
         // A primary start still buffered behind a result belongs to its successor.
         // An interrupt can cancel only calls already present at its result.
         const pendingRootStarts = new Set<object>();
+        const hasRootWork = () => pendingRootStarts.size > 0 || rootTools.toolUseIds.size > 0 || streamedRootToolIds.size > 0;
         const toolsAtResult = new WeakMap<object, string[]>();
         let rootWork: AbortController | null = null;
         let deferredRelease: (() => Promise<void>) | null = null;
@@ -1715,6 +1719,9 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
             );
         };
         const removeCompletedTools = () => {
+            for (const id of streamedRootToolIds) {
+                if (rootTools.toolUseIds.has(id) || rootTools.toolResultIds.has(id)) streamedRootToolIds.delete(id);
+            }
             // A late assembled tool_use can repeat a streamed call after its result.
             for (const id of rootTools.toolUseIds) {
                 if (rootTools.toolResultIds.has(id)) rootTools.toolUseIds.delete(id);
@@ -1723,7 +1730,9 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
         const observeRootTools = (message: unknown) => {
             if (!isRecordObject(message) || !isLivePrimaryClaudeProviderMessage(message, providerActivityLedger.isOwnedSessionId)) return;
             if (message.type === 'result') {
-                if (rootTools.toolUseIds.size) toolsAtResult.set(message, [...rootTools.toolUseIds]);
+                if (rootTools.toolUseIds.size || streamedRootToolIds.size) {
+                    toolsAtResult.set(message, [...rootTools.toolUseIds, ...streamedRootToolIds]);
+                }
                 return;
             }
             if (message.type === 'stream_event' && isRecordObject(message.event) && message.event.type === 'message_start'
@@ -1731,19 +1740,19 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                 pendingRootStarts.add(message);
             } else if (message.type === 'stream_event') {
                 const start = extractToolUseStartFromStreamEvent(message);
-                if (!start || rootTools.toolResultIds.has(start.id)) return;
-                rootTools.toolUseIds.add(start.id);
+                if (!start || rootTools.toolResultIds.has(start.id) || rootTools.toolUseIds.has(start.id)) return;
+                streamedRootToolIds.add(start.id);
             } else if (message.type === 'assistant') {
                 recordSeenToolBlocks(message as SDKMessage, rootTools);
                 removeCompletedTools();
             } else return;
-            if (!rootWork && (pendingRootStarts.size || rootTools.toolUseIds.size)) {
+            if (!rootWork && hasRootWork()) {
                 rootWork = new AbortController();
                 refreshPendingRecovery();
             }
         };
         const clearRootWorkIfDrained = () => {
-            if (pendingRootStarts.size || rootTools.toolUseIds.size) return;
+            if (hasRootWork()) return;
             rootWork?.abort();
             rootWork = null;
         };
@@ -2716,6 +2725,12 @@ Current model: ${lastAppliedRuntimeSettings.model ?? 'provider default'}.${messa
                 // every terminal effect below (failure, completion mark, release, interrupt consumption).
                 if (!resultAdmission.ownsForeground && !resultAdmission.retainForeground) {
                     continue;
+                }
+                if (resultAdmission.ownsForeground) {
+                    // Retire only proposals already seen at this result. Read-ahead may
+                    // have observed a successor, or promoted a proposal to a real call.
+                    for (const id of toolsAtResult.get(message) ?? []) streamedRootToolIds.delete(id);
+                    clearRootWorkIfDrained();
                 }
                 const failure = readAgentSdkResultFailure(message);
                 // Decided once on arrival (admitResult), before the failure taps above.

@@ -510,6 +510,81 @@ const root = { session_id: 'native', parent_tool_use_id: null };
 const terminal = { ...root, type: 'result', subtype: 'success', stop_reason: 'end_turn', queued_turn_count: 0 };
 const readTool = { ...root, type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'read', name: 'Read', input: {} }] } };
 
+it('releases interrupt_and_send and the following input after Claude replaces a streamed tool ID', async () => {
+    const harness = createComposedHarness();
+    const { queue, consumer } = createInputQueue();
+    const controller = new AbortController();
+    const stop = createDeferred<void>();
+    const interrupted = createDeferred<void>();
+    const ready = vi.fn();
+    const accepted: string[] = [];
+    const received: unknown[] = [];
+    const mode = makeMode();
+    const createQuery = (({ prompt }: Parameters<CreateQuery>[0]) => ({
+        async *[Symbol.asyncIterator]() {
+            const input = (prompt as AsyncIterable<SDKUserMessage>)[Symbol.asyncIterator]();
+            const first = await input.next();
+            yield { type: 'system', subtype: 'init', session_id: root.session_id };
+            const steer = await input.next();
+            if (first.done || steer.done) throw new Error('Expected prompt and steer');
+            const read = watchPrompts(input, stop.promise, received);
+            await interrupted.promise;
+            yield { ...terminal, subtype: 'error_during_execution', user_message_uuid: first.value.uuid, queued_turn_count: 1 };
+            yield steer.value;
+            // Only the assembled call runs. The earlier streamed ID never gets a tool_result.
+            yield { ...root, type: 'stream_event', event: {
+                type: 'content_block_start', index: 0, content_block: { ...readTool.message.content[0], id: 'preview' },
+            } };
+            yield { ...root, type: 'stream_event', event: { type: 'content_block_stop', index: 0 } };
+            yield readTool;
+            yield readResult;
+            yield { ...terminal, user_message_uuid: steer.value.uuid };
+            for (let i = 0; i < 2; i++) {
+                const next = await read();
+                if (!next) return;
+                yield next;
+                yield { ...terminal, user_message_uuid: next.uuid };
+            }
+            await stop.promise;
+        },
+        async interrupt() { interrupted.resolve(); },
+        close() {},
+    })) as unknown as CreateQuery;
+    let reads = 0;
+    const runner = claudeRemoteAgentSdk({
+        sessionId: null, transcriptPath: null, path: '/tmp', claudeExecutablePath: '/tmp/claude',
+        signal: controller.signal, createQuery, ...harness.runnerCallbacks, onReady: ready, onSessionFound() {}, onMessage() {},
+        canCallTool: async () => ({ behavior: 'allow', updatedInput: {} }), isAborted: () => false,
+        onPromptAcceptedByProvider: prompt => { accepted.push(...prompt.userMessageLocalIds); },
+        nextMessage: async selection => {
+            if (++reads === 1) return { message: 'initial', mode, userMessageLocalIds: ['initial'] };
+            if (reads === 2) return { message: 'steer', mode, userMessageLocalIds: ['steer'], pendingProviderAction: 'steer' };
+            if (reads === 3) {
+                for (const action of ['interrupt_and_send', 'send'] as const) {
+                    queue.pushClaimed(action, mode, {
+                        userMessageLocalId: action, providerAcceptancePending: true, pendingProviderAction: action,
+                    });
+                }
+            }
+            return consumer.waitForNextInput({ abortSignal: controller.signal, ...(selection ? { selection } : {}) });
+        },
+    });
+    try {
+        await vi.waitFor(() => expect(ready).toHaveBeenCalledTimes(3));
+        await harness.settleDaemon();
+        expect(harness.lifecycle.hasActiveTurn()).toBe(false);
+        expect(harness.terminals.map(turn => turn.terminalStatus)).toEqual(['completed', 'completed', 'completed']);
+        expect(accepted).toEqual(['initial', 'steer', 'interrupt_and_send', 'send']);
+        expect(received).toEqual(['interrupt_and_send', 'send'].map(text => [{ type: 'text', text }]));
+        expect(queue.size()).toBe(0);
+    } finally {
+        controller.abort();
+        interrupted.resolve();
+        stop.resolve();
+        await runner;
+    }
+});
+
 it.each(['steer_if_active', 'enqueue'] as const)('reselects claimed sends when a root turn cancels metadata reconciliation with a %s rider', async kind => {
     const bind = vi.fn();
     const { queue, consumer } = createInputQueue(bind);
@@ -634,7 +709,7 @@ it.each(['before admission', 'with ingress ahead', 'before terminal', 'before de
             const read = watchPrompts(input, stop.promise, received);
             if (earlyResult) {
                 enqueue();
-                if (ahead) yield { ...root, type: 'stream_event', event: {
+                yield { ...root, type: 'stream_event', event: {
                     type: 'content_block_start', index: 0, content_block: readTool.message.content[0],
                 } };
                 yield readTool;
