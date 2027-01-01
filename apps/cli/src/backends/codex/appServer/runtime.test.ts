@@ -9345,6 +9345,32 @@ describe('createCodexAppServerRuntime', () => {
         }
     });
 
+    it.each(['high', null])('uses ultra on Astra resume and turns without replacing a saved effort of %s', async (saved) => {
+        const { root, requestLogPath } = await createRuntimeFixture('happier-codex-astra-');
+        const runtime = createCodexAppServerRuntime({
+            directory: root,
+            session: createApiSessionClientFixture(),
+            onThinkingChange: vi.fn(),
+        });
+        if (saved) await runtime.setSessionConfigOption('reasoning_effort', saved);
+        await runtime.setSessionModel('gpt-6.3-astra');
+        await runtime.startOrLoad({ resumeId: 'resume-123', importHistory: false });
+        await runtime.setSessionMode('plan');
+        await runtime.sendPrompt('first');
+        await runtime.setSessionModel('gpt-5.4');
+        await runtime.sendPrompt('second');
+
+        const requests = await readRequestLog(requestLogPath);
+        expect(requests.find((entry) => entry.method === 'thread/resume')?.params).toMatchObject({
+            model: 'gpt-6.3-astra',
+            config: { model_reasoning_effort: 'ultra' },
+        });
+        expect(requests.filter((entry) => entry.method === 'turn/start').map((entry) => entry.params)).toMatchObject([
+            { model: 'gpt-6.3-astra', effort: 'ultra', collaborationMode: { settings: { reasoning_effort: 'ultra' } } },
+            { model: 'gpt-5.4', ...(saved ? { effort: saved } : {}), collaborationMode: { settings: { reasoning_effort: saved ?? 'medium' } } },
+        ]);
+    });
+
     it('includes preselected model, reasoning, and Fast service tier in fresh thread/start requests', async () => {
         const { root, requestLogPath } = await createRuntimeFixture('happier-codex-app-server-runtime-thread-start-overrides-');
 

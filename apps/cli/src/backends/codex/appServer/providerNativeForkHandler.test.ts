@@ -24,6 +24,7 @@ describe('codexAppServerProviderNativeForkHandler', () => {
   });
   it('preserves connected-service group affinity in fork metadata', async () => {
     const parentMetadata = {
+      modelOverrideV1: { v: 1, updatedAt: 3, modelId: 'gpt-6.3-astra' },
       agentRuntimeDescriptorV1: buildCodexAgentRuntimeDescriptor({
         backendMode: 'appServer',
         vendorSessionId: 'parent-thread',
@@ -49,6 +50,7 @@ describe('codexAppServerProviderNativeForkHandler', () => {
     expect(forkCodexAppServerConversationNative).toHaveBeenCalledWith({
       directory: '/repo',
       parentCodexSessionId: 'parent-thread',
+      modelId: 'gpt-6.3-astra',
       processEnv: expect.objectContaining({
         CODEX_HOME: '/tmp/connected-codex-home',
         CODEX_SQLITE_HOME: '/tmp/shared-codex-state',
