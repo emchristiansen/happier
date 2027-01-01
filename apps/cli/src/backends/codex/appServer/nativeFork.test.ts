@@ -80,7 +80,7 @@ describe('forkCodexAppServerConversationNative', () => {
         });
     });
 
-    it('prefers thread/fork and reads nested thread ids from the response payload', async () => {
+    it('uses ultra on Astra thread/fork and reads nested thread ids from the response payload', async () => {
         const request = vi.fn(async () => ({ thread: { id: ' forked-thread ' } }));
         const client = createClientDouble(request);
 
@@ -88,6 +88,7 @@ describe('forkCodexAppServerConversationNative', () => {
             forkCodexAppServerConversationNative({
                 directory: '/repo',
                 parentCodexSessionId: ' parent-thread ',
+                modelId: 'gpt-6.3-astra',
             }, {
                 createClient: async () => client,
             }),
@@ -96,7 +97,7 @@ describe('forkCodexAppServerConversationNative', () => {
         expect(request).toHaveBeenCalledTimes(1);
         expect(request).toHaveBeenCalledWith(
             'thread/fork',
-            { threadId: 'parent-thread', persistExtendedHistory: true, excludeTurns: true },
+            { threadId: 'parent-thread', persistExtendedHistory: true, excludeTurns: true, config: { model_reasoning_effort: 'ultra' } },
             { timeoutMs: null },
         );
         expect(client.dispose).toHaveBeenCalledTimes(1);
