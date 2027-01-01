@@ -72,19 +72,22 @@ export async function resolveRuntimeAuthFailureSourceProfile(input: Readonly<{
     && input.classification.perSessionMemberHome && input.classification.profileId
     && input.classification.groupGeneration == null
     && sourceProviderAccountId && (!hasProviderEvidence || capturedOrganizationId === providerReportedOrganizationId);
+  // A member-home report identifies the failed launch even after that profile's
+  // credential disappears or changes accounts. A current alias cannot replace it.
+  const reportedProfileId = readNonEmptyString(input.classification.profileId);
+  if (accountQualifiedMemberQuota && reportedProfileId && members.some(member => member.profileId === reportedProfileId)) {
+    const current = await input.resolveProviderAccountIdentity(reportedProfileId).catch(() => null);
+    if (readNonEmptyString(current?.providerAccountId) !== sourceProviderAccountId
+      || readNonEmptyString(current?.providerOrganizationId) === capturedOrganizationId) {
+      return input.classification;
+    }
+  }
   const resolution = await resolveConnectedServiceGroupMemberProviderAccountResolution({
     providerAccountId: hasProviderEvidence && !accountQualifiedMemberQuota ? null : sourceProviderAccountId,
     providerOrganizationId: providerReportedOrganizationId ?? capturedOrganizationId,
     members,
     resolveProviderAccountIdentity: input.resolveProviderAccountIdentity,
   });
-  // An account-qualified member-home quota failure needs the exhausted account,
-  // not a unique alias. Preserve the runner's tuple for registration checks.
-  // Organization-only evidence still cannot identify a shared account.
-  if (resolution.kind === 'ambiguous' && accountQualifiedMemberQuota
-    && input.classification.profileId && resolution.matchingProfileIds.includes(input.classification.profileId)) {
-    return input.classification;
-  }
   if (resolution.kind !== 'unique_member') return unproven('member_identity_ambiguous_or_unknown');
   const sourceProfileId = resolution.profileId;
   if (sourceProfileId === readNonEmptyString(input.classification.profileId)) {

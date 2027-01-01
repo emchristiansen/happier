@@ -20,6 +20,7 @@ function readBoundedString(value: unknown, maxLength: number): string | null {
 export function resolveRuntimeAuthFailureReportOutboxDelivery(input: Readonly<{
   expectedReportId: string;
   response: unknown;
+  legacyReporter?: boolean;
 }>): RuntimeAuthFailureReportOutboxDeliveryDisposition {
   const envelope = readRecord(input.response);
   const recoveryReceipt = readRecord(envelope?.recoveryReceipt);
@@ -34,7 +35,11 @@ export function resolveRuntimeAuthFailureReportOutboxDelivery(input: Readonly<{
     result?.status === 'recovery_superseded'
     || (result?.status === 'not_applicable' && result.reason === 'no_connected_service_binding')
     || result?.status === 'session_not_found'
-    || result?.status === 'temporary_retry_armed'
+  ) {
+    return input.legacyReporter ? 'retry' : 'drop';
+  }
+  if (
+    result?.status === 'temporary_retry_armed'
     || result?.status === 'temporary_retry_unavailable'
   ) {
     return 'drop';

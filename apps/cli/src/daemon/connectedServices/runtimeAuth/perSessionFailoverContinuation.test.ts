@@ -202,6 +202,7 @@ async function failOver(provider: Provider, options: Readonly<{
   uniformSample: number;
   restart: RestartControl;
   registered?: string;
+  failedCredential?: 'removed' | 'rotated';
   legacy?: boolean;
   exited?: 'marked' | 'unmarked' | 'nonexact' | 'persisted';
   replaced?: boolean;
@@ -218,7 +219,8 @@ async function failOver(provider: Provider, options: Readonly<{
   });
   // a: the failing member. b: spent until its provider reset. c: held by an operator. d: the only
   // member a failover may draw. c carries the best score, so only the hold keeps it out.
-  const profiles = options.registered || provider === CODEX ? ['a', 'alias', 'b', 'c', 'd'] : ['a', 'b', 'c', 'd'];
+  const includeAlias = provider === CODEX ? options.failedCredential !== 'removed' : options.registered && !options.failedCredential;
+  const profiles = includeAlias ? ['a', 'alias', 'b', 'c', 'd'] : ['a', 'b', 'c', 'd'];
   const group: any = {
     v: 1, serviceId, groupId, displayName: null, activeProfileId: 'a', generation: 1, runtimeStateRevision: 0, state: { v: 1 },
     policy,
@@ -299,7 +301,10 @@ async function failOver(provider: Provider, options: Readonly<{
   }
   const report = options.exited === 'nonexact' ? { ...observed, credentialRevision: null }
     : options.unmarkedReport || options.exited === 'unmarked' ? observed : withPerSessionMemberHomeReport({ session, launchSelection, classification: published });
-  const accountId = (profileId: string) => profileId === 'alias' ? 'acct-a' : `acct-${profileId}`;
+  const accountId = (profileId: string) => {
+    if (profileId === 'a' && options.failedCredential) return options.failedCredential === 'removed' ? null : 'acct-new';
+    return profileId === 'alias' ? 'acct-a' : `acct-${profileId}`;
+  };
   const effects: string[] = [];
   const persisted: Array<Readonly<{ sessionId: string; bindings: ConnectedServiceBindingsV1 }>> = [];
 
@@ -389,7 +394,10 @@ async function failOver(provider: Provider, options: Readonly<{
     resolveRuntimeAuthFailureSourceProfile({
       classification,
       getGroupMembers: async () => group.members,
-      resolveProviderAccountIdentity: async profileId => ({ providerAccountId: accountId(profileId) }),
+      resolveProviderAccountIdentity: async profileId => {
+        const providerAccountId = accountId(profileId);
+        return providerAccountId ? { providerAccountId } : null;
+      },
     });
   // The recovery owner as the daemon runs it; called again for a replay of the same failure (the
   // durable scheduler retrying the same recovery intent, or a duplicate report of the same failure).
@@ -598,6 +606,28 @@ describe.each([CODEX, CLAUDE, AGY])('$label: a usage-limit failure on a per-sess
       expect(run.server.pending).toEqual([expect.objectContaining({ text: USAGE_LIMIT_CONTINUATION_RESUME_PROMPT })]);
     },
   );
+
+  it.each([
+    ['removed', 'd'], ['removed', 'a'], ['rotated', 'd'], ['rotated', 'a'],
+  ] as const)('continues a legacy failure with credential %s and registered member %s', async (failedCredential, registered) => {
+    const run = await failOver(provider, {
+      legacy: true, registered, failedCredential, queuedBefore: [], uniformSample: 0, restart: immediateRestart(),
+    });
+    await run.recovery;
+    expect(run.continuationTargets).toEqual([expect.objectContaining({ profileId: 'd' })]);
+    expect(run.persisted).toHaveLength(registered === 'd' ? 0 : 1);
+    expect(run.server.pending).toHaveLength(1);
+  });
+
+  it.each(['d', 'a'])('recovers after credential removal and runner exit with registered member %s', async registered => {
+    const run = await failOver(provider, {
+      legacy: true, exited: 'marked', registered, failedCredential: 'removed',
+      queuedBefore: [], uniformSample: 0, restart: immediateRestart(),
+    });
+    await run.recovery;
+    expect(run.effects).toEqual(registered === 'd' ? ['spawn'] : ['persist', 'spawn']);
+    expect(run.server.pending).toHaveLength(1);
+  });
 
   it('starts the eligible persisted successor when the reporter exited after a switch', async () => {
     const run = await failOver(provider, {

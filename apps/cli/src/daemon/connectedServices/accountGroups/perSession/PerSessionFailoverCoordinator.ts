@@ -363,14 +363,17 @@ export class PerSessionFailoverCoordinator {
       const readAccount = this.deps.resolveProviderAccountId;
       const failedAccount = handoff.failedProviderAccountId?.trim()
         || (failedProfileId && await readAccount?.(serviceId, failedProfileId).catch(() => null))?.trim();
-      if (!failedProfileId || !failedAccount || !readAccount) {
+      if (!failedProfileId) {
         return { status: 'quota_proof_unavailable', generation: state.generation, activeProfileId: servingProfileId };
       }
       // Freeze the failed identity, never its membership. Credentials can change
       // during a reservation, including on a profile that was eligible at draw.
       excludedAccount = async profileId => {
         if (profileId === failedProfileId) return true;
-        const account = (await readAccount(serviceId, profileId).catch(() => null))?.trim();
+        // Older runners may have no account evidence left after credential removal.
+        // In that case only the failed profile is known to be exhausted.
+        if (!failedAccount) return false;
+        const account = (await readAccount?.(serviceId, profileId).catch(() => null))?.trim();
         return !account || account === failedAccount;
       };
       if (!pendingTarget && servingProfileId && servingProfileId === handoff.registeredProfileId

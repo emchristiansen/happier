@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { writeFile } from 'node:fs/promises';
+import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -168,39 +168,47 @@ describe('runtimeAuthFailureReportOutboxDrain', () => {
     }
   });
 
-  it.each([
-    'temporary_retry_armed',
-    'temporary_retry_unavailable',
-  ] as const)('drops a report after the dedicated temporary-retry owner returns %s', async (status) => {
-    const outboxDir = await createTempDir('happier-runtime-auth-report-outbox-temporary-retry-owner-');
-    try {
-      await enqueueRuntimeAuthFailureReportOutboxItem({
-        outboxDir,
-        report: {
-          sessionId: `sess_${status}`,
-          switchesThisTurn: 0,
-          classification: classifiedFailure,
-        },
-        nowMs: () => 1_700_000_000_000,
-      });
-      const notify = vi.fn(async () => ({
-        ok: true,
-        result: { status },
-      }));
+  describe.each(['legacy', 'current'])('%s writer', writer => {
+    it.each([
+      'temporary_retry_armed',
+      'temporary_retry_unavailable',
+    ] as const)('drops a report after the dedicated temporary-retry owner returns %s', async (status) => {
+      const outboxDir = await createTempDir('happier-runtime-auth-report-outbox-temporary-retry-owner-');
+      try {
+        await enqueueRuntimeAuthFailureReportOutboxItem({
+          outboxDir,
+          report: {
+            sessionId: `sess_${status}`,
+            switchesThisTurn: 0,
+            classification: classifiedFailure,
+          },
+          nowMs: () => 1_700_000_000_000,
+        });
+        if (writer === 'legacy') {
+          const path = join(outboxDir, (await readdir(outboxDir))[0]!);
+          const item = JSON.parse(await readFile(path, 'utf8'));
+          delete item.reportingPid;
+          await writeFile(path, JSON.stringify(item));
+        }
+        const notify = vi.fn(async () => ({
+          ok: true,
+          result: { status },
+        }));
 
-      await expect(drainRuntimeAuthFailureReportOutboxToDaemon({
-        outboxDir,
-        notify,
-        nowMs: () => 1_700_000_000_500,
-      })).resolves.toEqual({
-        delivered: 0,
-        dropped: 1,
-        retried: 0,
-      });
-      await expect(readRuntimeAuthFailureReportOutboxItems({ outboxDir })).resolves.toEqual([]);
-    } finally {
-      await removeTempDir(outboxDir);
-    }
+        await expect(drainRuntimeAuthFailureReportOutboxToDaemon({
+          outboxDir,
+          notify,
+          nowMs: () => 1_700_000_000_500,
+        })).resolves.toEqual({
+          delivered: 0,
+          dropped: 1,
+          retried: 0,
+        });
+        await expect(readRuntimeAuthFailureReportOutboxItems({ outboxDir })).resolves.toEqual([]);
+      } finally {
+        await removeTempDir(outboxDir);
+      }
+    });
   });
 
   it('keeps reports when daemon runtime-auth intake is unavailable', async () => {

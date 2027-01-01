@@ -52,9 +52,10 @@ export async function drainRuntimeAuthFailureReportOutboxToDaemon(input: Readonl
       });
       const status = resolveRuntimeAuthFailureReportOutboxDelivery({
         expectedReportId: item.reportId,
+        legacyReporter: item.reportingPid === undefined,
         response,
       });
-      return { status: item.reportingPid === undefined && status === 'drop' ? 'retry' : status };
+      return { status };
     },
   });
 }
