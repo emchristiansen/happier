@@ -181,20 +181,20 @@ function serveSession(sessionId: string, connectedServices: unknown, queuedBefor
 
 const directories: string[] = [];
 
-async function failOver(provider: Provider, options: Readonly<{ queuedBefore: readonly PendingEntry[]; uniformSample: number; restart: RestartControl; successor?: 'a' | 'b' | 'd'; allSpent?: boolean; autoSwitch?: boolean; maxSwitchesPerTurn?: number }>) {
+async function failOver(provider: Provider, options: Readonly<{ queuedBefore: readonly PendingEntry[]; uniformSample: number; restart: RestartControl; successor?: 'a' | 'b' | 'd'; allSpent?: boolean; sharedActive?: 'b'; autoSwitch?: boolean; maxSwitchesPerTurn?: number }>) {
   const { serviceId, groupId } = provider;
   const sessionId = FAILED_SESSION_ID;
   const dir = await mkdtemp(join(tmpdir(), 'per-session-failover-continuation-'));
   directories.push(dir);
   const policy = ConnectedServiceAuthGroupPolicyV1Schema.parse({
-    v: 1, strategy: 'per_session_softmax', autoSwitch: options.autoSwitch ?? true, recoveryMode: 'switch_then_resume',
+    v: 1, strategy: options.sharedActive ? 'priority' : 'per_session_softmax', autoSwitch: options.autoSwitch ?? true, recoveryMode: 'switch_then_resume',
     maxSwitchesPerTurn: options.maxSwitchesPerTurn,
   });
   // a: the failing member. b: spent until its provider reset. c: held by an operator. d: the only
   // member a failover may draw. c carries the best score, so only the hold keeps it out.
   const profiles = ['a', 'b', 'c', 'd'];
   const group: any = {
-    v: 1, serviceId, groupId, displayName: null, activeProfileId: 'a', generation: 1, runtimeStateRevision: 0, state: { v: 1 },
+    v: 1, serviceId, groupId, displayName: null, activeProfileId: options.sharedActive ?? 'a', generation: 1, runtimeStateRevision: 0, state: { v: 1 },
     policy,
     members: profiles.map((profileId, index) => ({
       v: 1, serviceId, groupId, profileId, enabled: true, priority: index, state: { v: 1 }, createdAt: index, updatedAt: index,
@@ -255,7 +255,7 @@ async function failOver(provider: Provider, options: Readonly<{ queuedBefore: re
   const coordinator = new PerSessionFailoverCoordinator({
     loadGroup: async () => group,
     buildState: async () => ({
-      serviceId, groupId, activeProfileId: 'a', generation: 1, runtimeStateRevision: 0,
+      serviceId, groupId, activeProfileId: group.activeProfileId, generation: 1, runtimeStateRevision: 0,
       lastSwitchAt: null, lastSwitchReason: null,
       policy: normalizeConnectedServiceAuthGroupPolicy(policy),
       members: profiles.map((profileId, index) => ({ profileId, priority: index, createdAtMs: index, enabled: true })),
@@ -376,16 +376,20 @@ describe.each([CODEX, CLAUDE, AGY])('$label: a usage-limit failure on a per-sess
     expect(run.server.pending).toHaveLength(1);
   });
 
-  it.each(['a', 'b'] as const)('draws past spent registered member %s after a stale quota report', async successor => {
-    const run = await failOver(provider, { queuedBefore: [], uniformSample: 0, restart: immediateRestart(), successor, autoSwitch: false });
+  it.each([
+    { successor: 'a', sharedActive: undefined },
+    { successor: 'b', sharedActive: undefined },
+    { successor: 'b', sharedActive: 'b' },
+  ] as const)('draws past spent registered member $successor after a stale quota report (shared active: $sharedActive)', async ({ successor, sharedActive }) => {
+    const run = await failOver(provider, { queuedBefore: [], uniformSample: 0, restart: immediateRestart(), successor, sharedActive, autoSwitch: false });
     expect(await run.recovery).toMatchObject({ status: 'switch_attempted', result: { status: 'switched', activeProfileId: 'd' } });
     expect(run.reportedFailures).toEqual(['a']);
     expect(run.server.pending).toHaveLength(1);
   });
 
-  it('parks a stale quota report visibly at the switch limit and resumes when another member gains room', async () => {
+  it.each([undefined, 'b'] as const)('parks a stale quota report visibly at the switch limit and resumes when another member gains room (shared active: %s)', async sharedActive => {
     const run = await failOver(provider, {
-      queuedBefore: [], uniformSample: 0, restart: immediateRestart(), successor: 'b', allSpent: true, maxSwitchesPerTurn: 0,
+      queuedBefore: [], uniformSample: 0, restart: immediateRestart(), successor: 'b', sharedActive, allSpent: true, maxSwitchesPerTurn: 0,
     });
     expect(await run.recovery).toMatchObject({ result: { status: 'no_eligible_member' } });
     const { scheduler } = createRuntimeAuthRecoverySchedulerForDaemon({

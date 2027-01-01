@@ -383,7 +383,7 @@ export class PerSessionFailoverCoordinator {
       };
     }
 
-    if (!isPerSessionConnectedServiceAuthGroupStrategy(state.policy.strategy)) {
+    if (staleReportProfileId === undefined && !isPerSessionConnectedServiceAuthGroupStrategy(state.policy.strategy)) {
       return await this.convertToSharedGroup({ input, sessionId, serviceId, binding, state, failedProfileId });
     }
 
@@ -472,7 +472,11 @@ export class PerSessionFailoverCoordinator {
           sessionId: binding.subjectId,
           ownerMachineId: this.deps.ownerMachineId,
           decisionId,
-          policy: drawState.policy,
+          // Shared strategies produce no per-session decision. Keep the retained binding's
+          // recovery local after rollback without changing the group's policy.
+          policy: staleReportProfileId !== undefined && !isPerSessionConnectedServiceAuthGroupStrategy(drawState.policy.strategy)
+            ? { ...drawState.policy, strategy: 'per_session_softmax' }
+            : drawState.policy,
           members: drawState.members,
           memberStatesByProfileId: drawState.memberStatesByProfileId,
           memberHolds: drawState.memberHolds,
