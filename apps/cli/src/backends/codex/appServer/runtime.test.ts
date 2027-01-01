@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import * as fsBoundary from 'node:fs/promises';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -60,6 +61,10 @@ import { CodexAppServerSteerUnavailableError, isCodexAppServerSteerRejectedBefor
 import { createCodexAppServerProcessEnv, createCodexAppServerTestEnvScope } from './testkit/fakeCodexAppServer';
 import { createCodexPermissionHandler } from '../utils/createCodexPermissionHandler';
 import { createCodexAppServerClient, type DisposableCodexAppServerClient } from './client/createCodexAppServerClient';
+
+vi.mock('node:fs/promises', async (importOriginal) => ({
+    ...await importOriginal<typeof import('node:fs/promises')>(),
+}));
 
 // These partial session fixtures model create/load; existing-ID admission uses real API/RPC tests.
 const creationScopeInputAdmission = createMutableApiSessionClientFixture().waitForProviderInputAdmission;
@@ -9343,6 +9348,78 @@ describe('createCodexAppServerRuntime', () => {
                 });
             }
         }
+    });
+
+    it.each(['high', 'medium', null])('uses ultra on Astra resume and turns without replacing a saved effort of %s', async (saved) => {
+        const { root, requestLogPath } = await createRuntimeFixture('happier-codex-astra-');
+        const runtime = createCodexAppServerRuntime({
+            directory: root,
+            session: createApiSessionClientFixture(),
+            onThinkingChange: vi.fn(),
+        });
+        if (saved) await runtime.setSessionConfigOption('reasoning_effort', saved);
+        await runtime.setSessionModel('gpt-6.3-astra');
+        await runtime.startOrLoad({ resumeId: 'resume-123', importHistory: false });
+        await runtime.setSessionMode('plan');
+        await runtime.sendPrompt('first');
+        await runtime.setSessionModel('gpt-5.4');
+        await runtime.sendPrompt('second');
+
+        const requests = await readRequestLog(requestLogPath);
+        expect(requests.find((entry) => entry.method === 'thread/resume')?.params).toMatchObject({
+            model: 'gpt-6.3-astra',
+            config: { model_reasoning_effort: 'ultra' },
+        });
+        expect(requests.filter((entry) => entry.method === 'turn/start').map((entry) => entry.params)).toMatchObject([
+            { model: 'gpt-6.3-astra', effort: 'ultra', collaborationMode: { settings: { reasoning_effort: 'ultra' } } },
+            { model: 'gpt-5.4', ...(saved ? { effort: saved } : {}), collaborationMode: { settings: { reasoning_effort: saved ?? 'medium' } } },
+        ]);
+    });
+
+    it.each([
+        { from: 'gpt-5.4', model: 'gpt-6.3-astra', effort: 'ultra' },
+        { from: 'gpt-6.3-astra', model: 'gpt-5.4', effort: 'high' },
+    ])('keeps turn and plan settings aligned when switching to $model during attachment processing', async ({ from, model, effort }) => {
+        const { root, requestLogPath } = await createRuntimeFixture('happier-codex-attachment-switch-');
+        const runtime = createCodexAppServerRuntime({
+            directory: root,
+            session: createApiSessionClientFixture(),
+            onThinkingChange: vi.fn(),
+        });
+        const path = '.happier/uploads/messages/m1/image.png';
+        const content = Buffer.from('image');
+        const sha256 = createHash('sha256').update(content).digest('hex');
+        await mkdir(join(root, '.happier/uploads/messages/m1'), { recursive: true });
+        await writeFile(join(root, path), content);
+        await runtime.setSessionConfigOption('reasoning_effort', 'high');
+        await runtime.startOrLoad({});
+        await runtime.setSessionModel(from);
+        await runtime.setSessionMode('plan');
+
+        const open = fsBoundary.open;
+        const disk = vi.spyOn(fsBoundary, 'open').mockImplementation(async (...args) => {
+            if (String(args[0]) === join(root, path)) await runtime.setSessionModel(model);
+            return open(...args);
+        });
+        try {
+            await runtime.sendPrompt('switch', {
+                metadata: {
+                    happier: {
+                        kind: 'attachments.v1',
+                        payload: { attachments: [{ path, mimeType: 'image/png', sizeBytes: content.length, sha256 }] },
+                    },
+                },
+            });
+        } finally {
+            disk.mockRestore();
+        }
+
+        const requests = await readRequestLog(requestLogPath);
+        expect(requests.find((entry) => entry.method === 'turn/start')?.params).toMatchObject({
+            model,
+            effort,
+            collaborationMode: { settings: { model, reasoning_effort: effort } },
+        });
     });
 
     it('includes preselected model, reasoning, and Fast service tier in fresh thread/start requests', async () => {

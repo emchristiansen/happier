@@ -1,6 +1,7 @@
 import { logger as defaultLogger } from '@/utils/logger';
 import { reconcileCodexResumeRolloutPath } from '../connectedServices/reconcileCodexResumeRolloutPath';
 
+import { effectiveCodexReasoningEffort } from './reasoningEffort';
 import { isCodexAppServerDefinitiveMethodNotFoundError } from './appServerCompatibility';
 import { createCodexAppServerClient, type DisposableCodexAppServerClient } from './client/createCodexAppServerClient';
 import { sanitizeCodexAppServerRpcDiagnosticString } from './client/codexAppServerRpcLogSanitizer';
@@ -103,6 +104,7 @@ export async function forkCodexAppServerConversationNative(
   params: Readonly<{
     directory: string;
     parentCodexSessionId: string;
+    modelId?: string | null;
     processEnv?: NodeJS.ProcessEnv;
     signal?: AbortSignal;
   }>,
@@ -156,6 +158,7 @@ export async function forkCodexAppServerConversationNative(
       sqliteHome: await client.readRuntimeSqliteHome?.(params.signal ? { signal: params.signal } : undefined) ?? null,
     });
     params.signal?.throwIfAborted();
+    const effort = effectiveCodexReasoningEffort(params.modelId ?? null, null);
     for (const method of ['thread/fork', 'conversation/fork'] as const) {
       logNativeForkDiagnostic(diagnosticsLogger, '[CodexAppServerNativeFork] attempting method', {
         ...baseDiagnostic,
@@ -165,6 +168,7 @@ export async function forkCodexAppServerConversationNative(
       try {
         response = await client.request(method, {
           threadId: parentCodexSessionId,
+          ...(effort ? { config: { model_reasoning_effort: effort } } : {}),
           persistExtendedHistory: true,
           ...(method === 'thread/fork' ? { excludeTurns: true } : {}),
         }, {

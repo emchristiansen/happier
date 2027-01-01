@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { effectiveCodexReasoningEffort } from './reasoningEffort';
 import { canPublishSessionResumeIdentity } from '@/session/metadata/sessionIdentityPublication';
 import { join } from 'node:path';
 import type { PermissionResult } from '@/agent/permissions/permissionResult';
@@ -1317,7 +1318,11 @@ export function createCodexAppServerRuntime(params: Readonly<{
     let currentModeId: string | null = null;
     let currentCollaborationMode: NonNullable<ReturnType<typeof resolveCodexAppServerCollaborationModeSelection>>['payload'] | null = null;
     let currentModelId: string | null = null;
-    let currentReasoningEffort: string | null = null;
+    let requestedReasoningEffort: string | null = null;
+    // Keep the session preference for other models. Native resumes can ignore
+    // thread config, so use the same policy for every turn and collaboration mode.
+    const effectiveReasoningEffort = () =>
+        effectiveCodexReasoningEffort(currentModelId, requestedReasoningEffort);
     let currentServiceTier: string | null = null;
     let hasServiceTierOverride = false;
     let pendingTurnStartSeqInclusive: number | null = null;
@@ -2066,7 +2071,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
             authMethod: environmentAuth.method,
             currentModeId,
             currentModelId,
-            currentReasoningEffort,
+            currentReasoningEffort: effectiveReasoningEffort(),
             currentServiceTier,
             shouldPublish,
         }).catch(() => undefined);
@@ -4620,7 +4625,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
             cwd: params.directory,
             ...(currentModelId ? { model: currentModelId } : {}),
             ...buildThreadServiceTierParams(currentServiceTier, hasServiceTierOverride),
-            ...buildThreadConfigOverrideParams(currentReasoningEffort, params.reasoningSummary),
+            ...buildThreadConfigOverrideParams(effectiveReasoningEffort(), params.reasoningSummary),
             ...buildCurrentPermissionParams('thread'),
             persistExtendedHistory: true,
             excludeTurns: options.includeTurns === true ? false : true,
@@ -4657,7 +4662,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
                         cwd: params.directory,
                         ...(currentModelId ? { model: currentModelId } : {}),
                         ...buildThreadServiceTierParams(currentServiceTier, hasServiceTierOverride),
-                        ...buildThreadConfigOverrideParams(currentReasoningEffort, params.reasoningSummary),
+                        ...buildThreadConfigOverrideParams(effectiveReasoningEffort(), params.reasoningSummary),
                         ...buildCurrentLegacyPermissionParams('thread'),
                         persistExtendedHistory: true,
                         excludeTurns: options.includeTurns === true ? false : true,
@@ -4794,7 +4799,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
                         cwd: params.directory,
                         ...(currentModelId ? { model: currentModelId } : {}),
                         ...buildThreadServiceTierParams(currentServiceTier, hasServiceTierOverride),
-                        ...buildThreadConfigOverrideParams(currentReasoningEffort, params.reasoningSummary),
+                        ...buildThreadConfigOverrideParams(effectiveReasoningEffort(), params.reasoningSummary),
                         ...buildCurrentPermissionParams('thread'),
                         experimentalRawEvents: true,
                         persistExtendedHistory: true,
@@ -4814,7 +4819,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
                             cwd: params.directory,
                             ...(currentModelId ? { model: currentModelId } : {}),
                             ...buildThreadServiceTierParams(currentServiceTier, hasServiceTierOverride),
-                            ...buildThreadConfigOverrideParams(currentReasoningEffort, params.reasoningSummary),
+                            ...buildThreadConfigOverrideParams(effectiveReasoningEffort(), params.reasoningSummary),
                             ...buildCurrentLegacyPermissionParams('thread'),
                             experimentalRawEvents: true,
                             persistExtendedHistory: true,
@@ -5398,7 +5403,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
             currentModeId = null;
             currentCollaborationMode = null;
             currentModelId = null;
-            currentReasoningEffort = null;
+            requestedReasoningEffort = null;
             currentServiceTier = null;
             permissionSupport = 'unknown';
             managedScalarFallback = false;
@@ -5423,7 +5428,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
                 modesResponse,
                 modeId: nextModeId,
                 currentModelId,
-                currentReasoningEffort,
+                currentReasoningEffort: requestedReasoningEffort,
             });
             if (!selection) {
                 selection = resolveCodexAppServerCollaborationModeSelection({
@@ -5431,7 +5436,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
                     modelsResponse: await client.request('model/list', {}),
                     modeId: nextModeId,
                     currentModelId,
-                    currentReasoningEffort,
+                    currentReasoningEffort: requestedReasoningEffort,
                 });
             }
             if (!selection) {
@@ -5464,7 +5469,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
                 if (!nextReasoningEffort) {
                     throw new Error('Codex app-server reasoning_effort requires a non-empty value');
                 }
-                currentReasoningEffort = nextReasoningEffort;
+                requestedReasoningEffort = nextReasoningEffort;
                 const controlsProjectionGeneration = ++sessionControlsProjectionGeneration;
                 const client = await ensureClient();
                 await publishSessionControls(
@@ -5546,24 +5551,26 @@ export function createCodexAppServerRuntime(params: Readonly<{
                     providerPrompt: pendingProviderPrompt,
                 });
                 try {
+                    const input = await buildCodexTurnInputForPrompt(promptForAttempt, params.directory, optionsForAttempt);
+                    const model = currentModelId;
+                    const currentReasoningEffort = effectiveCodexReasoningEffort(model, requestedReasoningEffort);
                     const collaborationMode = currentCollaborationMode
                         ? {
                             ...currentCollaborationMode,
                             settings: {
                                 ...currentCollaborationMode.settings,
-                                model: currentModelId ?? currentCollaborationMode.settings.model,
+                                model: model ?? currentCollaborationMode.settings.model,
                                 reasoning_effort:
                                     currentReasoningEffort
                                     ?? currentCollaborationMode.settings.reasoning_effort,
                             },
                         }
                         : null;
-                    const input = await buildCodexTurnInputForPrompt(promptForAttempt, params.directory, optionsForAttempt);
                     const baseTurnStartParams = {
                         threadId: activeThreadId,
                         input,
                         ...(clientUserMessageId ? { clientUserMessageId } : {}),
-                        ...(currentModelId ? { model: currentModelId } : {}),
+                        ...(model ? { model } : {}),
                         ...(currentReasoningEffort ? { effort: currentReasoningEffort } : {}),
                         // Loaded native threads can ignore resume config; enforce the fixed session preference here too.
                         ...(params.reasoningSummary !== undefined ? { summary: params.reasoningSummary } : {}),
