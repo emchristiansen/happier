@@ -530,7 +530,8 @@ export function createRuntimeAuthFailureReportIntake({
         errorCode: 'connected_service_runtime_auth_recovery_intake_failed' as const,
       };
     }
-    const adoptedSuccessor = sourceAuthorization?.status === 'recovery_superseded' && 'adoptedTarget' in sourceAuthorization;
+    const adoptedSuccessor = sourceAuthorization?.status === 'current_credential_revision'
+      || (sourceAuthorization?.status === 'recovery_superseded' && 'adoptedTarget' in sourceAuthorization);
     // An adopted account supersedes source selection, not custody of the failed
     // turn. Only the scheduler may resume it, through its existing admission.
     const deferToScheduler = adoptedSuccessor && Boolean(runtimeAuthRecoveryScheduler?.beginClassifiedFailure);

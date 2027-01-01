@@ -479,6 +479,9 @@ export async function authorizeConnectedServiceRuntimeAuthFailureSource(input: R
     );
   const exactLiveSourceResolverApplicable = typeof directLiveHotAuth === 'object'
     && directLiveHotAuth.requiresExactRuntimeIdentity === true;
+  const quotaHandoff = classification?.kind === 'usage_limit' && Boolean(tracked
+    && (input.recoveryInvocationSource === 'scheduler_retry'
+      || input.reportingPid === readTrackedSessionRunner(tracked).pid));
   if (modernExactReport && classification !== null) {
     if (!tracked) {
       throw new Error('connected-service exact runtime source session temporarily unavailable');
@@ -619,21 +622,22 @@ export async function authorizeConnectedServiceRuntimeAuthFailureSource(input: R
         sourceBinding: exactRegisteredBinding,
       };
     }
-    const scheduledRecoveryHandsTurnToSuccessorMember =
-      input.recoveryInvocationSource === 'scheduler_retry'
-      && memberHomeFormReport
+    // A runner can still report the previous launch after its member home was
+    // rebound. Admit the interrupted turn without charging the successor.
+    const handOffMemberHome = reportedGroupId !== null
       && registeredMemberHome
       && exactRegisteredBinding.serviceId === classification.serviceId
       && registeredGroupId === reportedGroupId
       && registeredGeneration === null
-      && registeredProfileId !== reportedProfileId;
-    if (scheduledRecoveryHandsTurnToSuccessorMember) {
+      && (quotaHandoff || (memberHomeFormReport && input.recoveryInvocationSource === 'scheduler_retry'
+        && registeredProfileId !== reportedProfileId));
+    if (handOffMemberHome) {
       // The member-home analogue of a newer group generation's adopted target (incident 2026-12-06,
       // brain-designer): the persisted retry for a member's failure finds the session already moved
       // to a successor member of the same group. The retry is the only owner of the stopped turn; it
       // is not closed. The turn continues on the exact current member home and its provider outcome
       // is awaited, as for a current credential; a failure of the successor is that member's own
-      // fresh report. Fresh (non-retry) reports from the old member stay superseded below.
+      // fresh report. A fresh handoff requires the same runner PID above.
       return {
         status: 'current_credential_revision',
         tracked,
@@ -653,25 +657,23 @@ export async function authorizeConnectedServiceRuntimeAuthFailureSource(input: R
           .filter(key => !(key === 'pid' && reported.pid === null) && reported[key] !== registered[key]),
       });
     };
-    const registeredBindingProvesNewerGroupGeneration =
+    const registeredGroupCanOwnRecovery =
       exactRegisteredBinding.serviceId === classification.serviceId
       && registeredGroupId !== null
       && registeredGroupId === (reportedGroupId || null)
       && registeredGeneration !== null
-      && reportedGeneration !== null
-      && registeredGeneration > reportedGeneration;
-    if (registeredBindingProvesNewerGroupGeneration) {
+      && ((reportedGeneration !== null && registeredGeneration > reportedGeneration)
+        || (quotaHandoff && (reportedGeneration === null || registeredGeneration === reportedGeneration)));
+    if (registeredGroupCanOwnRecovery) {
       const registeredBindingRetainsReportedTarget =
         registeredProfileId === reportedProfileId
         && registeredCredentialRevision === reportedCredentialRevision;
       if (registeredBindingRetainsReportedTarget) {
         return { status: 'authorized', tracked, sourceBinding: exactRegisteredBinding };
       }
-      // A complete older report may finish after its own failure already caused a newer exact
-      // target to hot-apply. When that current target changed profile or opaque revision, the
-      // registry itself authoritatively supersedes the report without an additional live probe.
-      // A generation-only advance retains the failure because it still describes the exact
-      // current credential.
+      // The registered target can change before the failing request finishes,
+      // even without a generation bump. The scheduler checks current group
+      // eligibility before resuming or selecting another member.
       logMismatch();
       const supersededResult = {
         status: 'recovery_superseded',
@@ -805,7 +807,8 @@ export async function authorizeConnectedServiceRuntimeAuthFailureSource(input: R
     && activeTuple.groupId === reportedGroupId
     && activeTuple.groupId !== null
     && activeTuple.generation !== null
-    && activeTuple.generation > reportedGeneration
+    && (activeTuple.generation > reportedGeneration
+      || (quotaHandoff && activeTuple.generation === reportedGeneration))
     && activeTuple.profileId !== reportedProfileId
   ) {
     // Predecessor reports can lack an opaque revision. A proven newer live
@@ -842,11 +845,13 @@ export async function authorizeConnectedServiceRuntimeAuthFailureSource(input: R
   return { status: 'authorized', tracked, sourceBinding: activeTuple };
 }
 
+type RuntimeAuthRestart = (tracked: TrackedSession, switchedProfileId?: string) => Promise<void> | void;
+
 function requestRuntimeAuthRestart(input: Readonly<{
   sessionId: string;
   tracked: TrackedSession;
   source: 'group_switch' | 'credential_refresh';
-  restartSession?: ((tracked: TrackedSession) => Promise<void> | void) | null;
+  restartSession?: RuntimeAuthRestart | null;
   onRestartFailure?: RuntimeAuthRestartFailureObserver | null;
   groupSwitchResult?: ConnectedServiceAuthGroupSwitchResult;
 }>): Promise<RuntimeAuthRestartCompletion> | null {
@@ -854,7 +859,12 @@ function requestRuntimeAuthRestart(input: Readonly<{
   if (!restartSession) return null;
   return Promise.resolve()
     .then(async () => {
-      await restartSession(input.tracked);
+      const result = input.groupSwitchResult;
+      if ((result?.status === 'switched' || result?.status === 'observed_generation') && result.activeProfileId) {
+        await restartSession(input.tracked, result.activeProfileId);
+      } else {
+        await restartSession(input.tracked);
+      }
       return { ok: true } as const;
     })
     .catch(async (error) => {
@@ -1090,7 +1100,7 @@ function maybeRestartAfterRuntimeGroupSwitch(input: Readonly<{
   sessionId: string;
   tracked: TrackedSession;
   result: ConnectedServiceAuthGroupSwitchResult;
-  restartSession?: ((tracked: TrackedSession) => Promise<void> | void) | null;
+  restartSession?: RuntimeAuthRestart | null;
   onRestartFailure?: RuntimeAuthRestartFailureObserver | null;
 }>): Promise<RuntimeAuthRestartCompletion> | null {
   if (!doesRuntimeGroupSwitchRequirePredecessorRestart(input.result)) return null;
@@ -1433,7 +1443,7 @@ async function settleRuntimeCredentialRefresh(input: Readonly<{
   result: ConnectedServiceRuntimeAuthCredentialRefreshResult | null;
   joined: boolean;
   switchAttemptTracker?: SwitchAttemptTrackerLike | null;
-  restartSession?: ((tracked: TrackedSession) => Promise<void> | void) | null;
+  restartSession?: RuntimeAuthRestart | null;
   onRestartFailure?: RuntimeAuthRestartFailureObserver | null;
   continueAfterRuntimeAuthSwitch?: RuntimeAuthSwitchContinuation | null;
   onRuntimeAuthRecoverySuccess?: RuntimeAuthRecoverySuccessObserver | null;
@@ -1605,7 +1615,7 @@ export async function handleConnectedServiceRuntimeAuthFailureForSession(input: 
   runtimeAuthApply?: ConnectedServiceRuntimeAuthApplyCapability | null;
   temporaryThrottleRecovery?: TemporaryThrottleRecoveryLike | null;
   credentialRefreshService?: RuntimeCredentialRefreshService | null;
-  restartSession?: ((tracked: TrackedSession) => Promise<void> | void) | null;
+  restartSession?: RuntimeAuthRestart | null;
   continueAfterRuntimeAuthSwitch?: RuntimeAuthSwitchContinuation | null;
   settleSupersedingRuntimeGroupGeneration?: RuntimeAuthSupersedingGenerationSettlement | null;
   emitSessionEvent?: (sessionId: string, event: unknown) => void;

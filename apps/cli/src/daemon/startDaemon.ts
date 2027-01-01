@@ -1484,6 +1484,21 @@ const PREVIOUS_RUNNER_RETIRED_RESPAWN_TERMINAL_REASONS = new Set<SessionRunnerRe
   'no_restart',
 ]);
 
+// A Pending activation may win the spawn race. Only the replacement
+// registered for the selected pool member satisfies the restart barrier.
+export function isRegisteredRestartReplacement(
+  completion: RestartSessionRunnerCompletion,
+  previousPid: number,
+  target: ConnectedServiceSwitchTarget,
+  registered: Pick<ConnectedServiceRuntimeTarget, 'pid' | 'activeBindings'> | null | undefined,
+): boolean {
+  return !completion.ok && completion.diagnostics?.respawnTerminalReason === 'already_running'
+    && Boolean(target.groupId && registered && registered.pid !== previousPid
+      && registered.activeBindings.some(binding => binding.serviceId === target.serviceId
+        && binding.groupId === target.groupId && binding.profileId === target.profileId
+        && (!target.credentialRevision || binding.credentialRevision === target.credentialRevision)));
+}
+
 export function doesRestartCompletionProvePreviousRunnerRetired(
   completion: RestartSessionRunnerCompletion,
 ): boolean {
@@ -6701,7 +6716,10 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           }
           const completion = restart.completion;
           const accepted = input.awaitCompletion === 'replacement'
-            ? completion?.ok
+            ? completion && (completion.ok || isRegisteredRestartReplacement(
+              completion, readTrackedSessionRunner(input.tracked).pid, input.target,
+              connectedServiceRuntimeRegistry.getBySessionId(input.sessionId),
+            ))
             : completion && doesRestartCompletionProvePreviousRunnerRetired(completion);
           if (!accepted) {
             const reason = completion?.ok ? undefined : completion?.diagnostics?.respawnTerminalReason;
@@ -7671,6 +7689,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           const runtimeAuthRecovery: RuntimeAuthRecoveryContinuationAdmission | undefined = input.source === 'scheduler_retry' || continuationRecovery
             ? {
                 armedAtMs: continuationRecovery?.armedAtMs ?? Number.NaN,
+                groupId: input.classification.groupId,
                 runtimeIssueFingerprint: input.classification.runtimeIssueFingerprint,
                 isCurrent: () => {
                   const current = runtimeAuthRecoveryScheduler?.readByKeyPassive(continuationRecoveryKey);
@@ -8026,7 +8045,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             },
             credentialRefreshService: connectedServiceRefreshCoordinator,
             wakePendingRefresh: claudeRefreshRestart.authFailed,
-            restartSession: async (tracked) => {
+            restartSession: async (tracked, switchedProfileId) => {
               const restartSignalDelayMs = resolvePositiveIntEnv(
                 process.env.HAPPIER_CONNECTED_SERVICES_RUNTIME_AUTH_REFRESH_RESTART_SIGNAL_DELAY_MS,
                 250,
@@ -8043,7 +8062,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 policy: 'defer_until_turn_boundary',
                 target: normalizeSwitchTarget({
                   serviceId: input.classification?.serviceId ?? '',
-                  profileId: input.classification?.profileId ?? '',
+                  profileId: switchedProfileId ?? input.classification?.profileId ?? '',
                   groupId: input.classification?.groupId ?? '',
                   generation: null,
                 }),
