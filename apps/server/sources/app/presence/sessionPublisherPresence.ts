@@ -500,7 +500,14 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
         }
         // Archive can follow a presence timeout while the old publisher fence survives.
         // Capture it so confirmed physical stop terminalizes that fence without unarchiving.
-        if (!session.active && session.archivedAt === null) return { status: "already_inactive" };
+        if (!session.active && session.archivedAt === null) {
+            // A timeout can leave claims behind. Only confirmed stop may re-offer them.
+            const claim = await tx.sessionPendingMessage.findFirst({
+                where: { sessionId: params.binding.sessionId, status: "queued", deliveryState: "delivering" },
+                select: { id: true },
+            });
+            if (!claim) return { status: "already_inactive" };
+        }
         const authority = session.publisherGeneration > 0n
             && session.publisherGenerationLastActiveAt?.getTime() === session.lastActiveAt.getTime()
             ? {

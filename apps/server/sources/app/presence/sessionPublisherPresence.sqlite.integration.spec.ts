@@ -160,7 +160,7 @@ describe("session publisher presence on SQLite", () => {
         expect(secondActionBody).toHaveBeenCalledOnce();
     });
 
-    it("re-offers inherited provider delivery before successor publisher authority becomes usable", async () => {
+    it.each(["reported exit", "explicit stop after timeout"])("re-offers inherited provider delivery on %s", async (stop) => {
         const seeded = await seed();
         await db.sessionPendingMessage.createMany({
             data: [{
@@ -172,6 +172,7 @@ describe("session publisher presence on SQLite", () => {
                 providerAction: "send",
                 status: "queued",
                 deliveryState: "delivering",
+                claimedAt: seeded.fence,
                 position: 1,
             }, {
                 sessionId: seeded.binding.sessionId,
@@ -196,10 +197,25 @@ describe("session publisher presence on SQLite", () => {
         const socket = {};
         presence.bindPublisherIncarnation({ socket, publisherIncarnationId: "producer" });
         await presence.registerPublisher({ socket, binding: seeded.binding, completeActivitySnapshot: { state: "idle", activeCount: 0 } });
-        await expect(presence.retireExitedPublisher({ binding: seeded.binding, publisherIncarnationId: "producer" }))
-            .resolves.toMatchObject({ status: "closed" });
+        if (stop === "reported exit") {
+            await expect(presence.retireExitedPublisher({ binding: seeded.binding, publisherIncarnationId: "producer" }))
+                .resolves.toMatchObject({ status: "closed" });
+        } else {
+            await runPresenceTimeoutTick({ sessionTimeoutMs: 1, machineTimeoutMs: 600_000, tickMs: 1 }, NO_LIVE_SESSION_PUBLISHERS);
+            await expect(db.session.findUniqueOrThrow({ where: { id: seeded.binding.sessionId } }))
+                .resolves.toMatchObject({ active: false, pendingPublisherIncarnationId: "producer" });
+            const captured = await presence.captureExplicitMachineStop({ binding: seeded.binding });
+            expect(captured.status).toBe("captured");
+            if (captured.status !== "captured") throw new Error("expected explicit-stop capture");
+            await expect(presence.finalizeExplicitMachineStop({ target: captured.target }))
+                .resolves.toEqual({ status: "already_inactive" });
+            await expect(presence.captureExplicitMachineStop({ binding: seeded.binding }))
+                .resolves.toEqual({ status: "already_inactive" });
+        }
+        const successor = {};
+        presence.bindPublisherIncarnation({ socket: successor, publisherIncarnationId: "successor" });
         const registered = await presence.registerPublisher({
-            socket: {},
+            socket: successor,
             binding: seeded.binding,
             completeActivitySnapshot: { state: "idle", activeCount: 0 },
         });
