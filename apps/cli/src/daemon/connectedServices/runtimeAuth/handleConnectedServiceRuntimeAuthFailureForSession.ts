@@ -29,7 +29,7 @@ import {
   type ConnectedServiceSessionAuthSwitchCore,
 } from './connectedServiceSessionAuthSwitchCore';
 import { resolveTrackedConnectedServiceBindingsRaw } from '../trackedSessionConnectedServiceBindings';
-import { parseConnectedServiceBindingSelections } from '../parseConnectedServicesBindings';
+import { parseConnectedServiceBindingSelections, resolvePerSessionTargetProfileId } from '../parseConnectedServicesBindings';
 import { buildConnectedServiceSwitchContinuationAttemptId } from '../sessionAuthSwitch/buildConnectedServiceSwitchContinuationAttemptId';
 import {
   ConnectedServiceProviderPoolError,
@@ -315,20 +315,17 @@ export async function authorizeConnectedServiceRuntimeAuthFailureSource(input: R
   sessionId: string;
   classification: ConnectedServiceRuntimeFailureClassification | null;
 }>): Promise<RuntimeAuthFailureSourceAuthorization> {
-  const children = input.getChildren();
-  // null denotes a legacy wire report. Only a live registration can supply
-  // its missing runner PID. Internal scheduler retries use undefined.
-  const tracked = input.reportingPid === null
-    ? findTrackedSession(children, input.sessionId)
-    : await resolveRuntimeAuthRecoveryTrackedSession({
-        children,
-        sessionId: input.sessionId,
-        classification: input.classification,
-        resolveDurableSessionForRuntimeAuthRecovery: input.resolveDurableSessionForRuntimeAuthRecovery ?? null,
-      });
-  const reportingPid = input.reportingPid === null && tracked ? readTrackedSessionRunner(tracked).pid : input.reportingPid;
+  // A missing wire PID identifies a session report. A durable session has no
+  // signalable runner (pid 0), but its binding survives the process.
+  const tracked = await resolveRuntimeAuthRecoveryTrackedSession({
+    children: input.getChildren(),
+    sessionId: input.sessionId,
+    classification: input.classification,
+    resolveDurableSessionForRuntimeAuthRecovery: input.resolveDurableSessionForRuntimeAuthRecovery ?? null,
+  });
+  const reportingPid = input.reportingPid;
   if (input.classification && reportingPid !== undefined
-    && (!tracked || !reportingPid || reportingPid !== readTrackedSessionRunner(tracked).pid)) {
+    && (!tracked || (reportingPid !== null && (reportingPid <= 0 || reportingPid !== readTrackedSessionRunner(tracked).pid)))) {
     return {
       status: 'recovery_superseded', reason: 'source_tuple_mismatch', reportingPidRejected: true,
       serviceId: input.classification.serviceId, groupId: input.classification.groupId,
@@ -496,7 +493,7 @@ export async function authorizeConnectedServiceRuntimeAuthFailureSource(input: R
     && directLiveHotAuth.requiresExactRuntimeIdentity === true;
   const quotaHandoff = classification?.kind === 'usage_limit' && Boolean(tracked
     && (input.recoveryInvocationSource === 'scheduler_retry'
-      || reportingPid === readTrackedSessionRunner(tracked).pid));
+      || reportingPid === null || reportingPid === readTrackedSessionRunner(tracked).pid));
   if (modernExactReport && classification !== null) {
     if (!tracked) {
       throw new Error('connected-service exact runtime source session temporarily unavailable');
@@ -759,8 +756,19 @@ export async function authorizeConnectedServiceRuntimeAuthFailureSource(input: R
       : { status: 'authorized', tracked };
   }
 
-  // Only providers whose catalog lifecycle capability requires exact live runtime identity use
-  // the narrow predecessor verifier. Other providers retain registry-only compatibility semantics.
+  if (tracked?.pid === 0 && classification.groupId) {
+    // There is no live hot-apply state to interrogate. A predecessor report
+    // can only route through the session's own persisted service and pool.
+    const matchesPool = parseConnectedServiceBindingSelections(resolveTrackedConnectedServiceBindingsRaw(tracked))
+      .some(binding => binding.kind === 'group' && binding.serviceId === classification.serviceId
+        && binding.groupId === classification.groupId);
+    if (!matchesPool) return {
+      status: 'recovery_superseded', reason: 'source_tuple_mismatch',
+      serviceId: classification.serviceId, groupId: classification.groupId, profileId: classification.profileId,
+    };
+    return { status: 'authorized', tracked };
+  }
+  // Only providers requiring exact live identity use the predecessor verifier.
   const requiresPredecessorVerification = exactLiveSourceResolverApplicable
     && classification.groupId !== null
     && (
@@ -1113,7 +1121,6 @@ function maybeRestartAfterRuntimeGroupSwitch(input: Readonly<{
   restartSession?: RuntimeAuthRestart | null;
   onRestartFailure?: RuntimeAuthRestartFailureObserver | null;
 }>): Promise<RuntimeAuthRestartCompletion> | null {
-  if (!doesRuntimeGroupSwitchRequirePredecessorRestart(input.result)) return null;
   return requestRuntimeAuthRestart({
     sessionId: input.sessionId,
     tracked: input.tracked,
@@ -1694,7 +1701,22 @@ export async function handleConnectedServiceRuntimeAuthFailureForSession(input: 
     }
   }
   let memberHomeQuotaHandoff: SwitchAfterClassifiedFailureInput['memberHomeQuotaHandoff'];
-  if ((sourceAuthorization.status === 'current_credential_revision'
+  // The persisted member can already be a successor. Route through the
+  // same eligibility and account-exclusion checks as a live handoff even
+  // when the failed runner did not report its account or opaque revision.
+  if (sourceAuthorization.status === 'authorized' && sourceAuthorization.tracked?.pid === 0
+    && input.classification?.kind === 'usage_limit' && input.classification.profileId
+    && sourceAuthorization.sourceAttribution !== 'unattributed') {
+    const failure = input.classification;
+    const pool = parseConnectedServiceBindingSelections(resolveTrackedConnectedServiceBindingsRaw(sourceAuthorization.tracked))
+      .find(binding => binding.kind === 'group' && binding.serviceId === failure.serviceId && binding.groupId === failure.groupId);
+    const registeredProfileId = pool && resolvePerSessionTargetProfileId(pool);
+    if (registeredProfileId) {
+      failedCurrentProfileId = failure.profileId;
+      memberHomeQuotaHandoff = { registeredProfileId, failedProviderAccountId: failure.sourceProviderAccountId ?? null };
+    }
+  }
+  if (!memberHomeQuotaHandoff && (sourceAuthorization.status === 'current_credential_revision'
       || (sourceAuthorization.status === 'authorized' && input.classification?.perSessionMemberHome
         && input.classification.sourceProviderAccountId && sourceAuthorization.sourceAttribution !== 'unattributed'))
     && sourceAuthorization.sourceBinding?.groupId && sourceAuthorization.sourceBinding.generation === null
@@ -2154,8 +2176,9 @@ export async function handleConnectedServiceRuntimeAuthFailureForSession(input: 
       result,
     });
     const runtimeFailureForInactiveProfile = isRuntimeFailureForInactiveProfile({ selection, classification });
-    const restartRequired = !runtimeFailureForInactiveProfile
-      && doesRuntimeGroupSwitchRequirePredecessorRestart(result.result);
+    const restartRequired = tracked.pid === 0
+      ? doesRuntimeGroupSwitchProveUsableReplacement(result.result, classification.profileId, classification.credentialRevision ?? null)
+      : !runtimeFailureForInactiveProfile && doesRuntimeGroupSwitchRequirePredecessorRestart(result.result);
     const restartCompletion = restartRequired
       ? maybeRestartAfterRuntimeGroupSwitch({
         sessionId: input.sessionId,

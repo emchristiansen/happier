@@ -14,6 +14,7 @@ import {
   serializeConnectedServiceChildSelections,
   type ConnectedServiceChildSelection,
 } from '../connectedServiceChildEnvironment';
+import { buildRuntimeActiveBindings } from '../runtimeRegistry/identity';
 import type { ConnectedServiceRuntimeTarget } from '../runtimeRegistry/target';
 import { resolveTrackedConnectedServiceBindingsRaw } from '../trackedSessionConnectedServiceBindings';
 import type { RegisteredRuntimeAuthFailureSourceResolution } from './handleConnectedServiceRuntimeAuthFailureForSession';
@@ -120,7 +121,7 @@ function withSelection(
 }
 
 function resolveRegistered(
-  target: ConnectedServiceRuntimeTarget | null,
+  target: Pick<ConnectedServiceRuntimeTarget, 'activeBindings' | 'connectedServiceSelections' | 'connectedServicesBindingsRaw'> | null,
   serviceId: ConnectedServiceId | null,
 ): RegisteredRuntimeAuthFailureSourceResolution {
   if (!target) return { status: 'absent', reason: 'session_unregistered', registeredServiceIds: [] };
@@ -240,11 +241,12 @@ export function createRegisteredRuntimeAuthFailureSourceResolver(deps: Readonly<
     };
 
     const recordedPool = readConnectedBinding(recordedBindings, serviceId);
-    if (recordedPool && recordedBindings && findConnectedServiceChildSelection(environment, serviceId)) {
+    if (tracked.pid !== 0 && recordedPool && recordedBindings && findConnectedServiceChildSelection(environment, serviceId)) {
       const restored = restore('tracked_selections', { environmentVariables: environment, connectedServices: recordedBindings });
       if (restored) return restored;
     }
     const beforeLookup = deps.getTargetBySessionId(input.sessionId);
+    if (tracked.pid === 0 && !recordedPool) return fail('no_pool');
     const pool = recordedPool ?? readConnectedBinding(await deps.resolveAccountDefaultBindings(tracked), serviceId);
     const selection = pool && readReportedSelectionInPool(serviceId, input.classification, pool);
     const memberVerified = selection && pool?.selection === 'group'
@@ -258,6 +260,12 @@ export function createRegisteredRuntimeAuthFailureSourceResolver(deps: Readonly<
     if (!pool) return fail('no_pool');
     if (!selection) return fail('reported_selection_outside_pool');
     if (!memberVerified) return fail('reported_member_not_in_group');
+    if (tracked.pid === 0 && recordedBindings) {
+      // Project the same verified selection without entering a nonexistent
+      // process into the live registry or writing a marker for PID zero.
+      const source = { connectedServicesBindingsRaw: recordedBindings, connectedServiceSelections: [selection] };
+      return resolveRegistered({ ...source, activeBindings: buildRuntimeActiveBindings(source) }, serviceId);
+    }
     return restore(recordedPool ? 'session_pool_binding' : 'account_default_pool', {
       environmentVariables: withSelection(environment, selection),
       connectedServices: {

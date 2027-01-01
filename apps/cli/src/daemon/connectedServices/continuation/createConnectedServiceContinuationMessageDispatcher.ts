@@ -17,8 +17,7 @@ import { getActiveAccountSettingsSnapshot } from '@/settings/accountSettings/act
 import { logger } from '@/ui/logger';
 
 import { buildContinuationResumePrompt } from './continuationResumePrompt';
-import { registeredFailureBinding } from '../runtimeAuth/markPerSessionMemberHomeFailureReport';
-import type { ConnectedServiceRuntimeTarget } from '../runtimeRegistry/target';
+import { registeredFailureBinding, type FailureRegistration } from '../runtimeAuth/markPerSessionMemberHomeFailureReport';
 import type { ConnectedServiceRuntimeAuthFailureKind } from '../runtimeAuth/types';
 import type { ConnectedServiceSessionAuthSwitchReason } from '../runtimeAuth/connectedServiceSessionAuthSwitchCore';
 
@@ -37,7 +36,7 @@ type ConnectedServiceContinuationMessageDispatcherDeps = Readonly<{
 
 export type RuntimeAuthRecoveryContinuationAdmission = Readonly<{
   armedAtMs: number;
-  registration?: ConnectedServiceRuntimeTarget | null;
+  registration?: FailureRegistration | null;
   groupId?: string | null;
   runtimeIssueFingerprint?: string | null;
   isCurrent: () => boolean;

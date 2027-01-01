@@ -262,6 +262,7 @@ import { createDaemonShutdownController } from './lifecycle/shutdown';
 import { buildHostedRunnerSpawnConfig, buildTmuxSpawnConfig, buildTmuxWindowEnv } from './platform/tmux/spawnConfig';
 export { buildTmuxSpawnConfig, buildTmuxWindowEnv } from './platform/tmux/spawnConfig';
 import { removeRuntimeAuthFailureReportOutboxItemsForSession } from './connectedServices/runtimeAuth/reportOutbox/runtimeAuthFailureReportOutbox';
+import { resumeInactiveRuntimeAuthSession } from './connectedServices/runtimeAuth/resumeInactiveRuntimeAuthSession';
 import { createDaemonRuntimeAuthReportOutbox } from './connectedServices/runtimeAuth/reportOutbox/runtimeAuthFailureReportOutboxDrainScheduler';
 import { createConnectedServiceRecoverySupersessionCleaner } from './connectedServices/continuation/continuationRecoverySupersession';
 import { createSessionLaunchId } from './platform/linux/sessionLaunchId';
@@ -7683,12 +7684,17 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             };
           }
           const runtimeFailureAtMs = Date.now();
+          const durableSession = getCurrentChildren().some(child => child.happySessionId === input.sessionId)
+            ? null
+            : await resolveDurableConnectedServiceRuntimeAuthRecoverySession({
+                credentials, sessionId: input.sessionId, serviceId: input.classification.serviceId,
+              });
           const continuationRecoveryKey = buildRuntimeAuthRecoveryKey({ sessionId: input.sessionId, ...input.classification });
           const continuationRecovery = runtimeAuthRecoveryScheduler?.readByKeyPassive(continuationRecoveryKey);
           const runtimeAuthRecovery: RuntimeAuthRecoveryContinuationAdmission | undefined = input.source === 'scheduler_retry' || continuationRecovery
             ? {
                 // Preserve the failed runner's binding across the restart onto its successor.
-                registration: connectedServiceRuntimeRegistry.getBySessionId(input.sessionId),
+                registration: connectedServiceRuntimeRegistry.getBySessionId(input.sessionId) ?? durableSession,
                 armedAtMs: continuationRecovery?.armedAtMs ?? Number.NaN,
                 groupId: input.classification.groupId,
                 runtimeIssueFingerprint: input.classification.runtimeIssueFingerprint,
@@ -7984,7 +7990,8 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               });
             },
             readSessionBinding: ({ sessionId: bindingSessionId, serviceId: bindingServiceId, groupId: bindingGroupId }) => {
-              const tracked = getCurrentChildren().find((child) => child.happySessionId === bindingSessionId) ?? null;
+              const tracked = getCurrentChildren().find((child) => child.happySessionId === bindingSessionId)
+                ?? (bindingSessionId === input.sessionId ? durableSession : null);
               return tracked ? readPerSessionSessionBinding(tracked, bindingServiceId, bindingGroupId) : null;
             },
             applyAssignment: async (assignment) => await applyConnectedServiceAuthGeneration({
@@ -8049,6 +8056,17 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             credentialRefreshService: connectedServiceRefreshCoordinator,
             wakePendingRefresh: claudeRefreshRestart.authFailed,
             restartSession: async (tracked, switchedProfileId) => {
+              if (tracked.pid === 0) {
+                return await resumeInactiveRuntimeAuthSession({
+                  credentials, machineId, sessionId: input.sessionId,
+                  serviceId: input.classification.serviceId, groupId: input.classification.groupId,
+                  profileId: switchedProfileId ?? input.classification.profileId,
+                  isCurrent: () => !isDaemonShuttingDown() && (runtimeAuthRecovery?.isCurrent() ?? true),
+                  settleRacingSessionSpawns,
+                  getRegistration: () => connectedServiceRuntimeRegistry.getBySessionId(input.sessionId),
+                  spawnSession,
+                });
+              }
               const restartSignalDelayMs = resolvePositiveIntEnv(
                 process.env.HAPPIER_CONNECTED_SERVICES_RUNTIME_AUTH_REFRESH_RESTART_SIGNAL_DELAY_MS,
                 250,
@@ -8675,7 +8693,8 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
       explicit,
     });
     const sessionRuntimeAuthFailureReportIntake = createRuntimeAuthFailureReportIntake({
-      getRegistration: id => connectedServiceRuntimeRegistry.getBySessionId(id),
+      getRegistration: async (sessionId, serviceId) => connectedServiceRuntimeRegistry.getBySessionId(sessionId)
+        ?? await resolveDurableConnectedServiceRuntimeAuthRecoverySession({ credentials, sessionId, serviceId }),
       handleConnectedServiceRuntimeAuthFailure: handleConnectedServiceRuntimeAuthRecovery,
       authorizeConnectedServiceRuntimeAuthFailure: authorizeRuntimeAuthFailureForSession,
       resolveConnectedServiceRuntimeAuthResumePromptMode: resolveRuntimeAuthReportResumePromptMode,
@@ -8716,7 +8735,9 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
       resolveResumePromptMode: resolveRuntimeAuthReportResumePromptMode,
       isShuttingDown: () => shutdownInitiated || connectedServiceQuotaProducersQuiesced,
       switchCoordinator: controlSwitchCoordinator,
-    }));
+    }), (sessionId, pid) => !getCurrentChildren().some(child => readTrackedSessionRunner(child).pid === pid)
+      && !connectedServiceRuntimeRegistry.listTargetRegistrations().some(({ key, target }) =>
+        target.pid === pid || (key.kind === 'execution_run' && key.runKey === sessionId)));
 
     // Start control server
     const { port: controlPort, stop: stopControlServer } = await startDaemonControlServer({

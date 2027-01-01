@@ -9,6 +9,8 @@ import { ConnectedServiceAuthGroupPolicyV1Schema, V2SessionRecordSchema, type Co
 import { surfacePrimarySessionRuntimeIssue } from '@/agent/runtime/session/errors/surfacePrimarySessionRuntimeIssue';
 import { ConnectedServiceRuntimeRegistry } from '../runtimeRegistry/registry';
 import { classifyClaudeConnectedServiceRuntimeAuthFailure } from '@/backends/claude/connectedServices/classifyClaudeConnectedServiceRuntimeAuthFailure';
+import { resumeInactiveRuntimeAuthSession } from './resumeInactiveRuntimeAuthSession';
+import { createRegisteredRuntimeAuthFailureSourceResolver } from './registeredRuntimeAuthFailureSourceResolver';
 import { resolveRuntimeAuthFailureSourceProfile } from './resolveRuntimeAuthFailureSourceProfile';
 import { classifyCodexConnectedServiceAuthFailure } from '@/backends/codex/connectedServices/classifyCodexConnectedServiceAuthFailure';
 import { classifyAgyRuntimeFailure } from '@/backends/agy/connectedServices/classifyAgyRuntimeFailure';
@@ -38,7 +40,7 @@ import {
 import { createRuntimeAuthFailureReportIntake } from '@/daemon/controlServer';
 import { createDaemonRuntimeAuthReportOutbox, resetRuntimeAuthFailureReportOutboxDrainSchedulerForTests } from './reportOutbox/runtimeAuthFailureReportOutboxDrainScheduler';
 import { resolveRuntimeAuthFailureReportOutboxDelivery } from './reportOutbox/resolveRuntimeAuthFailureReportOutboxDelivery';
-import { drainRuntimeAuthFailureReportOutboxItems, readRuntimeAuthFailureReportOutboxItems } from './reportOutbox/runtimeAuthFailureReportOutbox';
+import { enqueueRuntimeAuthFailureReportOutboxItem, drainRuntimeAuthFailureReportOutboxItems, readRuntimeAuthFailureReportOutboxItems } from './reportOutbox/runtimeAuthFailureReportOutbox';
 import { RuntimeAuthRecoveryScheduler } from './RuntimeAuthRecoveryScheduler';
 import { authorizeConnectedServiceRuntimeAuthFailureSource, handleConnectedServiceRuntimeAuthFailureForSession } from './handleConnectedServiceRuntimeAuthFailureForSession';
 import { attributeMemberHomeFailure, withPerSessionMemberHomeReport } from './markPerSessionMemberHomeFailureReport';
@@ -65,7 +67,7 @@ const transport = vi.hoisted(() => ({
   enqueuePendingQueueV2MessageViaHttp: vi.fn(),
   callSessionRpc: vi.fn(),
 }));
-vi.mock('@/session/transport/http/sessionsHttp', () => ({ fetchSessionById: transport.fetchSessionById }));
+vi.mock('@/session/transport/http/sessionsHttp', () => ({ fetchSessionById: transport.fetchSessionById, fetchSessionByIdCompat: transport.fetchSessionById }));
 vi.mock('@/api/session/pendingQueueV2Transport', () => ({ enqueuePendingQueueV2MessageViaHttp: transport.enqueuePendingQueueV2MessageViaHttp }));
 vi.mock('@/session/transport/rpc/sessionRpc', () => ({ callSessionRpc: transport.callSessionRpc }));
 
@@ -190,7 +192,7 @@ function serveSession(sessionId: string, connectedServices: unknown, queuedBefor
     pending.push({ localId: body.localId, text: body.content.v.content.text, continuation });
     return { didWrite: true, terminal: false, suppressed: false };
   });
-  return { pending, continuationRequests };
+  return { pending, continuationRequests, rawSession };
 }
 
 const directories: string[] = [];
@@ -201,6 +203,8 @@ async function failOver(provider: Provider, options: Readonly<{
   restart: RestartControl;
   registered?: string;
   legacy?: boolean;
+  exited?: 'marked' | 'unmarked' | 'nonexact' | 'persisted';
+  replaced?: boolean;
   unmarkedReport?: boolean;
   registrationSessionId?: string;
   registrationGroupId?: string;
@@ -263,7 +267,14 @@ async function failOver(provider: Provider, options: Readonly<{
   const session = { getMetadataSnapshot: () => ({ connectedServices }) };
   const env = { [HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY]: JSON.stringify([launchSelection]) };
   const registry = new ConnectedServiceRuntimeRegistry();
-  const registration = registry.registerTarget({
+  const durable: TrackedSession = {
+    startedBy: 'daemon', happySessionId: sessionId, pid: 0, reattachedFromDiskMarker: true,
+    vendorResumeId: 'native-fixture', spawnOptions: { ...tracked.spawnOptions!, environmentVariables: undefined },
+  };
+  const recoverySession = options.exited ? durable : tracked;
+  const children = () => options.exited ? [bystander] : [tracked, bystander];
+  const resolveDurableSessionForRuntimeAuthRecovery = async () => options.exited ? durable : null;
+  const registration = options.exited ? durable : registry.registerTarget({
     sessionId: options.registrationSessionId ?? sessionId, pid: tracked.pid, agentId: provider.agentId,
     connectedServiceSelectionsEnv: env,
     connectedServicesBindingsRaw: { v: 1, bindingsByServiceId: {
@@ -282,7 +293,12 @@ async function failOver(provider: Provider, options: Readonly<{
     connectedService: { serviceId, profileId: 'a', groupId: options.legacy ? null : groupId },
   }) })]);
   const server = serveSession(sessionId, connectedServices, options.queuedBefore, records[0]!);
-  const report = options.unmarkedReport ? observed : withPerSessionMemberHomeReport({ session, launchSelection, classification: published });
+  if (options.exited) {
+    server.rawSession.active = false;
+    server.rawSession.metadata = JSON.stringify({ path: dir, flavor: provider.agentId, machineId: 'machine-1', connectedServices });
+  }
+  const report = options.exited === 'nonexact' ? { ...observed, credentialRevision: null }
+    : options.unmarkedReport || options.exited === 'unmarked' ? observed : withPerSessionMemberHomeReport({ session, launchSelection, classification: published });
   const accountId = (profileId: string) => profileId === 'alias' ? 'acct-a' : `acct-${profileId}`;
   const effects: string[] = [];
   const persisted: Array<Readonly<{ sessionId: string; bindings: ConnectedServiceBindingsV1 }>> = [];
@@ -308,13 +324,13 @@ async function failOver(provider: Provider, options: Readonly<{
     switchSharedGroup: async () => { throw new Error('unexpected shared switch'); },
     // The daemon's binding read (startDaemon.ts, readSessionBinding).
     readSessionBinding: ({ serviceId: bindingServiceId, groupId: bindingGroupId }) => (
-      readPerSessionSessionBinding(tracked, bindingServiceId, bindingGroupId)
+      readPerSessionSessionBinding(recoverySession, bindingServiceId, bindingGroupId)
     ),
     // The daemon's per-session apply argument mapping (switchReason automatic_runtime_failure,
     // the session's own binding) onto the real switch FSM.
     applyAssignment: async (assignment) => await switchSessionConnectedServiceAuth({
       core,
-      getChildren: () => [tracked, bystander],
+      getChildren: () => [recoverySession, bystander],
       api,
       switchReason: 'automatic_runtime_failure',
       groupSwitchTriggerReason: assignment.reason,
@@ -325,6 +341,9 @@ async function failOver(provider: Provider, options: Readonly<{
       persistSessionBindings: async ({ sessionId: persistedSessionId, normalizedBindings }: Readonly<{ sessionId: string; normalizedBindings: ConnectedServiceBindingsV1 }>) => {
         effects.push('persist');
         persisted.push({ sessionId: persistedSessionId, bindings: normalizedBindings });
+        if (options.exited) server.rawSession.metadata = JSON.stringify({
+          path: dir, flavor: provider.agentId, machineId: 'machine-1', connectedServices: normalizedBindings,
+        });
       },
       hotApply: async () => ({ ok: true }),
       registerHotApplyTargets: () => {},
@@ -354,7 +373,7 @@ async function failOver(provider: Provider, options: Readonly<{
     resumePromptMode,
     customResumePrompt: null,
     serviceId, recoveryKind: 'usage_limit',
-    runtimeAuthRecovery: { groupId, registration, armedAtMs: ARMED_AT_MS, isCurrent: () => true, readActiveTurnId: () => FAILED_TURN_ID },
+    runtimeAuthRecovery: { groupId, registration, armedAtMs: ARMED_AT_MS, isCurrent: () => true, readActiveTurnId: () => options.exited ? null : FAILED_TURN_ID },
     resolveInterruption: ({ sessionId: continuedSessionId, action, switchReason }) =>
       resolveConnectedServiceContinuationInterruptionForSwitch({
         sessionId: continuedSessionId,
@@ -374,22 +393,53 @@ async function failOver(provider: Provider, options: Readonly<{
     });
   // The recovery owner as the daemon runs it; called again for a replay of the same failure (the
   // durable scheduler retrying the same recovery intent, or a duplicate report of the same failure).
-  const registeredSource = () => ({
+  const runtimeAuthApply: ConnectedServiceRuntimeAuthApplyCapability = provider === CODEX && options.exited
+    ? { directLiveHotAuth: {
+        supportsInTurnApply: true, requiresExactRuntimeIdentity: true, refreshSelectionResync: 'required',
+        authMode: { kind: 'external_token_injection', surface: 'codex_chatgpt_auth_tokens' },
+      } }
+    : { directLiveHotAuth: 'unsupported' };
+  const registeredSource = options.exited ? createRegisteredRuntimeAuthFailureSourceResolver({
+    getTargetBySessionId: id => registry.getBySessionId(id),
+    registerTrackedSession: () => { throw new Error('inactive sessions must not register a live runner'); },
+    resolveAccountDefaultBindings: async () => null,
+    isGroupMember: async (service, pool, profile) => service === serviceId && pool === groupId && profiles.includes(profile),
+    onBindingRestorationFailed: () => {},
+  }) : () => ({
     status: 'bound' as const,
     binding: { serviceId, groupId, profileId: options.registered ?? 'a', generation: null,
       credentialRevision: options.registered ? 'csr_bbbbbbbbbbbbbbbbbbbbbb' : CREDENTIAL_REVISION },
     perSessionMemberHome: true,
   });
-  const recover = (classification = report) => handleConnectedServiceRuntimeAuthFailureForSession({
-    getChildren: () => [tracked, bystander],
+  const recover = (classification: ConnectedServiceRuntimeFailureClassification = report) => handleConnectedServiceRuntimeAuthFailureForSession({
+    getChildren: children, resolveDurableSessionForRuntimeAuthRecovery,
     sessionId,
     switchesThisTurn: 0,
     classification,
     recoveryInvocationSource: options.registered ? 'scheduler_retry' : 'daemon_report',
     resolveRegisteredRuntimeAuthFailureSource: registeredSource, resolveProviderQualifiedRuntimeAuthFailureSource,
-    runtimeAuthApply: { directLiveHotAuth: 'unsupported' } satisfies ConnectedServiceRuntimeAuthApplyCapability,
+    runtimeAuthApply,
     switchCoordinator: coordinator,
-    restartSession: async () => {
+    restartSession: async (source: TrackedSession, switchedProfileId?: string) => {
+      if (source.pid === 0) {
+        await resumeInactiveRuntimeAuthSession({
+          credentials, machineId: 'machine-1', sessionId, serviceId, groupId, profileId: switchedProfileId,
+          isCurrent: () => true, settleRacingSessionSpawns: async () => {},
+          getRegistration: () => registry.getBySessionId(sessionId),
+          spawnSession: async options => {
+            expect(options.existingSessionId).toBe(sessionId);
+            expect(options.connectedServices).toMatchObject({
+              bindingsByServiceId: { [serviceId]: {
+                groupId, [persisted.length ? 'materializedAssignment' : 'member']: { profileId: 'd' },
+              } },
+            });
+            effects.push('spawn');
+            server.rawSession.active = true;
+            return { type: 'success', sessionId };
+          },
+        });
+        return;
+      }
       effects.push('outer-restart-begun');
       options.restart.begun.resolve();
       await options.restart.completed.promise;
@@ -406,11 +456,13 @@ async function failOver(provider: Provider, options: Readonly<{
       nowMs: () => NOW, recover: ({ classification }) => recover(classification),
     });
     try {
-      let attached = !options.legacy;
+      let attached = !options.legacy || options.replaced === true;
       const sessionIntake = createRuntimeAuthFailureReportIntake({
-        getRegistration: id => attached ? registry.getBySessionId(id) : null,
+        getRegistration: id => options.exited ? durable : attached ? registry.getBySessionId(id) : null,
         authorizeConnectedServiceRuntimeAuthFailure: input => authorizeConnectedServiceRuntimeAuthFailureSource({
-          ...input, reportingPid: input.reportingPid ?? null, getChildren: () => attached ? [tracked] : [bystander], runtimeAuthApply: { directLiveHotAuth: 'unsupported' },
+          ...input, reportingPid: input.reportingPid ?? null,
+          getChildren: () => attached ? children() : [bystander],
+          resolveDurableSessionForRuntimeAuthRecovery, runtimeAuthApply,
           resolveRegisteredRuntimeAuthFailureSource: registeredSource, resolveProviderQualifiedRuntimeAuthFailureSource,
         }),
         handleConnectedServiceRuntimeAuthFailure: async () => { throw new Error('unexpected in-band switch'); },
@@ -419,7 +471,9 @@ async function failOver(provider: Provider, options: Readonly<{
       const reportId = 'runtime-auth-report:member-home-switch';
       if (options.legacy) {
         const outboxDir = await mkdtemp(join(dir, 'outbox-'));
-        const { intake, drainAtStartup } = createDaemonRuntimeAuthReportOutbox(sessionIntake, outboxDir);
+        const { intake, drainAtStartup } = createDaemonRuntimeAuthReportOutbox(
+          sessionIntake, (_id, pid) => !children().some(child => child.pid === pid), outboxDir,
+        );
         if (!options.unmarkedReport) {
           expect(await drainAtStartup()).toEqual({ delivered: 0, dropped: 0, retried: 0 });
         }
@@ -433,61 +487,74 @@ async function failOver(provider: Provider, options: Readonly<{
         });
         const writeCopies = () => Promise.all(pending.map(item =>
           writeFile(join(outboxDir, `${item.fileId}.json`), JSON.stringify(item))));
-        await writeCopies();
-        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-        if (options.unmarkedReport) {
+        if (options.exited === 'persisted' || options.replaced) {
+          const staged = await enqueueRuntimeAuthFailureReportOutboxItem({
+            outboxDir, report: { sessionId, classification: report, switchesThisTurn: 0 },
+          });
+          if (staged.status !== 'enqueued') throw new Error('report missing');
+          const file = join(outboxDir, staged.item.fileId + '.json');
+          // A substituted PID cannot transfer custody of the persisted failure.
+          await writeFile(file, JSON.stringify({ ...staged.item, reportingPid: process.pid + 1 }));
           expect(await drainAtStartup()).toEqual({ delivered: 0, dropped: 0, retried: 1 });
-        }
-        attached = true;
-        // d62e4968 (0.2.28), 1507e761 (0.2.29) and ac99957d share the same
-        // delivery callback, response classifier and removal loop. Their client
-        // supplies process.pid even when another runner wrote this file.
-        const foreignStarted = deferred();
-        const ownerStarted = deferred();
-        const legacyDrain = (reportingPid: number, concurrent = false) => drainRuntimeAuthFailureReportOutboxItems({
-          outboxDir, limit: 8, nowMs: () => NOW,
-          deliver: async item => {
-            if (concurrent) {
-              const foreign = reportingPid === bystander.pid;
-              (foreign ? foreignStarted : ownerStarted).resolve();
-              await (foreign ? ownerStarted : foreignStarted).promise;
-            }
-            const response = await intake({
-              reportingPid, reportId: item.reportId, sessionId: item.sessionId,
-              switchesThisTurn: item.switchesThisTurn,
-              ...(item.resumePromptMode ? { resumePromptMode: item.resumePromptMode } : {}),
-              classification: item.classification,
-            });
-            // daemonPost wraps a non-2xx body under response.
-            const envelope = response.ok ? response : { errorCode: response.errorCode, response };
-            return { status: resolveRuntimeAuthFailureReportOutboxDelivery({ expectedReportId: item.reportId, response: envelope }) };
-          },
-        });
-        const retry = { delivered: 0, dropped: 0, retried: Math.min(8, pending.length) };
-        expect(await legacyDrain(bystander.pid)).toEqual(retry);
-        expect(await readRuntimeAuthFailureReportOutboxItems({ outboxDir })).toHaveLength(pending.length);
-        expect(scheduler.readForSession(sessionId)).toEqual([]);
-        if (!options.unmarkedReport) {
-          // No owner drain or runner wake. The daemon must reach even the
-          // reports never submitted by the legacy eight-item pass.
-          await vi.advanceTimersByTimeAsync(2000);
-          vi.useRealTimers();
-          await vi.waitFor(async () => {
-            expect(await readRuntimeAuthFailureReportOutboxItems({ outboxDir })).toEqual([]);
-          }, { timeout: 1500 });
-          expect(scheduler.readForSession(sessionId)).toHaveLength(1);
-          // Replay a legacy snapshot after the registration disappeared.
-          attached = false;
-          await writeCopies();
-          expect(await legacyDrain(bystander.pid)).toEqual({ delivered: 8, dropped: 0, retried: 0 });
-          expect(await legacyDrain(bystander.pid)).toEqual({ delivered: 2, dropped: 0, retried: 0 });
-          attached = true;
+          expect(scheduler.readForSession(sessionId)).toEqual([]);
+          await writeFile(file, JSON.stringify(staged.item));
+          expect(await drainAtStartup()).toEqual({ delivered: 1, dropped: 0, retried: 0 });
         } else {
-          const [foreign, owner] = await Promise.all([
-            legacyDrain(bystander.pid, true), legacyDrain(tracked.pid, true),
-          ]);
-          expect(foreign).toEqual(retry);
-          expect(owner).toEqual({ delivered: 1, dropped: 0, retried: 0 });
+          await writeCopies();
+          vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+          if (options.unmarkedReport) {
+            expect(await drainAtStartup()).toEqual({ delivered: 0, dropped: 0, retried: 1 });
+          }
+          attached = !options.exited;
+          // d62e4968 (0.2.28), 1507e761 (0.2.29) and ac99957d share the same
+          // delivery callback, response classifier and removal loop. Their client
+          // supplies process.pid even when another runner wrote this file.
+          const foreignStarted = deferred();
+          const ownerStarted = deferred();
+          const legacyDrain = (reportingPid: number, concurrent = false) => drainRuntimeAuthFailureReportOutboxItems({
+            outboxDir, limit: 8, nowMs: () => NOW,
+            deliver: async item => {
+              if (concurrent) {
+                const foreign = reportingPid === bystander.pid;
+                (foreign ? foreignStarted : ownerStarted).resolve();
+                await (foreign ? ownerStarted : foreignStarted).promise;
+              }
+              const response = await intake({
+                reportingPid, reportId: item.reportId, sessionId: item.sessionId,
+                switchesThisTurn: item.switchesThisTurn,
+                ...(item.resumePromptMode ? { resumePromptMode: item.resumePromptMode } : {}),
+                classification: item.classification,
+              });
+              // daemonPost wraps a non-2xx body under response.
+              const envelope = response.ok ? response : { errorCode: response.errorCode, response };
+              return { status: resolveRuntimeAuthFailureReportOutboxDelivery({ expectedReportId: item.reportId, response: envelope }) };
+            },
+          });
+          const retry = { delivered: 0, dropped: 0, retried: Math.min(8, pending.length) };
+          expect(await legacyDrain(bystander.pid)).toEqual(retry);
+          expect(await readRuntimeAuthFailureReportOutboxItems({ outboxDir })).toHaveLength(pending.length);
+          expect(scheduler.readForSession(sessionId)).toEqual([]);
+          if (!options.unmarkedReport) {
+            // No owner drain or runner wake. The daemon must reach even the
+            // reports never submitted by the legacy eight-item pass.
+            await vi.advanceTimersByTimeAsync(2000);
+            vi.useRealTimers();
+            await vi.waitFor(async () => {
+              expect(await readRuntimeAuthFailureReportOutboxItems({ outboxDir })).toEqual([]);
+            }, { timeout: 1500 });
+            expect(scheduler.readForSession(sessionId)).toHaveLength(1);
+            // Replay a legacy snapshot after the registration disappeared.
+            attached = false;
+            await writeCopies();
+            expect(await legacyDrain(bystander.pid)).toEqual({ delivered: 8, dropped: 0, retried: 0 });
+            expect(await legacyDrain(bystander.pid)).toEqual({ delivered: 2, dropped: 0, retried: 0 });
+          } else {
+            const [foreign, owner] = await Promise.all([
+              legacyDrain(bystander.pid, true), legacyDrain(tracked.pid, true),
+            ]);
+            expect(foreign).toEqual(retry);
+            expect(owner).toEqual({ delivered: 1, dropped: 0, retried: 0 });
+          }
         }
         expect(await readRuntimeAuthFailureReportOutboxItems({ outboxDir })).toEqual([]);
       } else {
@@ -496,6 +563,8 @@ async function failOver(provider: Provider, options: Readonly<{
       }
       expect(scheduler.readForSession(sessionId)).toMatchObject([{ profileId: 'a', status: 'waiting' }]);
       await scheduler.wake({ sessionId, reason: 'manual' });
+      if (options.exited) expect(persisted[0]?.bindings.bindingsByServiceId[serviceId] ?? member)
+        .toMatchObject(persisted.length ? { materializedAssignment: { profileId: 'd' } } : { profileId: 'd' });
     } finally {
       if (options.legacy) {
         resetRuntimeAuthFailureReportOutboxDrainSchedulerForTests();
@@ -515,6 +584,28 @@ describe.each([CODEX, CLAUDE, AGY])('$label: a usage-limit failure on a per-sess
   afterEach(async () => {
     vi.resetAllMocks();
     for (const dir of directories.splice(0)) await rm(dir, { recursive: true, force: true });
+  });
+
+  it.each(['marked', 'unmarked', 'nonexact', 'persisted', 'replaced'] as const)(
+    'delivers and restarts from session custody after reporter exit (%s)', async state => {
+      const run = await failOver(provider, {
+        legacy: true, registered: 'a', queuedBefore: [], uniformSample: 0, restart: immediateRestart(),
+        ...(state === 'replaced' ? { replaced: true } : { exited: state }),
+      });
+      await run.recovery;
+      if (state === 'replaced') expect(run.effects).toContain('outer-restart-completed');
+      else expect(run.effects).toEqual(['persist', 'spawn']);
+      expect(run.server.pending).toEqual([expect.objectContaining({ text: USAGE_LIMIT_CONTINUATION_RESUME_PROMPT })]);
+    },
+  );
+
+  it('starts the eligible persisted successor when the reporter exited after a switch', async () => {
+    const run = await failOver(provider, {
+      legacy: true, exited: 'marked', registered: 'd', queuedBefore: [], uniformSample: 0, restart: immediateRestart(),
+    });
+    await run.recovery;
+    expect(run.effects).toEqual(['spawn']);
+    expect(run.server.pending).toHaveLength(1);
   });
 
   it.each([false, true])('continues a legacy failed turn using the registered pool (unmarked report %s)', async unmarkedReport => {

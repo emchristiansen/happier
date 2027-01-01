@@ -1,5 +1,4 @@
-import type { ConnectedServiceRuntimeTarget } from './connectedServices/runtimeRegistry/target';
-import { completeRegisteredFailureReport } from './connectedServices/runtimeAuth/markPerSessionMemberHomeFailureReport';
+import { completeRegisteredFailureReport, type FailureRegistration } from './connectedServices/runtimeAuth/markPerSessionMemberHomeFailureReport';
 import { SessionSwitchAccountRequestSchema } from './connectedServices/sessionAuthSwitch/sessionSwitchAccount';
 import { resolveTrackedSessionBackendTarget } from './sessions/resolveTrackedSessionCatalogAgentId';
 import { DaemonSessionPendingQueueWakeRequestSchema, DaemonSessionPendingQueueWakeResultSchema } from './controlClient';
@@ -400,7 +399,7 @@ export function createRuntimeAuthFailureReportIntake({
   | 'runtimeAuthRecoveryScheduler'
   | 'isShuttingDown'
 > & Readonly<{
-  getRegistration?: (sessionId: string) => ConnectedServiceRuntimeTarget | null;
+  getRegistration?: (sessionId: string, serviceId: string) => FailureRegistration | null | Promise<FailureRegistration | null>;
 }>): (body: RuntimeAuthFailureReportBody) => Promise<RuntimeAuthFailureReportResult> {
   const runtimeAuthReportClaims = new Map<string, Readonly<{
     claimedAtMs: number;
@@ -478,7 +477,7 @@ export function createRuntimeAuthFailureReportIntake({
     const sessionId = body.sessionId;
     const switchesThisTurn = body.switchesThisTurn ?? 0;
     let classification = body.classification.groupId == null && getRegistration
-      ? completeRegisteredFailureReport(body.classification, sessionId, getRegistration(sessionId))
+      ? completeRegisteredFailureReport(body.classification, sessionId, await getRegistration(sessionId, body.classification.serviceId))
       : body.classification;
     const resolvedResumePromptMode = await (resolveConnectedServiceRuntimeAuthResumePromptMode?.({
       classification,

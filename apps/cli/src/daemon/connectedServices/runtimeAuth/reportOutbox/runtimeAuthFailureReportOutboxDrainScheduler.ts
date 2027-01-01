@@ -188,10 +188,14 @@ function warnQueuedReportsStillRetrying(params: Readonly<{
 
 type ReportIntake = (body: RuntimeAuthFailureReportBody) => Promise<RuntimeAuthFailureReportResult>;
 
-export function createDaemonRuntimeAuthReportOutbox(intake: ReportIntake, outboxDir?: string) {
+export function createDaemonRuntimeAuthReportOutbox(
+  intake: ReportIntake,
+  isRetiredSessionReporter: (sessionId: string, pid: number) => boolean,
+  outboxDir?: string,
+) {
   // Scan the entire shared outbox. Sessions awaiting reattachment must
   // never block later reports behind the runner's eight-item limit.
-  const drain = () => drainRuntimeAuthFailureReportOutboxToDaemon({ outboxDir, notify: intake });
+  const drain = () => drainRuntimeAuthFailureReportOutboxToDaemon({ outboxDir, notify: intake, isRetiredSessionReporter });
   const schedule = () => scheduleRuntimeAuthFailureReportOutboxDrainToDaemon({ outboxDir, drain });
   return {
     async intake(body: RuntimeAuthFailureReportBody) {

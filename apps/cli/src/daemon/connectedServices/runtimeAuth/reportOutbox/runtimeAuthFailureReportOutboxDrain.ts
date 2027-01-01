@@ -2,6 +2,7 @@ import { notifyDaemonConnectedServiceRuntimeAuthFailure } from '@/daemon/control
 
 import {
   drainRuntimeAuthFailureReportOutboxItems,
+  matchesPersistedReporter,
 } from './runtimeAuthFailureReportOutbox';
 import { resolveRuntimeAuthFailureReportOutboxDelivery } from './resolveRuntimeAuthFailureReportOutboxDelivery';
 import type {
@@ -21,6 +22,7 @@ type RuntimeAuthFailureReportOutboxDaemonNotify = (body: Readonly<{
 export async function drainRuntimeAuthFailureReportOutboxToDaemon(input: Readonly<{
   outboxDir?: string;
   notify?: RuntimeAuthFailureReportOutboxDaemonNotify;
+  isRetiredSessionReporter?: (sessionId: string, pid: number) => boolean;
   limit?: number;
   nowMs?: () => number;
   maxItemAgeMs?: number;
@@ -35,8 +37,13 @@ export async function drainRuntimeAuthFailureReportOutboxToDaemon(input: Readonl
     deliver: async (item) => {
       // A different runner or the daemon may be draining this shared outbox.
       if (item.reportingPid === 0) return { status: 'drop' };
+      // Only a daemon reading a matching on-disk record can take custody
+      // after its writer exits. A request body never gets this conversion.
+      const retired = item.reportingPid !== undefined
+        && input.isRetiredSessionReporter?.(item.sessionId, item.reportingPid)
+        && matchesPersistedReporter(item);
       const response = await notify({
-        ...(item.reportingPid === undefined ? {} : { reportingPid: item.reportingPid }),
+        ...(retired || item.reportingPid === undefined ? {} : { reportingPid: item.reportingPid }),
         reportId: item.reportId,
         sessionId: item.sessionId,
         switchesThisTurn: item.switchesThisTurn,

@@ -73,13 +73,14 @@ function hashText(value: string): string {
 }
 
 function buildReportKey(input: Readonly<{
+  reportingPid?: number;
   sessionId: string;
   classification: RuntimeAuthFailureReportOutboxClassification;
 }>): string {
   const classificationIdentity = readStableRuntimeAuthFailureClassificationIdentity(input.classification);
   if (!classificationIdentity) throw new Error('invalid_runtime_auth_failure_report_identity');
   const fingerprint = {
-    reportingPid: process.pid,
+    reportingPid: input.reportingPid ?? process.pid,
     sessionId: input.sessionId,
     ...classificationIdentity,
     action: input.classification.action ?? null,
@@ -87,6 +88,11 @@ function buildReportKey(input: Readonly<{
     source: input.classification.source,
   };
   return `runtime-auth-failure-report:v1:${hashText(stableStringify(fingerprint))}`;
+}
+
+export function matchesPersistedReporter(item: RuntimeAuthFailureReportOutboxItem): boolean {
+  return item.reportingPid !== undefined && item.reportingPid > 0
+    && item.reportKey === buildReportKey(item) && item.fileId === buildFileId(item.reportKey);
 }
 
 function buildFileId(reportKey: string): string {

@@ -70,7 +70,7 @@ export async function resolveRuntimeAuthFailureSourceProfile(input: Readonly<{
 
   const accountQualifiedMemberQuota = input.classification.kind === 'usage_limit'
     && input.classification.perSessionMemberHome && input.classification.profileId
-    && input.classification.credentialRevision && input.classification.groupGeneration == null
+    && input.classification.groupGeneration == null
     && sourceProviderAccountId && (!hasProviderEvidence || capturedOrganizationId === providerReportedOrganizationId);
   const resolution = await resolveConnectedServiceGroupMemberProviderAccountResolution({
     providerAccountId: hasProviderEvidence && !accountQualifiedMemberQuota ? null : sourceProviderAccountId,
@@ -81,7 +81,10 @@ export async function resolveRuntimeAuthFailureSourceProfile(input: Readonly<{
   // An account-qualified member-home quota failure needs the exhausted account,
   // not a unique alias. Preserve the runner's tuple for registration checks.
   // Organization-only evidence still cannot identify a shared account.
-  if (resolution.kind === 'ambiguous' && accountQualifiedMemberQuota) return input.classification;
+  if (resolution.kind === 'ambiguous' && accountQualifiedMemberQuota
+    && input.classification.profileId && resolution.matchingProfileIds.includes(input.classification.profileId)) {
+    return input.classification;
+  }
   if (resolution.kind !== 'unique_member') return unproven('member_identity_ambiguous_or_unknown');
   const sourceProfileId = resolution.profileId;
   if (sourceProfileId === readNonEmptyString(input.classification.profileId)) {

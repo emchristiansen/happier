@@ -1,3 +1,6 @@
+import { ConnectedServiceIdSchema } from '@happier-dev/protocol';
+import type { TrackedSession } from '@/daemon/types';
+import { readLiveConnectedServiceBinding } from '../trackedSessionConnectedServiceBindings';
 import type { ConnectedServiceRuntimeTarget } from '../runtimeRegistry/target';
 import { isPerSessionMemberHomeRegistration } from './isPerSessionMemberHomeRegistration';
 import type { ConnectedServiceRuntimeFailureClassification } from './types';
@@ -75,12 +78,25 @@ export function attributeMemberHomeFailure<T extends Readonly<{
   return withPerSessionMemberHomeReport({ session, launchSelection, classification });
 }
 
+export type FailureRegistration = ConnectedServiceRuntimeTarget | TrackedSession;
+
 /** Only the daemon's own session registration can complete a legacy pool identity. */
 export function registeredFailureBinding(
-  registration: ConnectedServiceRuntimeTarget | null | undefined,
+  registration: FailureRegistration | null | undefined,
   sessionId: string,
   serviceId: string | undefined,
 ) {
+  if (registration && !('activeBindings' in registration)) {
+    if (registration.happySessionId !== sessionId) return undefined;
+    const service = ConnectedServiceIdSchema.safeParse(serviceId);
+    if (!service.success) return undefined;
+    const pool = readLiveConnectedServiceBinding(registration, service.data);
+    if (pool?.source !== 'connected' || pool.selection !== 'group') return undefined;
+    return {
+      serviceId: service.data, groupId: pool.groupId,
+      durableMemberHome: Boolean(pool.member || (pool.materializedAssignment && pool.materializedAssignment.home !== 'group')),
+    };
+  }
   return registration?.sessionId === sessionId
     ? registration.activeBindings.find(binding => binding.serviceId === serviceId)
     : undefined;
@@ -89,12 +105,17 @@ export function registeredFailureBinding(
 export function completeRegisteredFailureReport(
   classification: ConnectedServiceRuntimeFailureClassification,
   sessionId: string,
-  registration: ConnectedServiceRuntimeTarget | null,
+  registration: FailureRegistration | null,
 ): ConnectedServiceRuntimeFailureClassification {
   const binding = registeredFailureBinding(registration, sessionId, classification.serviceId);
   if (!registration || !binding?.groupId || classification.groupId != null || !classification.profileId) {
     return classification;
   }
+  if ('durableMemberHome' in binding) {
+    // A durable pool records ownership, not an opaque credential or a shared generation.
+    return { ...classification, groupId: binding.groupId, ...(binding.durableMemberHome ? { perSessionMemberHome: true } : {}) };
+  }
+  if (!('activeBindings' in registration)) return classification;
   const memberHome = isPerSessionMemberHomeRegistration({
     binding, selections: registration.connectedServiceSelections, bindingsRaw: registration.connectedServicesBindingsRaw,
   });
