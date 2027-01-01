@@ -187,6 +187,7 @@ async function createValidClaudeEndpointFixture(
 
 const ORIGINAL_PLATFORM_DESCRIPTOR = Object.getOwnPropertyDescriptor(process, 'platform');
 const archiveHttp = vi.hoisted(() => ({
+  startup: null as null | ((path: string, cursor?: string) => unknown),
   archivedAt: null as number | null,
   read: null as null | ((id: string) => Promise<unknown>),
   // Served account profile; null keeps that request unconfigured.
@@ -196,8 +197,10 @@ const archiveHttp = vi.hoisted(() => ({
 vi.mock('axios', () => ({
   default: {
     interceptors: { response: { use: vi.fn(() => 0), eject: vi.fn() } },
-    get: vi.fn(async (url: string) => {
+    get: vi.fn(async (url: string, config?: { params?: { cursor?: string } }) => {
       const parsed = new URL(url);
+      const startup = archiveHttp.startup?.(parsed.pathname, config?.params?.cursor);
+      if (startup) return startup;
       if (parsed.origin === 'https://relay.example.invalid' && parsed.pathname === '/v1/account/profile' && archiveHttp.accountProfile) {
         return { status: 200, data: archiveHttp.accountProfile };
       }
@@ -1597,7 +1600,7 @@ describe('startDaemon spawn resume wiring (integration)', () => {
   });
 
   describe.runIf(process.platform === 'linux')('relay runner startup', () => {
-    it.each(['runner killed', 'daemon SIGKILL', 'explicit Stop', 'archived', 'older build', 'competing resume', 'survivor', 'retry'] as const)(
+    it.each(['runner killed', 'daemon SIGKILL', 'explicit Stop', 'archived', 'older build', 'competing resume', 'survivor', 'settled turn', 'registered replacement', 'relay end', 'credential turn', 'retry'] as const)(
       'recovers through daemon startup after %s', async mode => {
         if (ORIGINAL_PLATFORM_DESCRIPTOR) Object.defineProperty(process, 'platform', ORIGINAL_PLATFORM_DESCRIPTOR);
         const env = createEnvKeyScope(['DBUS_SESSION_BUS_ADDRESS', 'HAPPIER_DAEMON_SPAWN_SELF_MIGRATE_CGROUP',
@@ -1609,7 +1612,9 @@ describe('startDaemon spawn resume wiring (integration)', () => {
         const originalHome = configuration.happyHomeDir;
         const childDir = mode === 'daemon SIGKILL' ? process.env.HAPPIER_TEST_CRASH_DAEMON_DIR : undefined;
         const directory = childDir ?? activeServerFixture.temporaryDirectory;
-        const sessionId = 'sess_plain';
+        const race = mode === 'settled turn' || mode === 'registered replacement' || mode === 'relay end' || mode === 'credential turn' || mode === 'survivor';
+        const sessionId = race ? 'sess_plain_startup' : 'sess_plain';
+        if (race) vi.stubEnv('HAPPIER_DAEMON_MAX_CONCURRENT_SPAWNS', '1');
         const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
         let run: Promise<void> | undefined;
         const shutdown = async () => {
@@ -1637,15 +1642,25 @@ describe('startDaemon spawn resume wiring (integration)', () => {
           vi.mocked(fetchSessionByIdCompat).mockResolvedValue(raw);
           sessionRunnerActivityBoundaryMocks.readProcessRunState.mockResolvedValue('servable');
           const { startDaemon } = daemonStartupOwner;
-          const reattachOlderRunner = async () => {
+          const reattachRunner = async (activeTurnId?: string) => {
+            const markers = await vi.importActual<typeof import('./sessionRegistry')>('./sessionRegistry');
+            const accepted = sessionRegistryCapture.writeSessionMarker.mock.calls.find(([marker]) =>
+              marker.happySessionId === sessionId && marker.respawn)?.[0];
+            if (mode === 'registered replacement') expect(accepted).toBeDefined();
+            const pid = accepted?.pid ?? 23456;
+            const command = '/test/apps/cli/dist/index.mjs codex --started-by daemon';
+            await stubRunnerProcessCensus('codex');
+            const kill = process.kill.bind(process);
+            vi.spyOn(process, 'kill').mockImplementation((target, signal) =>
+              target === pid && signal === 0 ? true : kill(target, signal));
+            vi.spyOn(await import('./doctor'), 'findAllHappyProcesses').mockResolvedValue([
+              { pid, command, type: 'daemon-spawned-session' },
+            ]);
+            await markers.writeSessionMarker({ ...accepted, pid, happySessionId: sessionId, startedBy: 'daemon',
+              processCommandHash: markers.hashProcessCommand(command), activeTurnId });
             const reattach = await import('./sessions/reattachFromMarkers');
-            vi.mocked(reattach.reattachTrackedSessionsFromMarkers).mockImplementationOnce(async ({ pidToTrackedSession }) => {
-              pidToTrackedSession.set(6480, {
-                pid: 6480, startedBy: 'daemon', happySessionId: sessionId, reattachedFromDiskMarker: true,
-                processCommand: 'happier-v0.2.4-linux-x64 codex --started-by daemon',
-              });
-              return { orphanedDeadDaemonSessions: [], connectedServiceRestartIntents: [] };
-            });
+            vi.mocked(reattach.reattachTrackedSessionsFromMarkers).mockImplementationOnce(
+              actualReattachmentOwner.reattachTrackedSessionsFromMarkers);
           };
           if (mode === 'daemon SIGKILL' && !childDir) {
             // Run the same startup harness in a private fork. Only the nested
@@ -1666,7 +1681,8 @@ describe('startDaemon spawn resume wiring (integration)', () => {
             expect(await readFile(join(directory, 'killing-daemon'), 'utf8'), output).toBe('SIGKILL');
           } else {
             const adopted = mode === 'older build';
-            if (adopted) await reattachOlderRunner();
+            if (adopted) await reattachRunner();
+            if (race) vi.mocked(waitForSessionWebhook).mockImplementationOnce(params => completeReportedSession(params, sessionId));
             if (mode === 'runner killed') {
               realExitLifecycle.enabled = true;
               runner = spawn(process.execPath, ['-e', 'process.stdin.resume()'], { stdio: ['pipe', 'ignore', 'ignore'] });
@@ -1703,7 +1719,7 @@ describe('startDaemon spawn resume wiring (integration)', () => {
           }
           spawnHappyCLI.mockClear();
           const latest = { ...raw, active: mode !== 'explicit Stop', archivedAt: mode === 'archived' ? 123 : null,
-            latestTurnId: 'turn-before-boot', latestTurnStatus: 'in_progress' as const };
+            latestTurnId: 'turn-before-boot', latestTurnStatus: mode === 'settled turn' ? 'cancelled' as const : 'in_progress' as const };
           const second = { ...latest, id: 'sess_second', latestTurnId: 'turn-second',
             metadata: latest.metadata.replace('vendor-plain-1', 'vendor-plain-2') };
           const multiple = mode === 'daemon SIGKILL';
@@ -1731,7 +1747,40 @@ describe('startDaemon spawn resume wiring (integration)', () => {
             if (!cursor) return { sessions: multiple ? [second] : [], nextCursor: 'page2', hasNext: true };
             return { sessions: [{ ...latest, active: true, archivedAt: null }], nextCursor: null, hasNext: false };
           });
-          if (mode === 'survivor') await reattachOlderRunner();
+          // The next candidate proves the preceding recovery left the single slot,
+          // including when no launch or Pending write should happen.
+          const drained = createDeferred<void>();
+          let ended = false;
+          let observedAt = 1;
+          archiveHttp.read = async id => {
+            if (id === 'sentinel') drained.resolve();
+            const row = id === second.id ? second : latest;
+            return { status: 200, data: { session: { ...row, id, active: row.active && !ended && id !== 'sentinel',
+              latestTurnStatusObservedAt: observedAt } } };
+          };
+          if (race) {
+            const http = await vi.importActual<typeof import('@/session/transport/http/sessionsHttp')>('@/session/transport/http/sessionsHttp');
+            const transport = await vi.importActual<typeof import('@/session/services/resolveSessionTransportContext')>('@/session/services/resolveSessionTransportContext');
+            vi.mocked(fetchSessionByIdCompat).mockImplementation(http.fetchSessionByIdCompat);
+            vi.mocked(fetchSessionsPage).mockImplementation(http.fetchSessionsPage);
+            vi.mocked(resolveSessionTransportContext).mockImplementation(transport.resolveSessionTransportContext);
+            archiveHttp.startup = (path, cursor) => {
+              if (path === '/v2/sessions') return { status: 200, data: { sessions: [], hasNext: false, nextCursor: null } };
+              if (path === '/v2/sessions/active') {
+                pages.push(cursor);
+                return { status: 200, data: { sessions: [{ ...latest, latestTurnStatusObservedAt: observedAt },
+                  { ...latest, id: 'sentinel' }], hasNext: false, nextCursor: null } };
+              }
+              if (path === '/v1/sessions/' + sessionId + '/turns') {
+                return { status: 200, data: { v: 1, sessionId, latestTurnId: latest.latestTurnId, updatedAt: observedAt,
+                  turns: [{ turnId: latest.latestTurnId, status: latest.latestTurnStatus, startedAt: mode === 'settled turn' ? 1 : observedAt, updatedAt: observedAt }] } };
+              }
+              return null;
+            };
+            if (mode === 'survivor' || mode === 'settled turn' || mode === 'registered replacement') {
+              await reattachRunner(mode === 'registered replacement' ? undefined : latest.latestTurnId);
+            }
+          }
           const connected = createDeferred<void>();
           let reconnect: (() => void | Promise<void>) | undefined;
           harness.apiMachine.connect.mockImplementationOnce((params?: { onConnect?: () => void | Promise<void> }) => {
@@ -1761,8 +1810,47 @@ describe('startDaemon spawn resume wiring (integration)', () => {
             });
           }
           vi.mocked(fetchSessionByIdCompat).mockClear();
+          if (mode === 'settled turn') observedAt = Date.now();
+          if (mode === 'relay end') {
+            sessionRunnerActivityBoundaryMocks.readSessionRunnerLockStatus.mockImplementationOnce(async () => {
+              ended = true;
+              return { ok: false, reason: 'not_found' };
+            });
+          }
+          const continueAfterCredentialRestart = async () => {
+            const { createConnectedServiceContinuationMessageDispatcher } = await import('./connectedServices/continuation/createConnectedServiceContinuationMessageDispatcher');
+            const { continueSessionAfterCredentialRestart } = await import('./connectedServices/continuation/credentialRestartContinuation');
+            await continueSessionAfterCredentialRestart({
+              sessionId, previousPid: 6480, serviceId: 'openai-codex',
+              work: { kind: 'interrupted', evidence: 'server_turn_in_progress', interruptedOriginId: latest.latestTurnId,
+                latestTurnAtSignal: { kind: 'read', turnId: latest.latestTurnId } },
+              dispatcher: createConnectedServiceContinuationMessageDispatcher({
+                credentials: { token: 'token-daemon', encryption: { type: 'legacy', secret: new Uint8Array(32) } },
+              }),
+              resumePromptMode: 'standard', customResumePrompt: null,
+            });
+          };
+          if (mode === 'credential turn') {
+            const launch = await waitForSpawnSessionRegistration();
+            vi.mocked(waitForSessionWebhook).mockImplementationOnce(params => completeReportedSession(params, sessionId));
+            await expect(launch({ directory: '/tmp', existingSessionId: sessionId, spawnNonce: 'credential',
+              backendTarget: { kind: 'builtInAgent', agentId: 'codex' },
+            })).resolves.toMatchObject({ type: 'success' });
+            await continueAfterCredentialRestart();
+            expect(admitted.size).toBe(1);
+            observedAt = Date.now();
+            latest.latestTurnId = 'turn-from-credential-recovery';
+          }
           const scanStarted = Date.now();
           await reconnect!();
+          if (race) {
+            await drained.promise;
+            expect(pages).toEqual([undefined]);
+            if (mode === 'relay end') expect(ended).toBe(true);
+            expect(spawnHappyCLI).toHaveBeenCalledTimes(mode === 'credential turn' ? 1 : 0);
+            expect(admitted.size).toBe(mode === 'survivor' || mode === 'relay end' ? 0 : 1);
+            return;
+          }
           await vi.waitFor(() => expect(pages).toEqual([undefined, 'page2']));
           if (mode === 'competing resume') {
             await vi.waitFor(() => expect(fetchSessionByIdCompat).toHaveBeenCalled());
@@ -1775,7 +1863,7 @@ describe('startDaemon spawn resume wiring (integration)', () => {
             await reconnect!();
             expect(spawnHappyCLI).not.toHaveBeenCalled();
           }
-          if (mode === 'archived' || mode === 'explicit Stop' || mode === 'survivor') {
+          if (mode === 'archived' || mode === 'explicit Stop') {
             await vi.waitFor(() => expect(fetchSessionByIdCompat).toHaveBeenCalled());
             expect(spawnHappyCLI).not.toHaveBeenCalled();
             expect(enqueueContinuation).not.toHaveBeenCalled();
@@ -1787,17 +1875,7 @@ describe('startDaemon spawn resume wiring (integration)', () => {
             const launches = spawnHappyCLI.mock.calls.map(([argv]) => argv);
             expect(launches).toContainEqual(expect.arrayContaining(['--existing-session', sessionId, '--resume', 'vendor-plain-1']));
             if (multiple) expect(launches).toContainEqual(expect.arrayContaining(['--existing-session', second.id, '--resume', 'vendor-plain-2']));
-            const { createConnectedServiceContinuationMessageDispatcher } = await import('./connectedServices/continuation/createConnectedServiceContinuationMessageDispatcher');
-            const { continueSessionAfterCredentialRestart } = await import('./connectedServices/continuation/credentialRestartContinuation');
-            await continueSessionAfterCredentialRestart({
-              sessionId, previousPid: 6480, serviceId: 'openai-codex',
-              work: { kind: 'interrupted', evidence: 'server_turn_in_progress', interruptedOriginId: latest.latestTurnId,
-                latestTurnAtSignal: { kind: 'read', turnId: latest.latestTurnId } },
-              dispatcher: createConnectedServiceContinuationMessageDispatcher({
-                credentials: { token: 'token-daemon', encryption: { type: 'legacy', secret: new Uint8Array(32) } },
-              }),
-              resumePromptMode: 'standard', customResumePrompt: null,
-            });
+            await continueAfterCredentialRestart();
             expect(enqueueContinuation).toHaveBeenCalledTimes(count + 1);
             expect(admitted.size).toBe(count);
           }
@@ -1805,6 +1883,8 @@ describe('startDaemon spawn resume wiring (integration)', () => {
         } finally {
           if (runner && !runner.killed) runner.kill('SIGKILL');
           if (run) await shutdown();
+          if (race) vi.unstubAllEnvs();
+          archiveHttp.startup = null;
           realExitLifecycle.enabled = false;
           Object.defineProperty(configuration, 'happyHomeDir', { value: originalHome });
           env.restore();

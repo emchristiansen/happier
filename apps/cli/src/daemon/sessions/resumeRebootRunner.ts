@@ -5,7 +5,7 @@ import type { SessionContinuationResumePromptModeV1 } from '@happier-dev/protoco
 import type { Credentials } from '@/persistence';
 import type { SpawnSessionOptions, SpawnSessionResult } from '@/rpc/handlers/registerSessionHandlers';
 import { tryDecryptSessionMetadata } from '@/session/transport/encryption/sessionEncryptionContext';
-import { fetchSessionByIdCompat, fetchSessionsPage } from '@/session/transport/http/sessionsHttp';
+import { fetchSessionById, fetchSessionByIdCompat, fetchSessionsPage, fetchSessionTurnsProjection, type RawSessionRecord } from '@/session/transport/http/sessionsHttp';
 
 import { createConnectedServiceContinuationMessageDispatcher } from '../connectedServices/continuation/createConnectedServiceContinuationMessageDispatcher';
 import { SessionRunnerRespawnSuppressedError } from '../processSupervision/sessionRunnerRespawn';
@@ -15,15 +15,21 @@ import { buildInactiveSessionResumeSpawnOptions } from './runtimeSnapshot/buildI
 type StartupRecovery = Readonly<{
   credentials: Credentials;
   machineId: string;
+  startupAt: number;
   concurrency: number;
   online: () => boolean;
   stopped: (sessionId: string) => boolean;
-  registered: (sessionId: string) => Promise<'survivor' | 'replacement' | null>;
+  registered: (sessionId: string) => Promise<{ activeTurnId?: string | null } | null>;
   isRunning: (sessionId: string) => Promise<boolean>;
-  spawn: (options: SpawnSessionOptions, isCurrent: () => boolean) => Promise<SpawnSessionResult>;
+  spawn: (options: SpawnSessionOptions, isCurrent: () => boolean, checkBeforeLaunch: () => Promise<void>) => Promise<SpawnSessionResult>;
   prompt: (sessionId: string) => Promise<{ resumePromptMode: SessionContinuationResumePromptModeV1; customResumePrompt: string | null }>;
   warn: (sessionId?: string, error?: unknown) => void;
 }>;
+
+function eligible(session: RawSessionRecord | null, machineId: string): session is RawSessionRecord {
+  return !!session && session.active && session.archivedAt == null && session.share == null
+    && (!session.machineId || session.machineId === machineId);
+}
 
 // Hold a slot through registration. The normal spawn gate only covers launch.
 export function startSessionRecovery(input: StartupRecovery): () => void {
@@ -48,8 +54,7 @@ export function startSessionRecovery(input: StartupRecovery): () => void {
       const { credentials } = input;
       const rawSession = await fetchSessionByIdCompat({ token: credentials.token, sessionId });
       if (rawSession && rawSession.id !== sessionId) return false;
-      if (!rawSession || rawSession.archivedAt != null || !rawSession.active || rawSession.share != null) return true;
-      if (rawSession.machineId && rawSession.machineId !== input.machineId) return true;
+      if (!eligible(rawSession, input.machineId)) return true;
       const metadata = tryDecryptSessionMetadata({ credentials, rawSession });
       if (!metadata) return false;
       if (metadata.machineId && metadata.machineId !== input.machineId) return true;
@@ -61,30 +66,45 @@ export function startSessionRecovery(input: StartupRecovery): () => void {
 
       let runner = await input.registered(sessionId);
       if (!runner && current() && !await input.isRunning(sessionId)) {
+        let ended = false;
         try {
-          const result = await input.spawn({ ...options, spawnNonce: randomUUID() }, current);
+          const result = await input.spawn({ ...options, spawnNonce: randomUUID() }, current, async () => {
+            // A separate signal prevents joining a read begun before the spawn queue.
+            const latest = await fetchSessionById({ token: credentials.token, sessionId, signal: new AbortController().signal });
+            if (!eligible(latest, input.machineId)) {
+              ended = true;
+              throw new SessionRunnerRespawnSuppressedError('stop_requested');
+            }
+          });
           if (result.type !== 'success' || result.sessionId !== sessionId) return false;
         } catch (error) {
+          if (ended) return true;
           if (!(error instanceof SessionRunnerRespawnSuppressedError && error.reason === 'already_running')) throw error;
         }
         runner = await input.registered(sessionId);
       }
-      if (runner === 'survivor') return true;
       if (!runner || !current()) return false;
-      // A competing Resume can have delivered newer input before registration.
-      const turn = rawSession.latestTurnId ?? null;
-      if (turn !== origin) return true;
+      if ((rawSession.latestTurnId ?? null) !== origin) return true;
+      // Credential recovery can start and even finish a turn before the first
+      // active page arrives. A status update alone can also close the old turn.
+      if (origin && (rawSession.latestTurnStatusObservedAt ?? 0) >= input.startupAt) {
+        const projection = await fetchSessionTurnsProjection({ token: credentials.token, sessionId });
+        const turn = projection?.turns.find(candidate => candidate.turnId === origin);
+        if (!turn) return false;
+        if (projection?.latestTurnId !== origin || turn.startedAt >= input.startupAt) return true;
+      }
       const dispatcher = createConnectedServiceContinuationMessageDispatcher({ credentials });
       await dispatcher.enqueueInterruptedOriginContinuation({
         sessionId, attemptId: 'daemon-startup', interruptedOriginId: origin ?? 'before-first-turn',
-        runnerRestart: true,
+        runnerRestart: { turnId: origin },
         interruption: 'forced_turn_cancelled', ...await input.prompt(sessionId),
         isCurrent: async ({ rawSession: latest }) => {
-          if (latest.archivedAt != null || (latest.latestTurnId ?? null) !== turn) return false;
-          if (await input.registered(sessionId) !== 'replacement' || !current()) {
+          if (!eligible(latest, input.machineId) || (latest.latestTurnId ?? null) !== origin) return false;
+          const registered = await input.registered(sessionId);
+          if (!registered || !current()) {
             throw new Error('Startup runner lost before continuation');
           }
-          return true;
+          return !(origin && registered.activeTurnId === origin && latest.latestTurnStatus === 'in_progress');
         },
       });
       return true;

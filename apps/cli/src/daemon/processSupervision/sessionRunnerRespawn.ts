@@ -38,6 +38,7 @@ export type SessionRunnerRespawnManager = Readonly<{
 }>;
 
 export type SessionRunnerRespawnAdmission = Readonly<{
+  checkBeforeLaunch?: () => Promise<void>;
   isCurrent: () => boolean;
   trackReplacement: (tracked: TrackedSession) => void;
 }>;

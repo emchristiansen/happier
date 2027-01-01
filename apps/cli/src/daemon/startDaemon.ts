@@ -1987,6 +1987,7 @@ function mapExistingSessionAttachFailureToSpawnError(reason: import('./sessionEn
 }
 
 export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}): Promise<void> {
+  const startupAt = Date.now();
   // We don't have cleanup function at the time of server construction
   // Control flow is:
   // 1. Create promise that will resolve when shutdown is requested
@@ -3927,10 +3928,6 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               throw new SessionRunnerRespawnSuppressedError('stop_requested');
             }
           };
-          const admitRespawnLaunch = () => {
-            assertRespawnCurrent();
-            respawn?.markLaunchAdmitted();
-          };
           let finishAutomaticPreparation = () => {};
           let preparationEntered = false;
           const beginAutomaticPreparation = () => {
@@ -5397,6 +5394,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           // Use merged env so tmux mode matches regular process spawn behavior.
           // Note: this may add many `-e` flags; if it becomes a problem we can optimize
           // by diffing against `tmux show-environment` in a follow-up.
+              if (respawn?.checkBeforeLaunch) await respawn.checkBeforeLaunch();
               beginAutomaticPreparation();
               const tmuxResult = await tmux.spawnInTmux(commandTokens, {
                 sessionName: resolvedTmuxSessionName,
@@ -5697,9 +5695,9 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                   ],
                 });
                 let handle: TerminalHostHandle | null = null;
-                admitRespawnLaunch();
+                if (respawn?.checkBeforeLaunch) await respawn.checkBeforeLaunch();
+                beginAutomaticPreparation();
                 try {
-                  beginAutomaticPreparation();
                   const createdHandle = await adapter.createOrAttachHost({
                     sessionName: params.sessionName,
                     workingDirectory: resolvedDirectory,
@@ -5828,6 +5826,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                     fallbackReason: params.fallbackReason,
                   });
                   const launchSpec = buildHappyCliSubprocessLaunchSpec(consoleArgs, runnerLaunchOptions);
+                  if (respawn?.checkBeforeLaunch) await respawn.checkBeforeLaunch();
                   beginAutomaticPreparation();
                   const started = await startHappySessionInVisibleWindowsConsole({
                     filePath: launchSpec.filePath,
@@ -5869,6 +5868,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
 	                    title: windowsTerminalIdentity.title,
 	                  });
                   const launchSpec = buildHappyCliSubprocessLaunchSpec(windowsTerminalArgs, runnerLaunchOptions);
+                  if (respawn?.checkBeforeLaunch) await respawn.checkBeforeLaunch();
                   beginAutomaticPreparation();
                   const started = await startHappySessionInWindowsTerminal({
                     filePath: launchSpec.filePath,
@@ -5931,6 +5931,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               });
               const scopedLaunchSpec = childLaunchPlan.launchSpec;
               const childPlacementIntent: SessionLaunchPlacementIntent = childLaunchPlan.placement;
+              if (respawn?.checkBeforeLaunch) await respawn.checkBeforeLaunch();
               beginAutomaticPreparation();
               const happyProcess = scopedLaunchSpec
                 ? spawnChildProcess(
@@ -11174,20 +11175,17 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                   wakePendingRestarts();
                   await sessionMachineControlRecovery.reconcilePending();
                   stopStartupRecovery ??= startSessionRecovery({
-                    credentials, machineId,
+                    credentials, machineId, startupAt,
                     concurrency: spawnConcurrency || configuration.daemonReattachCatchUpConcurrency,
                     online: () => daemonServerWorkOnline && !shutdownInitiated && !isDaemonShutdownRequested(),
                     stopped: id => stopSessionInFlightBySessionId.has(id) || completedStopSessionIds.has(id),
                     registered: async id => {
                       await settleRacingSessionSpawns({ sessionId: id });
-                      const runner = await getActiveRegisteredRunner(id);
-                      if (!runner) return null;
-                      return runner.reattachedFromDiskMarker || !runner.spawnOptions?.existingSessionId
-                        ? 'survivor' : 'replacement';
+                      return await getActiveRegisteredRunner(id);
                     },
                     isRunning: isSessionRunnerActive,
-                    spawn: (options, isCurrent) => spawnSession(options, undefined, {
-                      isCurrent, trackReplacement: () => {},
+                    spawn: (options, isCurrent, checkBeforeLaunch) => spawnSession(options, undefined, {
+                      isCurrent, checkBeforeLaunch, trackReplacement: () => {},
                     }),
                     prompt: async id => {
                       const runner = await getActiveRegisteredRunner(id);

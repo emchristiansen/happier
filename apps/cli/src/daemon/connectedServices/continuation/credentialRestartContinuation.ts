@@ -127,7 +127,7 @@ export async function continueSessionAfterCredentialRestart(input: Readonly<{
     attemptId: `credential-restart:${input.previousPid}`,
     interruptedOriginId: input.work.interruptedOriginId,
     interruption: 'forced_turn_cancelled',
-    runnerRestart: true,
+    runnerRestart: { turnId: latestTurnAtSignal.kind === 'read' ? latestTurnAtSignal.turnId : undefined },
     resumePromptMode: input.resumePromptMode,
     customResumePrompt: input.customResumePrompt,
   });
