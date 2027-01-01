@@ -1,11 +1,13 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConnectedServiceAuthGroupPolicyV1Schema, V2SessionRecordSchema, type ConnectedServiceBindingsV1, type ConnectedServiceId } from '@happier-dev/protocol';
 
-import { classifyPrimarySessionRuntimeIssue } from '@/agent/runtime/session/errors/classifyPrimarySessionRuntimeIssue';
+import { surfacePrimarySessionRuntimeIssue } from '@/agent/runtime/session/errors/surfacePrimarySessionRuntimeIssue';
+import { ConnectedServiceRuntimeRegistry } from '../runtimeRegistry/registry';
 import { classifyClaudeConnectedServiceRuntimeAuthFailure } from '@/backends/claude/connectedServices/classifyClaudeConnectedServiceRuntimeAuthFailure';
 import { resolveRuntimeAuthFailureSourceProfile } from './resolveRuntimeAuthFailureSourceProfile';
 import { classifyCodexConnectedServiceAuthFailure } from '@/backends/codex/connectedServices/classifyCodexConnectedServiceAuthFailure';
@@ -34,9 +36,11 @@ import {
   createConnectedServiceSessionAuthSwitchCore,
 } from './connectedServiceSessionAuthSwitchCore';
 import { createRuntimeAuthFailureReportIntake } from '@/daemon/controlServer';
+import { drainRuntimeAuthFailureReportOutboxToDaemon } from './reportOutbox/runtimeAuthFailureReportOutboxDrain';
+import { readRuntimeAuthFailureReportOutboxItems } from './reportOutbox/runtimeAuthFailureReportOutbox';
 import { RuntimeAuthRecoveryScheduler } from './RuntimeAuthRecoveryScheduler';
 import { authorizeConnectedServiceRuntimeAuthFailureSource, handleConnectedServiceRuntimeAuthFailureForSession } from './handleConnectedServiceRuntimeAuthFailureForSession';
-import { withPerSessionMemberHomeReport } from './markPerSessionMemberHomeFailureReport';
+import { attributeMemberHomeFailure, withPerSessionMemberHomeReport } from './markPerSessionMemberHomeFailureReport';
 import type { ConnectedServiceRuntimeFailureClassification } from './types';
 
 /**
@@ -159,7 +163,7 @@ function immediateRestart(): RestartControl {
 type PendingEntry = Readonly<{ localId: string; text: string; continuation: boolean }>;
 
 /** The Happier server's Pending queue: a continuation is admitted only while no user message is queued. */
-function serveSession(sessionId: string, connectedServices: unknown, queuedBefore: readonly PendingEntry[], lastRuntimeIssue: ReturnType<typeof classifyPrimarySessionRuntimeIssue>) {
+function serveSession(sessionId: string, connectedServices: unknown, queuedBefore: readonly PendingEntry[], lastRuntimeIssue: Awaited<ReturnType<typeof surfacePrimarySessionRuntimeIssue>>) {
   const pending: PendingEntry[] = [...queuedBefore];
   const continuationRequests: string[] = [];
   const rawSession = V2SessionRecordSchema.parse({
@@ -190,7 +194,16 @@ function serveSession(sessionId: string, connectedServices: unknown, queuedBefor
 
 const directories: string[] = [];
 
-async function failOver(provider: Provider, options: Readonly<{ queuedBefore: readonly PendingEntry[]; uniformSample: number; restart: RestartControl; registered?: string }>) {
+async function failOver(provider: Provider, options: Readonly<{
+  queuedBefore: readonly PendingEntry[];
+  uniformSample: number;
+  restart: RestartControl;
+  registered?: string;
+  legacy?: boolean;
+  unmarkedReport?: boolean;
+  registrationSessionId?: string;
+  registrationGroupId?: string;
+}>) {
   const { serviceId, groupId } = provider;
   const sessionId = FAILED_SESSION_ID;
   const dir = await mkdtemp(join(tmpdir(), 'per-session-failover-continuation-'));
@@ -246,15 +259,29 @@ async function failOver(provider: Provider, options: Readonly<{ queuedBefore: re
       environmentVariables: { [HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY]: JSON.stringify([{ ...launchSelection, profileId: 'd' }]) },
     },
   } as unknown as TrackedSession;
-  const report = withPerSessionMemberHomeReport({
-    session: { getMetadataSnapshot: () => ({ connectedServices }) },
-    launchSelection,
-    classification: provider.observe('a'),
+  const session = { getMetadataSnapshot: () => ({ connectedServices }) };
+  const env = { [HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY]: JSON.stringify([launchSelection]) };
+  const registry = new ConnectedServiceRuntimeRegistry();
+  const registration = registry.registerTarget({
+    sessionId: options.registrationSessionId ?? sessionId, pid: tracked.pid, agentId: provider.agentId,
+    connectedServiceSelectionsEnv: env,
+    connectedServicesBindingsRaw: { v: 1, bindingsByServiceId: {
+      [serviceId]: { ...connectedServices.bindingsByServiceId[serviceId], groupId: options.registrationGroupId ?? groupId },
+    } },
   });
-  const issue = classifyPrimarySessionRuntimeIssue({
-    provider: provider.agentId, cause: 'status_error', error: { runtimeAuthClassification: report }, occurredAt: FAILED_AT_MS,
+  // Older runners surfaced the provider error before marking the daemon report.
+  const observed = provider.observe('a');
+  const published = options.legacy ? observed : attributeMemberHomeFailure(session, env, observed);
+  const records: Parameters<typeof serveSession>[3][] = [];
+  await surfacePrimarySessionRuntimeIssue({
+    provider: provider.agentId, cause: 'status_error', error: { runtimeAuthClassification: published }, occurredAt: FAILED_AT_MS,
+    recordIssue: record => { records.push(record.lastRuntimeIssue ?? null); },
   });
-  const server = serveSession(sessionId, connectedServices, options.queuedBefore, issue);
+  expect(records).toEqual([expect.objectContaining({ usageLimit: expect.objectContaining({
+    connectedService: { serviceId, profileId: 'a', groupId: options.legacy ? null : groupId },
+  }) })]);
+  const server = serveSession(sessionId, connectedServices, options.queuedBefore, records[0]!);
+  const report = options.unmarkedReport ? observed : withPerSessionMemberHomeReport({ session, launchSelection, classification: published });
   const accountId = (profileId: string) => profileId === 'alias' ? 'acct-a' : `acct-${profileId}`;
   const effects: string[] = [];
   const persisted: Array<Readonly<{ sessionId: string; bindings: ConnectedServiceBindingsV1 }>> = [];
@@ -326,7 +353,7 @@ async function failOver(provider: Provider, options: Readonly<{ queuedBefore: re
     resumePromptMode,
     customResumePrompt: null,
     serviceId, recoveryKind: 'usage_limit',
-    runtimeAuthRecovery: { groupId, armedAtMs: ARMED_AT_MS, isCurrent: () => true, readActiveTurnId: () => FAILED_TURN_ID },
+    runtimeAuthRecovery: { groupId, registration, armedAtMs: ARMED_AT_MS, isCurrent: () => true, readActiveTurnId: () => FAILED_TURN_ID },
     resolveInterruption: ({ sessionId: continuedSessionId, action, switchReason }) =>
       resolveConnectedServiceContinuationInterruptionForSwitch({
         sessionId: continuedSessionId,
@@ -378,16 +405,35 @@ async function failOver(provider: Provider, options: Readonly<{ queuedBefore: re
       nowMs: () => NOW, recover: ({ classification }) => recover(classification),
     });
     try {
+      let attached = !options.legacy;
       const intake = createRuntimeAuthFailureReportIntake({
+        getRegistration: id => attached ? registry.getBySessionId(id) : null,
         authorizeConnectedServiceRuntimeAuthFailure: input => authorizeConnectedServiceRuntimeAuthFailureSource({
-          ...input, getChildren: () => [tracked], runtimeAuthApply: { directLiveHotAuth: 'unsupported' },
+          ...input, reportingPid: input.reportingPid ?? null, getChildren: () => attached ? [tracked] : [bystander], runtimeAuthApply: { directLiveHotAuth: 'unsupported' },
           resolveRegisteredRuntimeAuthFailureSource: registeredSource, resolveProviderQualifiedRuntimeAuthFailureSource,
         }),
         handleConnectedServiceRuntimeAuthFailure: async () => { throw new Error('unexpected in-band switch'); },
         runtimeAuthRecoveryScheduler: scheduler,
       });
-      expect(await intake({ sessionId, reportingPid: tracked.pid, reportId: 'runtime-auth-report:member-home-switch',
-        classification: report })).toMatchObject({ ok: true, result: { status: 'recovery_retry_scheduled' } });
+      const reportId = 'runtime-auth-report:member-home-switch';
+      if (options.legacy) {
+        const outboxDir = await mkdtemp(join(dir, 'outbox-'));
+        const reportKey = 'runtime-auth-failure-report:v1:legacy-member-home';
+        const fileId = `report-${createHash('sha256').update(reportKey).digest('base64url').slice(0, 32)}`;
+        await writeFile(join(outboxDir, `${fileId}.json`), JSON.stringify({
+          schemaVersion: 1, fileId, reportId, reportKey, sessionId, classification: report,
+          switchesThisTurn: 0, attemptCount: 1, createdAtMs: FAILED_AT_MS, updatedAtMs: FAILED_AT_MS,
+        }));
+        const drain = () => drainRuntimeAuthFailureReportOutboxToDaemon({ outboxDir, notify: intake, nowMs: () => NOW });
+        expect(await drain()).toEqual({ delivered: 0, dropped: 0, retried: 1 });
+        expect(scheduler.readForSession(sessionId)).toEqual([]);
+        attached = true;
+        expect(await drain()).toEqual({ delivered: 1, dropped: 0, retried: 0 });
+        expect(await readRuntimeAuthFailureReportOutboxItems({ outboxDir })).toEqual([]);
+      } else {
+        expect(await intake({ sessionId, reportingPid: tracked.pid, reportId, classification: report }))
+          .toMatchObject({ ok: true, result: { status: 'recovery_retry_scheduled' } });
+      }
       expect(scheduler.readForSession(sessionId)).toMatchObject([{ profileId: 'a', status: 'waiting' }]);
       await scheduler.wake({ sessionId, reason: 'manual' });
     } finally { scheduler.dispose(); }
@@ -404,6 +450,20 @@ describe.each([CODEX, CLAUDE, AGY])('$label: a usage-limit failure on a per-sess
     vi.resetAllMocks();
     for (const dir of directories.splice(0)) await rm(dir, { recursive: true, force: true });
   });
+
+  it.each([false, true])('continues a legacy failed turn using the registered pool (unmarked report %s)', async unmarkedReport => {
+    const run = await failOver(provider, { legacy: true, unmarkedReport, registered: 'a', queuedBefore: [], uniformSample: 0, restart: immediateRestart() });
+    await run.recovery;
+    expect(run.server.pending).toEqual([expect.objectContaining({ text: USAGE_LIMIT_CONTINUATION_RESUME_PROMPT })]);
+  });
+
+  it.each([{ registrationSessionId: BYSTANDER_SESSION_ID }, { registrationGroupId: 'unrelated' }])(
+    'cannot borrow a different registration for a legacy failure (%j)', async mismatch => {
+      const run = await failOver(provider, { ...mismatch, legacy: true, queuedBefore: [], uniformSample: 0, restart: immediateRestart() });
+      await expect(run.recovery).rejects.toMatchObject({ code: 'connected_service_continuation_failure_superseded' });
+      expect(run.server.pending).toEqual([]);
+    },
+  );
 
   it.each(['a', 'alias', 'b', 'c', 'd'])('resumes the scheduled stale report only on an eligible different account (registered %s)', async (registered) => {
     const run = await failOver(provider, { registered, queuedBefore: [], uniformSample: 0, restart: immediateRestart() });

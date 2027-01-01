@@ -1,3 +1,5 @@
+import type { ConnectedServiceRuntimeTarget } from './connectedServices/runtimeRegistry/target';
+import { completeRegisteredFailureReport } from './connectedServices/runtimeAuth/markPerSessionMemberHomeFailureReport';
 import { SessionSwitchAccountRequestSchema } from './connectedServices/sessionAuthSwitch/sessionSwitchAccount';
 import { resolveTrackedSessionBackendTarget } from './sessions/resolveTrackedSessionCatalogAgentId';
 import { DaemonSessionPendingQueueWakeRequestSchema, DaemonSessionPendingQueueWakeResultSchema } from './controlClient';
@@ -385,6 +387,7 @@ export type RuntimeAuthFailureReportResult =
 
 /** One report intake owner for authenticated control requests and daemon-owned outbox delivery. */
 export function createRuntimeAuthFailureReportIntake({
+  getRegistration,
   handleConnectedServiceRuntimeAuthFailure,
   authorizeConnectedServiceRuntimeAuthFailure,
   resolveConnectedServiceRuntimeAuthResumePromptMode,
@@ -396,7 +399,9 @@ export function createRuntimeAuthFailureReportIntake({
   | 'resolveConnectedServiceRuntimeAuthResumePromptMode'
   | 'runtimeAuthRecoveryScheduler'
   | 'isShuttingDown'
->): (body: RuntimeAuthFailureReportBody) => Promise<RuntimeAuthFailureReportResult> {
+> & Readonly<{
+  getRegistration?: (sessionId: string) => ConnectedServiceRuntimeTarget | null;
+}>): (body: RuntimeAuthFailureReportBody) => Promise<RuntimeAuthFailureReportResult> {
   const runtimeAuthReportClaims = new Map<string, Readonly<{
     claimedAtMs: number;
     result: Promise<unknown>;
@@ -454,9 +459,10 @@ export function createRuntimeAuthFailureReportIntake({
   };
 
 
-  return async (body) => await claimRuntimeAuthReport({
+  return async (body) => await claimRuntimeAuthReport<RuntimeAuthFailureReportResult>({
     reportId: body.reportId ? JSON.stringify([body.sessionId, body.reportingPid, body.reportId]) : undefined,
-    retainSettled: (result) => result.ok === true,
+    // A PID-less report may arrive before its runner has reattached.
+    retainSettled: (result) => result.ok === true && (body.reportingPid !== undefined || Boolean(result.recoveryReceipt)),
     execute: async () => {
     if (!handleConnectedServiceRuntimeAuthFailure) {
       return {
@@ -467,7 +473,9 @@ export function createRuntimeAuthFailureReportIntake({
     const startedAtMs = Date.now();
     const sessionId = body.sessionId;
     const switchesThisTurn = body.switchesThisTurn ?? 0;
-    let classification = body.classification;
+    let classification = body.classification.groupId == null && getRegistration
+      ? completeRegisteredFailureReport(body.classification, sessionId, getRegistration(sessionId))
+      : body.classification;
     const resolvedResumePromptMode = await (resolveConnectedServiceRuntimeAuthResumePromptMode?.({
       classification,
       ...(body.resumePromptMode ? { explicit: body.resumePromptMode } : {}),

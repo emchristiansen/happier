@@ -11,7 +11,7 @@ import type {
 
 type RuntimeAuthFailureReportOutboxDaemonNotify = (body: Readonly<{
   reportId: string;
-  reportingPid: number;
+  reportingPid?: number;
   sessionId: string;
   switchesThisTurn: number;
   resumePromptMode?: RuntimeAuthFailureReportOutboxItem['resumePromptMode'];
@@ -25,7 +25,8 @@ export async function drainRuntimeAuthFailureReportOutboxToDaemon(input: Readonl
   nowMs?: () => number;
   maxItemAgeMs?: number;
 }> = {}): Promise<DrainRuntimeAuthFailureReportOutboxItemsResult> {
-  const notify = input.notify ?? notifyDaemonConnectedServiceRuntimeAuthFailure;
+  const notify: RuntimeAuthFailureReportOutboxDaemonNotify = input.notify ?? (body =>
+    notifyDaemonConnectedServiceRuntimeAuthFailure({ ...body, reportingPid: body.reportingPid ?? null }));
   return await drainRuntimeAuthFailureReportOutboxItems({
     ...(input.outboxDir ? { outboxDir: input.outboxDir } : {}),
     ...(input.limit === undefined ? {} : { limit: input.limit }),
@@ -33,21 +34,20 @@ export async function drainRuntimeAuthFailureReportOutboxToDaemon(input: Readonl
     ...(input.maxItemAgeMs === undefined ? {} : { maxItemAgeMs: input.maxItemAgeMs }),
     deliver: async (item) => {
       // A different runner or the daemon may be draining this shared outbox.
-      if (!item.reportingPid) return { status: 'drop' };
+      if (item.reportingPid === 0) return { status: 'drop' };
       const response = await notify({
-        reportingPid: item.reportingPid,
+        ...(item.reportingPid === undefined ? {} : { reportingPid: item.reportingPid }),
         reportId: item.reportId,
         sessionId: item.sessionId,
         switchesThisTurn: item.switchesThisTurn,
         ...(item.resumePromptMode ? { resumePromptMode: item.resumePromptMode } : {}),
         classification: item.classification,
       });
-      return {
-        status: resolveRuntimeAuthFailureReportOutboxDelivery({
-          expectedReportId: item.reportId,
-          response,
-        }),
-      };
+      const status = resolveRuntimeAuthFailureReportOutboxDelivery({
+        expectedReportId: item.reportId,
+        response,
+      });
+      return { status: item.reportingPid === undefined && status === 'drop' ? 'retry' : status };
     },
   });
 }

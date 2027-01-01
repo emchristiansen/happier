@@ -314,16 +314,20 @@ export async function authorizeConnectedServiceRuntimeAuthFailureSource(input: R
   sessionId: string;
   classification: ConnectedServiceRuntimeFailureClassification | null;
 }>): Promise<RuntimeAuthFailureSourceAuthorization> {
-  const tracked = await resolveRuntimeAuthRecoveryTrackedSession({
-    children: input.getChildren(),
-    sessionId: input.sessionId,
-    classification: input.classification,
-    resolveDurableSessionForRuntimeAuthRecovery: input.resolveDurableSessionForRuntimeAuthRecovery ?? null,
-  });
-  // Check the runner before any tuple, provider or legacy authorization can succeed.
-  // Internal scheduler retries have no reporting process. A missing wire PID is null.
-  if (input.classification && input.reportingPid !== undefined
-    && (!tracked || !input.reportingPid || input.reportingPid !== readTrackedSessionRunner(tracked).pid)) {
+  const children = input.getChildren();
+  // null denotes a legacy wire report. Only a live registration can supply
+  // its missing runner PID. Internal scheduler retries use undefined.
+  const tracked = input.reportingPid === null
+    ? findTrackedSession(children, input.sessionId)
+    : await resolveRuntimeAuthRecoveryTrackedSession({
+        children,
+        sessionId: input.sessionId,
+        classification: input.classification,
+        resolveDurableSessionForRuntimeAuthRecovery: input.resolveDurableSessionForRuntimeAuthRecovery ?? null,
+      });
+  const reportingPid = input.reportingPid === null && tracked ? readTrackedSessionRunner(tracked).pid : input.reportingPid;
+  if (input.classification && reportingPid !== undefined
+    && (!tracked || !reportingPid || reportingPid !== readTrackedSessionRunner(tracked).pid)) {
     return {
       status: 'recovery_superseded', reason: 'source_tuple_mismatch',
       serviceId: input.classification.serviceId, groupId: input.classification.groupId,
@@ -491,7 +495,7 @@ export async function authorizeConnectedServiceRuntimeAuthFailureSource(input: R
     && directLiveHotAuth.requiresExactRuntimeIdentity === true;
   const quotaHandoff = classification?.kind === 'usage_limit' && Boolean(tracked
     && (input.recoveryInvocationSource === 'scheduler_retry'
-      || input.reportingPid === readTrackedSessionRunner(tracked).pid));
+      || reportingPid === readTrackedSessionRunner(tracked).pid));
   if (modernExactReport && classification !== null) {
     if (!tracked) {
       throw new Error('connected-service exact runtime source session temporarily unavailable');
@@ -652,7 +656,7 @@ export async function authorizeConnectedServiceRuntimeAuthFailureSource(input: R
     const logMismatch = () => {
       const registered = { sessionId: tracked.happySessionId, pid: readTrackedSessionRunner(tracked).pid, ...exactRegisteredBinding };
       const reported = {
-        sessionId: input.sessionId, pid: input.reportingPid ?? null, serviceId: classification.serviceId,
+        sessionId: input.sessionId, pid: reportingPid ?? null, serviceId: classification.serviceId,
         groupId: reportedGroupId, profileId: reportedProfileId, generation: reportedGeneration,
         credentialRevision: classification.credentialRevision,
       };

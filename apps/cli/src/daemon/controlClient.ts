@@ -639,7 +639,8 @@ export async function requestDaemonSessionConnectedServiceAuthSwitch(
  */
 export async function notifyDaemonConnectedServiceRuntimeAuthFailure(
   body: Readonly<{
-    reportingPid?: number;
+    /** null forwards a legacy outbox item without attributing it to the drainer. */
+    reportingPid?: number | null;
     reportId?: string;
     sessionId: string;
     switchesThisTurn?: number;
@@ -649,7 +650,7 @@ export async function notifyDaemonConnectedServiceRuntimeAuthFailure(
   options: DaemonControlRequestOptions & { nativeProviderSource?: NativeProviderTurnSource } = {},
 ): Promise<{ error?: string } | any> {
   return await daemonPost('/connected-service-runtime-auth/failure', {
-    reportingPid: body.reportingPid ?? process.pid,
+    ...(body.reportingPid === null ? {} : { reportingPid: body.reportingPid ?? process.pid }),
     ...(body.reportId ? { reportId: body.reportId } : {}),
     sessionId: body.sessionId,
     switchesThisTurn: body.switchesThisTurn ?? 0,

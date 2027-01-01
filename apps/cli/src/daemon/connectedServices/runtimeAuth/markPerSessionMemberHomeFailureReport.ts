@@ -1,3 +1,6 @@
+import type { ConnectedServiceRuntimeTarget } from '../runtimeRegistry/target';
+import { isPerSessionMemberHomeRegistration } from './isPerSessionMemberHomeRegistration';
+import type { ConnectedServiceRuntimeFailureClassification } from './types';
 import {
   findConnectedServiceBindingSelectionFromSessionMetadata,
   readConnectedServiceChildSelectionsFromEnv,
@@ -70,4 +73,38 @@ export function attributeMemberHomeFailure<T extends Readonly<{
   const launchSelection = readConnectedServiceChildSelectionsFromEnv(env)
     .find(selection => selection.serviceId === classification.serviceId) ?? null;
   return withPerSessionMemberHomeReport({ session, launchSelection, classification });
+}
+
+/** Only the daemon's own session registration can complete a legacy pool identity. */
+export function registeredFailureBinding(
+  registration: ConnectedServiceRuntimeTarget | null | undefined,
+  sessionId: string,
+  serviceId: string | undefined,
+) {
+  return registration?.sessionId === sessionId
+    ? registration.activeBindings.find(binding => binding.serviceId === serviceId)
+    : undefined;
+}
+
+export function completeRegisteredFailureReport(
+  classification: ConnectedServiceRuntimeFailureClassification,
+  sessionId: string,
+  registration: ConnectedServiceRuntimeTarget | null,
+): ConnectedServiceRuntimeFailureClassification {
+  const binding = registeredFailureBinding(registration, sessionId, classification.serviceId);
+  if (!registration || !binding?.groupId || classification.groupId != null || !classification.profileId) {
+    return classification;
+  }
+  const memberHome = isPerSessionMemberHomeRegistration({
+    binding, selections: registration.connectedServiceSelections, bindingsRaw: registration.connectedServicesBindingsRaw,
+  });
+  if (!memberHome && binding.generation === null) return classification;
+  return {
+    ...classification,
+    groupId: binding.groupId,
+    groupGeneration: classification.groupGeneration ?? binding.generation,
+    ...(memberHome ? { perSessionMemberHome: true } : {}),
+    ...(classification.profileId === binding.profileId && !classification.credentialRevision
+      ? { credentialRevision: binding.credentialRevision } : {}),
+  };
 }

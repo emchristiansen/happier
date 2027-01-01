@@ -262,6 +262,7 @@ import { createDaemonShutdownController } from './lifecycle/shutdown';
 import { buildHostedRunnerSpawnConfig, buildTmuxSpawnConfig, buildTmuxWindowEnv } from './platform/tmux/spawnConfig';
 export { buildTmuxSpawnConfig, buildTmuxWindowEnv } from './platform/tmux/spawnConfig';
 import { removeRuntimeAuthFailureReportOutboxItemsForSession } from './connectedServices/runtimeAuth/reportOutbox/runtimeAuthFailureReportOutbox';
+import { scheduleRuntimeAuthFailureReportOutboxDrainToDaemon } from './connectedServices/runtimeAuth/reportOutbox/runtimeAuthFailureReportOutboxDrainScheduler';
 import { drainRuntimeAuthFailureReportOutboxToDaemon } from './connectedServices/runtimeAuth/reportOutbox/runtimeAuthFailureReportOutboxDrain';
 import { createConnectedServiceRecoverySupersessionCleaner } from './connectedServices/continuation/continuationRecoverySupersession';
 import { createSessionLaunchId } from './platform/linux/sessionLaunchId';
@@ -7687,6 +7688,8 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           const continuationRecovery = runtimeAuthRecoveryScheduler?.readByKeyPassive(continuationRecoveryKey);
           const runtimeAuthRecovery: RuntimeAuthRecoveryContinuationAdmission | undefined = input.source === 'scheduler_retry' || continuationRecovery
             ? {
+                // Preserve the failed runner's binding across the restart onto its successor.
+                registration: connectedServiceRuntimeRegistry.getBySessionId(input.sessionId),
                 armedAtMs: continuationRecovery?.armedAtMs ?? Number.NaN,
                 groupId: input.classification.groupId,
                 runtimeIssueFingerprint: input.classification.runtimeIssueFingerprint,
@@ -8673,6 +8676,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
       explicit,
     });
     const sessionRuntimeAuthFailureReportIntake = createRuntimeAuthFailureReportIntake({
+      getRegistration: id => connectedServiceRuntimeRegistry.getBySessionId(id),
       handleConnectedServiceRuntimeAuthFailure: handleConnectedServiceRuntimeAuthRecovery,
       authorizeConnectedServiceRuntimeAuthFailure: authorizeRuntimeAuthFailureForSession,
       resolveConnectedServiceRuntimeAuthResumePromptMode: resolveRuntimeAuthReportResumePromptMode,
@@ -9632,11 +9636,17 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
     // timers; it never runs recovery synchronously or replays disk restart markers.
     runtimeAuthRecoveryScheduler?.hydrate();
     inactiveUsageLimitRecoveryScheduler.hydrate();
+    const retryPendingReports = () => scheduleRuntimeAuthFailureReportOutboxDrainToDaemon({
+      // A session still awaiting reattachment must not starve later reports.
+      drain: () => drainRuntimeAuthFailureReportOutboxToDaemon({ notify: runtimeAuthFailureReportIntake }),
+    });
     void drainRuntimeAuthFailureReportOutboxToDaemon({
       notify: runtimeAuthFailureReportIntake,
     }).then((result) => {
+      if (result.retried > 0) retryPendingReports();
       logger.infoFile('[DAEMON RUN] Drained runtime-auth failure report outbox at startup', result);
     }).catch((error) => {
+      retryPendingReports();
       logger.warn('[DAEMON RUN] Runtime-auth failure report outbox startup drain failed; reports remain pending', {
         error: serializeAxiosErrorForLog(error),
       });

@@ -36,7 +36,7 @@ describe('runtimeAuthFailureReportOutboxDrain', () => {
       expect(await readRuntimeAuthFailureReportOutboxItems({ outboxDir })).toEqual([]);
     } finally { await removeTempDir(outboxDir); }
   });
-  it.each([undefined, 1234])('drains an old-generation item only with its original PID (%s)', async reportingPid => {
+  it.each([undefined, 1234])('preserves PID evidence when draining an old-generation item (%s)', async reportingPid => {
     const outboxDir = await createTempDir('happier-runtime-auth-report-outbox-legacy-generation-');
     const reportKey = 'runtime-auth-failure-report:v1:legacy-generation-key';
     const fileId = `report-${createHash('sha256').update(reportKey).digest('base64url').slice(0, 32)}`;
@@ -66,23 +66,20 @@ describe('runtimeAuthFailureReportOutboxDrain', () => {
         },
       }));
 
-      await expect(drainRuntimeAuthFailureReportOutboxToDaemon({
-        outboxDir,
-        notify,
-        nowMs: () => 1_700_000_000_500,
-      })).resolves.toEqual({
-        delivered: reportingPid ? 1 : 0,
-        dropped: reportingPid ? 0 : 1,
-        retried: 0,
-      });
-      if (reportingPid) {
-        expect(notify).toHaveBeenCalledWith(expect.objectContaining({ reportingPid }));
-        expect(notify).toHaveBeenCalledWith(expect.not.objectContaining({
-          originDaemonExecutionGenerationV1: expect.anything(),
-        }));
-      } else {
-        expect(notify).not.toHaveBeenCalled();
+      if (reportingPid === undefined) {
+        const unavailable = vi.fn(async () => ({ ok: true, result: { status: 'session_not_found' } }));
+        expect(await drainRuntimeAuthFailureReportOutboxToDaemon({
+          outboxDir, notify: unavailable, nowMs: () => 1_700_000_000_500, maxItemAgeMs: 100,
+        })).toEqual({ delivered: 0, dropped: 0, retried: 1 });
+        expect(unavailable).toHaveBeenCalledOnce();
+        expect(await readRuntimeAuthFailureReportOutboxItems({ outboxDir })).toHaveLength(1);
       }
+      await expect(drainRuntimeAuthFailureReportOutboxToDaemon({
+        outboxDir, notify, nowMs: () => 1_700_000_000_500,
+      })).resolves.toEqual({ delivered: 1, dropped: 0, retried: 0 });
+      expect(notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sessionId: 'sess_legacy_generation' }));
+      expect(Reflect.get(notify.mock.calls[0]![0], 'reportingPid')).toBe(reportingPid);
+      expect(notify.mock.calls[0]![0]).not.toHaveProperty('originDaemonExecutionGenerationV1');
       await expect(readRuntimeAuthFailureReportOutboxItems({ outboxDir })).resolves.toEqual([]);
     } finally {
       await removeTempDir(outboxDir);

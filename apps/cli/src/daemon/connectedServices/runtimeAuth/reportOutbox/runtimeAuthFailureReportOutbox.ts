@@ -158,7 +158,7 @@ function normalizePersistedItem(value: unknown): RuntimeAuthFailureReportOutboxI
     reportKey,
     reportId,
     sessionId,
-    reportingPid: readNonNegativeInt(value.reportingPid, 0),
+    ...(value.reportingPid === undefined ? {} : { reportingPid: readNonNegativeInt(value.reportingPid, 0) }),
     switchesThisTurn: readNonNegativeInt(value.switchesThisTurn, 0),
     ...(resumePromptMode ? { resumePromptMode } : {}),
     classification,
@@ -348,7 +348,9 @@ export async function drainRuntimeAuthFailureReportOutboxItems(input: Readonly<{
 
   for (const item of items.slice(0, limit)) {
     let result: DrainRuntimeAuthFailureReportOutboxItemResult;
-    if (nowMs() - item.updatedAtMs > maxItemAgeMs) {
+    // A legacy item may have waited through an upgrade for a daemon that
+    // can identify its runner. Keep custody until that daemon accepts it.
+    if (item.reportingPid !== undefined && nowMs() - item.updatedAtMs > maxItemAgeMs) {
       result = { status: 'drop' };
     } else {
       try {

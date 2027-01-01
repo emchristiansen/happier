@@ -1023,12 +1023,14 @@ describe('handleConnectedServiceRuntimeAuthFailureForSession', () => {
 
       it.each(['successor', 'work'])('hands a same-runner quota rejection to the current member home (%s)', async (profileId) => {
         const binding = { ...memberHomeBinding, profileId, credentialRevision: 'csr_bbbbbbbbbbbbbbbbbbbbbb' };
-        const authorizePid = (reportingPid: number) => authorizeConnectedServiceRuntimeAuthFailureSource({
-          getChildren: () => [tracked], sessionId: tracked.happySessionId, reportingPid,
+        const authorizePid = (reportingPid: number | null, sessionId = tracked.happySessionId) => authorizeConnectedServiceRuntimeAuthFailureSource({
+          getChildren: () => [tracked], sessionId, reportingPid,
           classification: memberHomeReport,
           resolveRegisteredRuntimeAuthFailureSource: () => ({ status: 'bound', binding, perSessionMemberHome: true }),
           runtimeAuthApply: registryOnlyRuntimeAuthCapability,
         });
+        await expect(authorizePid(null)).resolves.toEqual({ status: 'current_credential_revision', tracked, sourceBinding: binding });
+        await expect(authorizePid(null, 'unrelated')).resolves.toMatchObject({ status: 'recovery_superseded' });
         await expect(authorizePid(tracked.pid)).resolves.toEqual({ status: 'current_credential_revision', tracked, sourceBinding: binding });
         await expect(authorizePid(tracked.pid + 1)).resolves.toMatchObject({ status: 'recovery_superseded' });
       });

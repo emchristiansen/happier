@@ -17,6 +17,8 @@ import { getActiveAccountSettingsSnapshot } from '@/settings/accountSettings/act
 import { logger } from '@/ui/logger';
 
 import { buildContinuationResumePrompt } from './continuationResumePrompt';
+import { registeredFailureBinding } from '../runtimeAuth/markPerSessionMemberHomeFailureReport';
+import type { ConnectedServiceRuntimeTarget } from '../runtimeRegistry/target';
 import type { ConnectedServiceRuntimeAuthFailureKind } from '../runtimeAuth/types';
 import type { ConnectedServiceSessionAuthSwitchReason } from '../runtimeAuth/connectedServiceSessionAuthSwitchCore';
 
@@ -35,6 +37,7 @@ type ConnectedServiceContinuationMessageDispatcherDeps = Readonly<{
 
 export type RuntimeAuthRecoveryContinuationAdmission = Readonly<{
   armedAtMs: number;
+  registration?: ConnectedServiceRuntimeTarget | null;
   groupId?: string | null;
   runtimeIssueFingerprint?: string | null;
   isCurrent: () => boolean;
@@ -204,10 +207,18 @@ export function createConnectedServiceContinuationMessageDispatcher(
             // settling. Resume that failed quota turn by its own Pending ID.
             const issue = session.lastRuntimeIssue;
             const projectedService = issue?.usageLimit?.connectedService;
-            const retryQuotaTurn = poolQuotaRecovery && Boolean(session.latestTurnId?.trim())
+            // Older member homes published the failed turn before adding the pool
+            // to their report. Only this session's registration can supply it.
+            const registration = recovery.registration;
+            const registeredBinding = session.id === input.sessionId
+              ? registeredFailureBinding(registration, input.sessionId, input.serviceId)
+              : null;
+            const projectedGroup = projectedService?.groupId ?? registeredBinding?.groupId;
+            const projectedServiceId = projectedService?.serviceId ?? registeredBinding?.serviceId;
+            const retryQuotaTurn = poolQuotaRecovery && session.id === input.sessionId && Boolean(session.latestTurnId?.trim())
               && issue?.code === 'usage_limit' && issue.status === 'failed'
-              && projectedService?.groupId === recovery.groupId
-              && Boolean(input.serviceId) && projectedService?.serviceId === input.serviceId;
+              && projectedGroup === recovery.groupId
+              && Boolean(input.serviceId) && projectedServiceId === input.serviceId;
             const supersededRecovery = session.archivedAt != null
               || (poolQuotaRecovery && session.latestTurnStatus === 'failed' && !retryQuotaTurn)
               || Boolean(activeTurnId && session.latestTurnId && activeTurnId !== session.latestTurnId)
