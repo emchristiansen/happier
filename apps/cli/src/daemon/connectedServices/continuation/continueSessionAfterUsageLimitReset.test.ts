@@ -825,6 +825,25 @@ describe('continueSessionAfterUsageLimitReset', () => {
     } finally { scheduler.dispose(); }
   });
 
+  it.each([
+    [1798776868099, 1798777159726],
+    [1798776886028, 1798777168427],
+  ])('continues a later Claude pool rejection once per failed turn after replacement (%s)', async (armedAtMs, occurredAt) => {
+    const rejection = { ...issue, providerTurnId: undefined, occurredAt };
+    fixture({ latestTurnId: 'failed-retry', latestTurnStatusObservedAt: occurredAt, lastRuntimeIssue: rejection });
+    const dispatcher = createConnectedServiceContinuationMessageDispatcher({ credentials });
+    const resume = (attemptId: string) => dispatcher.enqueueInterruptedOriginContinuation({
+      sessionId, attemptId, interruptedOriginId: attemptId, interruption: 'provider_failed_turn',
+      serviceId: 'claude-subscription', recoveryKind: 'usage_limit', resumePromptMode: 'standard',
+      runtimeAuthRecovery: { armedAtMs, groupId: 'pool',
+        runtimeIssueFingerprint: buildUsageLimitIssueFingerprint({ ...rejection, occurredAt: armedAtMs - 100 }),
+        isCurrent: () => true, readActiveTurnId: () => null },
+    });
+    const first = await resume('switch');
+    expect(first.status).toBe('enqueued');
+    await expect(resume('retry')).resolves.toEqual(first);
+  });
+
   it.each(['archived', 'different_active_turn', 'unidentified_failure_after_rearm', 'newer_running_turn'])('settles a superseded interrupted recovery (%s)', async (supersededBy) => {
     const unidentified = supersededBy === 'unidentified_failure_after_rearm';
     const newerRunning = supersededBy === 'newer_running_turn';

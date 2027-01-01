@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { ConnectedServiceAuthGroupGenerationConsumer } from './connectedServices/accountGroups/generation/ConnectedServiceAuthGroupGenerationConsumer';
 import {
+  isRegisteredRestartReplacement,
   doesRestartCompletionProvePreviousRunnerRetired,
   isSupersededRuntimeAuthFailure,
   settleSupersedingRuntimeAuthGenerationForSource,
@@ -186,6 +187,16 @@ describe('startDaemon connected-service continuation composition', () => {
       code: 'connected_service_runtime_auth_superseding_generation_target_unavailable',
       retryable: true,
     });
+  });
+
+  it('adopts the intended member when pending activation wins the respawn race', () => {
+    const target = { serviceId: 'claude-subscription' as const, groupId: 'pool', profileId: 'mcortex', generation: 2 };
+    const registered = { pid: 1680843, activeBindings: [{ ...target, generation: null, credentialRevision: null }] };
+    const completion = { ok: false as const, status: 'partial_failure' as const, diagnostics: { respawnTerminalReason: 'already_running' } };
+    expect(isRegisteredRestartReplacement(completion, 3922139, target, registered)).toBe(true);
+    expect(isRegisteredRestartReplacement(completion, registered.pid, target, registered)).toBe(false);
+    expect(isRegisteredRestartReplacement(completion, 3922139, { ...target, profileId: 'spent' }, registered)).toBe(false);
+    expect(isRegisteredRestartReplacement(completion, 3922139, target, null)).toBe(false);
   });
 
   it('accepts terminal respawn outcomes as retired-predecessor proof but fails closed on waiter timeout', () => {

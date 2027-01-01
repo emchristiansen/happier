@@ -320,7 +320,24 @@ export class PerSessionFailoverCoordinator {
     return isPerSessionConnectedServiceAuthGroupStrategy(group?.policy?.strategy);
   }
 
-  async switchAfterClassifiedFailure(input: ClassifiedFailureInput): Promise<ConnectedServiceAuthGroupSwitchResult> {
+  /** A stale report can continue on the registered member only while the draw would admit it. */
+  async resolveMemberHomeFailover(input: Readonly<{
+    sessionId: string; serviceId: ConnectedServiceId; groupId: string; profileId: string; reportedProfileId: string;
+  }>) {
+    const state = await this.loadFreshState(input.serviceId, input.groupId, input.sessionId);
+    if (state && isPerSessionMemberEligible(
+      state, input.profileId, this.deps.nowMs(), this.deps.quotaFreshnessMs,
+      state.requiredModelIds ?? [], state.policy.strategy === 'per_session_uniform',
+    )) return null;
+
+    // Switch away from the spent home, but never charge it for another member's report.
+    return {
+      switchAfterClassifiedFailure: (failure: ClassifiedFailureInput) =>
+        this.switchAfterClassifiedFailure(failure, input.reportedProfileId),
+    };
+  }
+
+  async switchAfterClassifiedFailure(input: ClassifiedFailureInput, staleReportProfileId?: string): Promise<ConnectedServiceAuthGroupSwitchResult> {
     const serviceId = input.serviceId as ConnectedServiceId;
     const sessionId = input.sessionId;
     const group = await this.deps.loadGroup({ serviceId, groupId: input.groupId });
@@ -338,14 +355,16 @@ export class PerSessionFailoverCoordinator {
     const servingProfileId = binding?.currentProfileId ?? pendingTarget?.fromProfileId ?? null;
     // The account the report is about: its own observation, else the serving account.
     const failedProfileId = input.observedProfileId?.trim() || servingProfileId || null;
-    if (failedProfileId) {
-      await this.deps.recordFailure({ ...input, observedProfileId: failedProfileId });
-      this.recordFailedAttempt(this.sessionKey(input), failedProfileId);
+    const observedProfileId = staleReportProfileId ?? failedProfileId;
+    if (observedProfileId) {
+      await this.deps.recordFailure({ ...input, observedProfileId });
+      this.recordFailedAttempt(this.sessionKey(input), observedProfileId);
     }
     const state = await this.deps.buildState((await this.deps.loadGroup({ serviceId, groupId: input.groupId })) ?? group, sessionId);
     const memberRevoked = failedProfileId !== null
       && !state.members.some((member) => member.profileId === failedProfileId && member.enabled);
-    const policy = this.policyResult(input, state, memberRevoked);
+    // A stale member-home report must continue or wait for room, even on a retry at the switch limit.
+    const policy = staleReportProfileId === undefined ? this.policyResult(input, state, memberRevoked) : null;
     if (policy) return policy;
     if (!binding) {
       throw new PerSessionRecoveryInputUnavailableError('session_binding_unreadable', `per-session recovery could not read the session binding (${sessionId})`);
@@ -364,7 +383,7 @@ export class PerSessionFailoverCoordinator {
       };
     }
 
-    if (!isPerSessionConnectedServiceAuthGroupStrategy(state.policy.strategy)) {
+    if (staleReportProfileId === undefined && !isPerSessionConnectedServiceAuthGroupStrategy(state.policy.strategy)) {
       return await this.convertToSharedGroup({ input, sessionId, serviceId, binding, state, failedProfileId });
     }
 
@@ -453,7 +472,11 @@ export class PerSessionFailoverCoordinator {
           sessionId: binding.subjectId,
           ownerMachineId: this.deps.ownerMachineId,
           decisionId,
-          policy: drawState.policy,
+          // Shared strategies produce no per-session decision. Keep the retained binding's
+          // recovery local after rollback without changing the group's policy.
+          policy: staleReportProfileId !== undefined && !isPerSessionConnectedServiceAuthGroupStrategy(drawState.policy.strategy)
+            ? { ...drawState.policy, strategy: 'per_session_softmax' }
+            : drawState.policy,
           members: drawState.members,
           memberStatesByProfileId: drawState.memberStatesByProfileId,
           memberHolds: drawState.memberHolds,

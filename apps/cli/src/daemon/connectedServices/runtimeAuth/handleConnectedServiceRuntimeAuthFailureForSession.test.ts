@@ -984,6 +984,17 @@ describe('handleConnectedServiceRuntimeAuthFailureForSession', () => {
 
     // FAILOVER-SRC-01: a per_session_softmax runner is launched on its member's own home inside the
     // group; no shared group generation applies to it.
+    it('keeps same-generation stale quota reports on the pool recovery path for the reporting runner', async () => {
+      const binding = { ...exactBinding, profileId: 'successor', credentialRevision: 'csr_bbbbbbbbbbbbbbbbbbbbbb' };
+      const authorize = (reportingPid: number) => authorizeConnectedServiceRuntimeAuthFailureSource({
+        getChildren: () => [tracked], sessionId: tracked.happySessionId, reportingPid,
+        classification: exactReport, runtimeAuthApply: registryOnlyRuntimeAuthCapability,
+        resolveRegisteredRuntimeAuthFailureSource: () => ({ status: 'bound', binding }),
+      });
+      await expect(authorize(tracked.pid)).resolves.toMatchObject({ adoptedTarget: { tracked, sourceBinding: binding } });
+      await expect(authorize(tracked.pid + 1)).resolves.not.toHaveProperty('adoptedTarget');
+    });
+
     describe('per-session member home', () => {
       const memberHomeReport = { ...exactReport, groupGeneration: null, perSessionMemberHome: true as const };
       const memberHomeBinding = { ...exactBinding, generation: null };
@@ -997,6 +1008,18 @@ describe('handleConnectedServiceRuntimeAuthFailureForSession', () => {
         resolveRegisteredRuntimeAuthFailureSource: () => resolution,
         runtimeAuthApply: registryOnlyRuntimeAuthCapability,
       }).then((value) => value, (error: unknown) => error);
+
+      it.each(['successor', 'work'])('hands a same-runner quota rejection to the current member home (%s)', async (profileId) => {
+        const binding = { ...memberHomeBinding, profileId, credentialRevision: 'csr_bbbbbbbbbbbbbbbbbbbbbb' };
+        const authorizePid = (reportingPid: number) => authorizeConnectedServiceRuntimeAuthFailureSource({
+          getChildren: () => [tracked], sessionId: tracked.happySessionId, reportingPid,
+          classification: memberHomeReport,
+          resolveRegisteredRuntimeAuthFailureSource: () => ({ status: 'bound', binding, perSessionMemberHome: true }),
+          runtimeAuthApply: registryOnlyRuntimeAuthCapability,
+        });
+        await expect(authorizePid(tracked.pid)).resolves.toEqual({ status: 'current_credential_revision', tracked, sourceBinding: binding });
+        await expect(authorizePid(tracked.pid + 1)).resolves.toMatchObject({ status: 'recovery_superseded' });
+      });
 
       it('authorizes the member-home report against the registered member-home binding', async () => {
         await expect(authorize(memberHomeReport, { status: 'bound', binding: memberHomeBinding, perSessionMemberHome: true }))
@@ -2477,7 +2500,7 @@ describe('handleConnectedServiceRuntimeAuthFailureForSession', () => {
       groupId: 'main',
       observedProfileId: 'primary',
     }));
-    expect(restartSession).toHaveBeenCalledWith(reconstructedTracked);
+    expect(restartSession).toHaveBeenCalledWith(reconstructedTracked, 'backup');
     expect(continueAfterRuntimeAuthSwitch).toHaveBeenCalledWith(expect.objectContaining({
       tracked: reconstructedTracked,
       sessionId: 'sess_1',
@@ -2562,7 +2585,7 @@ describe('handleConnectedServiceRuntimeAuthFailureForSession', () => {
     expect(restartSession).toHaveBeenCalledWith(expect.objectContaining({
       happySessionId: 'sess_1',
       pid: 123,
-    }));
+    }), 'backup');
   });
 
   it.each(['stale launch', 'newer registered source'] as const)(

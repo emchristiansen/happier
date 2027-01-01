@@ -35,6 +35,7 @@ type ConnectedServiceContinuationMessageDispatcherDeps = Readonly<{
 
 export type RuntimeAuthRecoveryContinuationAdmission = Readonly<{
   armedAtMs: number;
+  groupId?: string | null;
   runtimeIssueFingerprint?: string | null;
   isCurrent: () => boolean;
   readActiveTurnId: () => string | null;
@@ -184,6 +185,7 @@ export function createConnectedServiceContinuationMessageDispatcher(
       });
       const localId = createContinuationLocalId(input.sessionId, input.attemptId, input.interruptedOriginId);
       const recovery = input.runtimeAuthRecovery;
+      const poolQuotaRecovery = Boolean(recovery?.groupId && input.recoveryKind === 'usage_limit');
       const isCurrent: typeof input.isCurrent = recovery
         ? async (context) => {
             if (input.isCurrent && !(await input.isCurrent(context))) return false;
@@ -198,10 +200,18 @@ export function createConnectedServiceContinuationMessageDispatcher(
             // Provider observers may enrich the same rejection with another occurrence
             // timestamp or reset boundary. Fingerprint bytes are diagnostic evidence,
             // not a shared failure identity: fence newer failures by recovery arming.
+            // A retry may itself have failed while the member switch was
+            // settling. Resume that failed quota turn by its own Pending ID.
+            const issue = session.lastRuntimeIssue;
+            const projectedService = issue?.usageLimit?.connectedService;
+            const retryQuotaTurn = poolQuotaRecovery && Boolean(session.latestTurnId?.trim())
+              && issue?.code === 'usage_limit' && issue.status === 'failed'
+              && (!projectedService?.groupId || projectedService.groupId === recovery.groupId)
+              && (!projectedService?.serviceId || projectedService.serviceId === input.serviceId);
             const supersededRecovery = session.archivedAt != null
               || Boolean(activeTurnId && session.latestTurnId && activeTurnId !== session.latestTurnId)
               || (session.latestTurnStatus === 'failed' && typeof failedAtMs === 'number'
-                && Number.isFinite(recovery.armedAtMs) && failedAtMs > recovery.armedAtMs);
+                && Number.isFinite(recovery.armedAtMs) && failedAtMs > recovery.armedAtMs && !retryQuotaTurn);
             if (!supersededRecovery && session.latestTurnStatus === 'failed'
               && typeof failedAtMs === 'number' && Number.isFinite(recovery.armedAtMs)) {
               return true;
@@ -233,7 +243,7 @@ export function createConnectedServiceContinuationMessageDispatcher(
         : input.isCurrent;
       // Auth expiry can wake a Claude credential restart on either a group or a member home.
       // Pending admits the same turn once, even across daemon retries.
-      const continuationLocalIdForTurn = input.claudeCredentialRestart || (input.serviceId === 'claude-subscription' && input.recoveryKind === 'auth_expired')
+      const continuationLocalIdForTurn = poolQuotaRecovery || input.claudeCredentialRestart || (input.serviceId === 'claude-subscription' && input.recoveryKind === 'auth_expired')
         ? (turnId: string) => createContinuationLocalId(input.sessionId, 'credential-interruption', turnId)
         : undefined;
       const sent = await this.sendContinuationPrompt({

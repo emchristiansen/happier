@@ -21,7 +21,7 @@ import {
   markBrokerBridgeEffectiveSelectionUnavailable,
   updateBrokerBridgeEffectiveSelection,
 } from './connectedServices/broker/brokerBridgeEffectiveSelectionRegistry';
-import { createDaemonControlApp, startDaemonControlServer } from './controlServer';
+import { createDaemonControlApp, createRuntimeAuthFailureReportIntake, startDaemonControlServer } from './controlServer';
 
 /** Scoped broker-refresh token for the master control token the bridge endpoints now require (F2). */
 const BROKER_SCOPED_TOKEN = deriveConnectedServiceBrokerRefreshToken('token');
@@ -793,6 +793,37 @@ describe('createDaemonControlApp connected-service runtime auth handling', () =>
     } finally {
       infoSpy.mockRestore();
       await app.close();
+    }
+  });
+
+  it('schedules a same-PID quota report without attributing the rejection to the successor', async () => {
+    const sessionId = 'member-home-switch';
+    const tracked = { startedBy: 'daemon' as const, happySessionId: sessionId, pid: 1059201 };
+    const binding = { serviceId: 'claude-subscription' as const, profileId: 'mcortex',
+      groupId: 'claude-all', generation: null, credentialRevision: 'csr_bbbbbbbbbbbbbbbbbbbbbb' };
+    const scheduler = new RuntimeAuthRecoveryScheduler({
+      nowMs: () => 1000,
+      recover: async () => ({ status: 'credential_refreshed' }),
+    });
+    try {
+      const intake = createRuntimeAuthFailureReportIntake({
+        authorizeConnectedServiceRuntimeAuthFailure: async input => authorizeConnectedServiceRuntimeAuthFailureSource({
+          ...input, getChildren: () => [tracked], runtimeAuthApply: { directLiveHotAuth: 'unsupported' },
+          resolveRegisteredRuntimeAuthFailureSource: () => ({ status: 'bound', binding, perSessionMemberHome: true }),
+        }),
+        handleConnectedServiceRuntimeAuthFailure: async () => { throw new Error('unexpected in-band switch'); },
+        runtimeAuthRecoveryScheduler: scheduler,
+      });
+      const result = await intake({
+        sessionId, reportingPid: tracked.pid, reportId: 'runtime-auth-report:member-home-switch',
+        classification: { kind: 'usage_limit', serviceId: binding.serviceId, groupId: binding.groupId,
+          profileId: 'spent', credentialRevision: 'csr_aaaaaaaaaaaaaaaaaaaaaa', perSessionMemberHome: true,
+          resetsAtMs: null, planType: null, rateLimits: null, source: 'stable_provider_message' },
+      });
+      expect(result).toMatchObject({ ok: true, result: { status: 'recovery_retry_scheduled' } });
+      expect(scheduler.readForSession(sessionId)).toMatchObject([{ profileId: 'spent', status: 'waiting' }]);
+    } finally {
+      scheduler.dispose();
     }
   });
 
