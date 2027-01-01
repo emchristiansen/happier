@@ -262,8 +262,7 @@ import { createDaemonShutdownController } from './lifecycle/shutdown';
 import { buildHostedRunnerSpawnConfig, buildTmuxSpawnConfig, buildTmuxWindowEnv } from './platform/tmux/spawnConfig';
 export { buildTmuxSpawnConfig, buildTmuxWindowEnv } from './platform/tmux/spawnConfig';
 import { removeRuntimeAuthFailureReportOutboxItemsForSession } from './connectedServices/runtimeAuth/reportOutbox/runtimeAuthFailureReportOutbox';
-import { scheduleRuntimeAuthFailureReportOutboxDrainToDaemon } from './connectedServices/runtimeAuth/reportOutbox/runtimeAuthFailureReportOutboxDrainScheduler';
-import { drainRuntimeAuthFailureReportOutboxToDaemon } from './connectedServices/runtimeAuth/reportOutbox/runtimeAuthFailureReportOutboxDrain';
+import { createDaemonRuntimeAuthReportOutbox } from './connectedServices/runtimeAuth/reportOutbox/runtimeAuthFailureReportOutboxDrainScheduler';
 import { createConnectedServiceRecoverySupersessionCleaner } from './connectedServices/continuation/continuationRecoverySupersession';
 import { createSessionLaunchId } from './platform/linux/sessionLaunchId';
 import {
@@ -8711,13 +8710,13 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
       // A run consumes only the pool decision; its controller owns rematerialization/continuation.
       restartSession: async () => {},
     });
-    const runtimeAuthFailureReportIntake = createExecutionRunRuntimeAuthFailureReportIntake({
+    const reportOutbox = createDaemonRuntimeAuthReportOutbox(createExecutionRunRuntimeAuthFailureReportIntake({
       runtimeRegistry: connectedServiceRuntimeRegistry,
       sessionIntake: sessionRuntimeAuthFailureReportIntake,
       resolveResumePromptMode: resolveRuntimeAuthReportResumePromptMode,
       isShuttingDown: () => shutdownInitiated || connectedServiceQuotaProducersQuiesced,
       switchCoordinator: controlSwitchCoordinator,
-    });
+    }));
 
     // Start control server
     const { port: controlPort, stop: stopControlServer } = await startDaemonControlServer({
@@ -9194,7 +9193,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
       handleConnectedServiceRuntimeAuthFailure: handleConnectedServiceRuntimeAuthRecovery,
       authorizeConnectedServiceRuntimeAuthFailure: authorizeRuntimeAuthFailureForSession,
       resolveConnectedServiceRuntimeAuthResumePromptMode: resolveRuntimeAuthReportResumePromptMode,
-      runtimeAuthFailureReportIntake,
+      runtimeAuthFailureReportIntake: reportOutbox.intake,
       runtimeAuthRecoveryScheduler: runtimeAuthRecoveryScheduler ?? undefined,
       handleClaudeProviderTaskActivity: ({ sessionId, pid }) => {
         const owner = getCurrentChildren().find((child) => child.happySessionId === sessionId && readTrackedSessionRunner(child).pid === pid);
@@ -9636,17 +9635,9 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
     // timers; it never runs recovery synchronously or replays disk restart markers.
     runtimeAuthRecoveryScheduler?.hydrate();
     inactiveUsageLimitRecoveryScheduler.hydrate();
-    const retryPendingReports = () => scheduleRuntimeAuthFailureReportOutboxDrainToDaemon({
-      // A session still awaiting reattachment must not starve later reports.
-      drain: () => drainRuntimeAuthFailureReportOutboxToDaemon({ notify: runtimeAuthFailureReportIntake }),
-    });
-    void drainRuntimeAuthFailureReportOutboxToDaemon({
-      notify: runtimeAuthFailureReportIntake,
-    }).then((result) => {
-      if (result.retried > 0) retryPendingReports();
+    void reportOutbox.drainAtStartup().then((result) => {
       logger.infoFile('[DAEMON RUN] Drained runtime-auth failure report outbox at startup', result);
     }).catch((error) => {
-      retryPendingReports();
       logger.warn('[DAEMON RUN] Runtime-auth failure report outbox startup drain failed; reports remain pending', {
         error: serializeAxiosErrorForLog(error),
       });

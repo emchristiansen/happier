@@ -1,3 +1,4 @@
+import type { RuntimeAuthFailureReportBody, RuntimeAuthFailureReportResult } from '@/daemon/controlServer';
 import { logger as defaultLogger } from '@/ui/logger';
 import { peekRuntimeAuthFailureReportOutboxItems } from './runtimeAuthFailureReportOutbox';
 import { drainRuntimeAuthFailureReportOutboxToDaemon } from './runtimeAuthFailureReportOutboxDrain';
@@ -183,4 +184,36 @@ function warnQueuedReportsStillRetrying(params: Readonly<{
   } catch {
     // A failing diagnostic sink must not change the outbox or its drain chain.
   }
+}
+
+type ReportIntake = (body: RuntimeAuthFailureReportBody) => Promise<RuntimeAuthFailureReportResult>;
+
+export function createDaemonRuntimeAuthReportOutbox(intake: ReportIntake, outboxDir?: string) {
+  // Scan the entire shared outbox. Sessions awaiting reattachment must
+  // never block later reports behind the runner's eight-item limit.
+  const drain = () => drainRuntimeAuthFailureReportOutboxToDaemon({ outboxDir, notify: intake });
+  const schedule = () => scheduleRuntimeAuthFailureReportOutboxDrainToDaemon({ outboxDir, drain });
+  return {
+    async intake(body: RuntimeAuthFailureReportBody) {
+      const result = await intake(body);
+      // A legacy runner submits its own PID even for another session's file.
+      // Wake the daemon on a retryable refusal. Only the persisted report
+      // goes back through intake, never the rejected body with its PID removed.
+      if (body.reportingPid && body.reportId && !result.ok
+        && result.errorCode === 'connected_service_runtime_auth_recovery_intake_failed') {
+        schedule();
+      }
+      return result;
+    },
+    async drainAtStartup() {
+      try {
+        const result = await drain();
+        if (result.retried > 0) schedule();
+        return result;
+      } catch (error) {
+        schedule();
+        throw error;
+      }
+    },
+  };
 }

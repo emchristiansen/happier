@@ -404,7 +404,7 @@ export function createRuntimeAuthFailureReportIntake({
 }>): (body: RuntimeAuthFailureReportBody) => Promise<RuntimeAuthFailureReportResult> {
   const runtimeAuthReportClaims = new Map<string, Readonly<{
     claimedAtMs: number;
-    result: Promise<unknown>;
+    result: Promise<RuntimeAuthFailureReportResult>;
     settled: boolean;
   }>>();
   const runtimeAuthReportClaimTtlMs = 24 * 60 * 60_000;
@@ -421,12 +421,11 @@ export function createRuntimeAuthFailureReportIntake({
       settledEntries -= 1;
     }
   };
-  const claimRuntimeAuthReport = async <T>(input: Readonly<{
-    reportId?: string;
-    execute: () => Promise<T>;
-    retainSettled?: (result: T) => boolean;
-  }>): Promise<T> => {
-    const reportId = typeof input.reportId === 'string' ? input.reportId.trim() : '';
+  const claimRuntimeAuthReport = async (body: RuntimeAuthFailureReportBody, input: Readonly<{
+    execute: () => Promise<RuntimeAuthFailureReportResult>;
+  }>): Promise<RuntimeAuthFailureReportResult> => {
+    const key = (pid?: number) => JSON.stringify([body.sessionId, pid, body.reportId]);
+    const reportId = body.reportId ? key(body.reportingPid) : undefined;
     if (!reportId) return await input.execute();
     const nowMs = Date.now();
     for (const [key, claim] of runtimeAuthReportClaims) {
@@ -434,16 +433,24 @@ export function createRuntimeAuthFailureReportIntake({
         runtimeAuthReportClaims.delete(key);
       }
     }
-    const existing = runtimeAuthReportClaims.get(reportId);
-    if (existing) {
-      const joined = await existing.result as T;
-      return joined;
+    // Only a settled receipt for this session and report crosses PID
+    // boundaries. In-flight and refused requests retain their own PID checks.
+    if (body.reportingPid !== undefined) {
+      const daemonClaim = runtimeAuthReportClaims.get(key());
+      if (daemonClaim?.settled) {
+        const delivered = await daemonClaim.result;
+        if (delivered.ok && delivered.recoveryReceipt?.reportId === body.reportId) return delivered;
+      }
     }
+    const existing = runtimeAuthReportClaims.get(reportId);
+    if (existing) return await existing.result;
     pruneSettledRuntimeAuthReportClaims();
     const result = input.execute();
     runtimeAuthReportClaims.set(reportId, { claimedAtMs: nowMs, result, settled: false });
     void result.then((settled) => {
-      if (input.retainSettled?.(settled) === false && runtimeAuthReportClaims.get(reportId)?.result === result) {
+      // A PID-less report may arrive before its runner has reattached.
+      const retain = settled.ok && (body.reportingPid !== undefined || Boolean(settled.recoveryReceipt));
+      if (!retain && runtimeAuthReportClaims.get(reportId)?.result === result) {
         runtimeAuthReportClaims.delete(reportId);
       } else if (runtimeAuthReportClaims.get(reportId)?.result === result) {
         runtimeAuthReportClaims.set(reportId, { claimedAtMs: nowMs, result, settled: true });
@@ -459,10 +466,7 @@ export function createRuntimeAuthFailureReportIntake({
   };
 
 
-  return async (body) => await claimRuntimeAuthReport<RuntimeAuthFailureReportResult>({
-    reportId: body.reportId ? JSON.stringify([body.sessionId, body.reportingPid, body.reportId]) : undefined,
-    // A PID-less report may arrive before its runner has reattached.
-    retainSettled: (result) => result.ok === true && (body.reportingPid !== undefined || Boolean(result.recoveryReceipt)),
+  return async (body) => await claimRuntimeAuthReport(body, {
     execute: async () => {
     if (!handleConnectedServiceRuntimeAuthFailure) {
       return {
