@@ -1,3 +1,4 @@
+import type { PerSessionFailoverCoordinator } from '../accountGroups/perSession/PerSessionFailoverCoordinator';
 import { readTrackedSessionRunner } from '@/daemon/sessionRunnerProcessIdentity';
 import { logger } from '@/ui/logger';
 import { findConnectedServiceChildSelection } from '../connectedServiceChildEnvironment';
@@ -54,6 +55,7 @@ import { isTemporaryRetryOwnedConnectedServiceRuntimeFailure } from './Connected
 import type { ConnectedServiceProviderAdoptedGenerationTarget } from '../sessionAuthSwitch/connectedServiceAuthSwitchOutcome';
 
 type SwitchCoordinatorLike = Parameters<typeof handleConnectedServiceRuntimeAuthFailure>[0]['switchCoordinator']
+  & Partial<Pick<PerSessionFailoverCoordinator, 'resolveMemberHomeFailover'>>
   & Partial<Pick<ConnectedServiceAuthGroupSwitchCoordinator, 'observeCurrentGenerationForRecovery'>>;
 type SwitchAfterClassifiedFailureInput = Parameters<SwitchCoordinatorLike['switchAfterClassifiedFailure']>[0];
 type TemporaryThrottleRecoveryLike = NonNullable<
@@ -1683,6 +1685,17 @@ export async function handleConnectedServiceRuntimeAuthFailureForSession(input: 
         : supersededResult;
     }
   }
+  let memberHomeFailover: SwitchCoordinatorLike | null = null;
+  if (sourceAuthorization.status === 'current_credential_revision' && input.classification?.kind === 'usage_limit') {
+    const { sourceBinding, tracked } = sourceAuthorization;
+    if (sourceBinding.groupId && sourceBinding.generation === null && input.classification.profileId) {
+      memberHomeFailover = await input.switchCoordinator?.resolveMemberHomeFailover?.({
+        sessionId: input.sessionId, serviceId: sourceBinding.serviceId, groupId: sourceBinding.groupId,
+        profileId: sourceBinding.profileId, reportedProfileId: input.classification.profileId,
+      }) ?? null;
+      if (memberHomeFailover) sourceAuthorization = { status: 'authorized', tracked, sourceBinding };
+    }
+  }
   if (sourceAuthorization.status === 'current_credential_revision') {
     const sourceBinding = sourceAuthorization.sourceBinding;
     const selection: RuntimeRecoverySelection = sourceBinding.groupId
@@ -2061,7 +2074,7 @@ export async function handleConnectedServiceRuntimeAuthFailureForSession(input: 
         } as const;
       }
 
-      const switchCoordinator = input.switchCoordinator;
+      const switchCoordinator = memberHomeFailover ?? input.switchCoordinator;
       return await runRuntimeGroupSwitchRecovery({
         sessionId: input.sessionId,
         selection: groupSelection,

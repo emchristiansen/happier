@@ -8008,6 +8008,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             log: logPerSessionEvent,
           });
           const routedSwitchCoordinator = {
+            resolveMemberHomeFailover: perSessionFailoverCoordinator.resolveMemberHomeFailover.bind(perSessionFailoverCoordinator),
             switchAfterClassifiedFailure: async (
               switchInput: Parameters<typeof switchCoordinator.switchAfterClassifiedFailure>[0],
             ) => (await perSessionFailoverCoordinator.owns(switchInput)

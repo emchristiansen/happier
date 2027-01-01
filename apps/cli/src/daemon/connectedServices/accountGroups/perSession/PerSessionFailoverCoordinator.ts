@@ -320,7 +320,24 @@ export class PerSessionFailoverCoordinator {
     return isPerSessionConnectedServiceAuthGroupStrategy(group?.policy?.strategy);
   }
 
-  async switchAfterClassifiedFailure(input: ClassifiedFailureInput): Promise<ConnectedServiceAuthGroupSwitchResult> {
+  /** A stale report can continue on the registered member only while the draw would admit it. */
+  async resolveMemberHomeFailover(input: Readonly<{
+    sessionId: string; serviceId: ConnectedServiceId; groupId: string; profileId: string; reportedProfileId: string;
+  }>) {
+    const state = await this.loadFreshState(input.serviceId, input.groupId, input.sessionId);
+    if (state && isPerSessionMemberEligible(
+      state, input.profileId, this.deps.nowMs(), this.deps.quotaFreshnessMs,
+      state.requiredModelIds ?? [], state.policy.strategy === 'per_session_uniform',
+    )) return null;
+
+    // Switch away from the spent home, but never charge it for another member's report.
+    return {
+      switchAfterClassifiedFailure: (failure: ClassifiedFailureInput) =>
+        this.switchAfterClassifiedFailure(failure, input.reportedProfileId),
+    };
+  }
+
+  async switchAfterClassifiedFailure(input: ClassifiedFailureInput, reportedProfileId?: string): Promise<ConnectedServiceAuthGroupSwitchResult> {
     const serviceId = input.serviceId as ConnectedServiceId;
     const sessionId = input.sessionId;
     const group = await this.deps.loadGroup({ serviceId, groupId: input.groupId });
@@ -338,9 +355,10 @@ export class PerSessionFailoverCoordinator {
     const servingProfileId = binding?.currentProfileId ?? pendingTarget?.fromProfileId ?? null;
     // The account the report is about: its own observation, else the serving account.
     const failedProfileId = input.observedProfileId?.trim() || servingProfileId || null;
-    if (failedProfileId) {
-      await this.deps.recordFailure({ ...input, observedProfileId: failedProfileId });
-      this.recordFailedAttempt(this.sessionKey(input), failedProfileId);
+    const observedProfileId = reportedProfileId ?? failedProfileId;
+    if (observedProfileId) {
+      await this.deps.recordFailure({ ...input, observedProfileId });
+      this.recordFailedAttempt(this.sessionKey(input), observedProfileId);
     }
     const state = await this.deps.buildState((await this.deps.loadGroup({ serviceId, groupId: input.groupId })) ?? group, sessionId);
     const memberRevoked = failedProfileId !== null

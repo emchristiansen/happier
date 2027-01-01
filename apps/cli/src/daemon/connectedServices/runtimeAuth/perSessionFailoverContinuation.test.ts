@@ -31,6 +31,7 @@ import {
   createConnectedServiceSessionAuthSwitchCore,
 } from './connectedServiceSessionAuthSwitchCore';
 import { handleConnectedServiceRuntimeAuthFailureForSession } from './handleConnectedServiceRuntimeAuthFailureForSession';
+import { createRuntimeAuthRecoverySchedulerForDaemon } from './createRuntimeAuthRecoverySchedulerForDaemon';
 import { withPerSessionMemberHomeReport } from './markPerSessionMemberHomeFailureReport';
 import type { ConnectedServiceRuntimeFailureClassification } from './types';
 
@@ -180,7 +181,7 @@ function serveSession(sessionId: string, connectedServices: unknown, queuedBefor
 
 const directories: string[] = [];
 
-async function failOver(provider: Provider, options: Readonly<{ queuedBefore: readonly PendingEntry[]; uniformSample: number; restart: RestartControl }>) {
+async function failOver(provider: Provider, options: Readonly<{ queuedBefore: readonly PendingEntry[]; uniformSample: number; restart: RestartControl; successor?: 'a' | 'b' | 'd'; allSpent?: boolean }>) {
   const { serviceId, groupId } = provider;
   const sessionId = FAILED_SESSION_ID;
   const dir = await mkdtemp(join(tmpdir(), 'per-session-failover-continuation-'));
@@ -208,7 +209,10 @@ async function failOver(provider: Provider, options: Readonly<{ queuedBefore: re
   });
   const memberStatesByProfileId = new Map<string, unknown>([['a', scored(60)], ['b', spent], ['c', scored(95)], ['d', scored(40)]]);
 
-  const member = { assignment: 'per_session', profileId: 'a', decisionId: 'spawn-a', reason: 'initial_sampled', appliedAtMs: 1 } as const;
+  const current = options.successor ?? 'a';
+  if (options.successor) memberStatesByProfileId.set('a', spent);
+  if (options.allSpent) memberStatesByProfileId.set('d', spent);
+  const member = { assignment: 'per_session', profileId: current, decisionId: `spawn-${current}`, reason: 'initial_sampled', appliedAtMs: 1 } as const;
   const connectedServices = { v: 1, bindingsByServiceId: { [serviceId]: { source: 'connected', selection: 'group', groupId, member } } };
   const launchSelection: ConnectedServiceChildSelection = {
     kind: 'profile', serviceId, profileId: 'a', credentialRevision: CREDENTIAL_REVISION,
@@ -219,7 +223,7 @@ async function failOver(provider: Provider, options: Readonly<{ queuedBefore: re
       existingSessionId: sessionId, resume: 'native-fixture', directory: dir,
       backendTarget: { kind: 'builtInAgent', agentId: provider.agentId },
       connectedServices,
-      environmentVariables: { [HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY]: JSON.stringify([launchSelection]) },
+      environmentVariables: { [HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY]: JSON.stringify([{ ...launchSelection, profileId: current }]) },
     },
   } as unknown as TrackedSession;
   // Another session of the same group, served by member d, listed beside the failed one.
@@ -246,6 +250,7 @@ async function failOver(provider: Provider, options: Readonly<{ queuedBefore: re
     getConnectedServiceAuthGroup: async () => group,
     readConnectedServiceCredentialHealth: async () => ({ kind: 'found', status: 'connected', health: null }),
   };
+  const reportedFailures: string[] = [];
   const coordinator = new PerSessionFailoverCoordinator({
     loadGroup: async () => group,
     buildState: async () => ({
@@ -256,7 +261,7 @@ async function failOver(provider: Provider, options: Readonly<{ queuedBefore: re
       memberStatesByProfileId,
       memberHolds: await holds.readForService(serviceId),
     }) as unknown as ConnectedServiceAuthGroupSwitchState,
-    recordFailure: async () => {},
+    recordFailure: async ({ observedProfileId }) => { reportedFailures.push(observedProfileId); },
     switchSharedGroup: async () => { throw new Error('unexpected shared switch'); },
     // The daemon's binding read (startDaemon.ts, readSessionBinding).
     readSessionBinding: ({ serviceId: bindingServiceId, groupId: bindingGroupId }) => (
@@ -325,14 +330,15 @@ async function failOver(provider: Provider, options: Readonly<{ queuedBefore: re
   });
   // The recovery owner as the daemon runs it; called again for a replay of the same failure (the
   // durable scheduler retrying the same recovery intent, or a duplicate report of the same failure).
-  const recover = () => handleConnectedServiceRuntimeAuthFailureForSession({
+  const recover = (classification = report, recoveryInvocationSource = 'daemon_report') => handleConnectedServiceRuntimeAuthFailureForSession({
     getChildren: () => [tracked, bystander],
     sessionId,
     switchesThisTurn: 0,
-    classification: report,
+    classification, recoveryInvocationSource, reportingPid: tracked.pid,
     resolveRegisteredRuntimeAuthFailureSource: () => ({
       status: 'bound',
-      binding: { serviceId, groupId, profileId: 'a', generation: null, credentialRevision: CREDENTIAL_REVISION },
+      binding: { serviceId, groupId, profileId: current, generation: null,
+        credentialRevision: options.successor ? 'csr_bbbbbbbbbbbbbbbbbbbbbb' : CREDENTIAL_REVISION },
       perSessionMemberHome: true,
     }),
     runtimeAuthApply: { directLiveHotAuth: 'unsupported' } satisfies ConnectedServiceRuntimeAuthApplyCapability,
@@ -350,7 +356,7 @@ async function failOver(provider: Provider, options: Readonly<{ queuedBefore: re
     emitSessionEvent: () => {},
   } as any);
   const recovery = recover();
-  return { recovery, recover, tracked, effects, persisted, ledger, server, continuationTargets, resumePromptMode };
+  return { recovery, recover, report, reportedFailures, dir, gainRoom: () => memberStatesByProfileId.set('d', scored(40)), tracked, effects, persisted, ledger, server, continuationTargets, resumePromptMode };
 }
 
 describe.each([CODEX, CLAUDE, AGY])('$label: a usage-limit failure on a per-session member continues on the new member', (provider) => {
@@ -360,6 +366,48 @@ describe.each([CODEX, CLAUDE, AGY])('$label: a usage-limit failure on a per-sess
   afterEach(async () => {
     vi.resetAllMocks();
     for (const dir of directories.splice(0)) await rm(dir, { recursive: true, force: true });
+  });
+
+  it('continues a stale quota report on the eligible registered successor', async () => {
+    const run = await failOver(provider, { queuedBefore: [], uniformSample: 0, restart: immediateRestart(), successor: 'd' });
+    expect(await run.recovery).toMatchObject({ status: 'credential_refreshed', activeProfileId: 'd' });
+    expect(run.effects).toEqual([]);
+    expect(run.server.pending).toHaveLength(1);
+  });
+
+  it.each(['a', 'b'] as const)('draws past spent registered member %s after a stale quota report', async successor => {
+    const run = await failOver(provider, { queuedBefore: [], uniformSample: 0, restart: immediateRestart(), successor });
+    expect(await run.recovery).toMatchObject({ status: 'switch_attempted', result: { status: 'switched', activeProfileId: 'd' } });
+    expect(run.reportedFailures).toEqual(['a']);
+    expect(run.server.pending).toHaveLength(1);
+  });
+
+  it('parks a stale quota report visibly and resumes when another member gains room', async () => {
+    const run = await failOver(provider, {
+      queuedBefore: [], uniformSample: 0, restart: immediateRestart(), successor: 'b', allSpent: true,
+    });
+    expect(await run.recovery).toMatchObject({ result: { status: 'no_eligible_member' } });
+    const { scheduler } = createRuntimeAuthRecoverySchedulerForDaemon({
+      activeServerDir: run.dir, nowMs: () => NOW,
+      recover: ({ classification, source }) => run.recover(classification, source),
+    });
+    try {
+      const sessionId = FAILED_SESSION_ID;
+      await scheduler.beginClassifiedFailure({ sessionId, classification: run.report, switchesThisTurn: 0 });
+      await scheduler.wake({ sessionId, reason: 'manual' });
+      const waiting = scheduler.read(sessionId);
+      expect(waiting).toMatchObject({ status: 'waiting', lastError: 'no_eligible_member', classification: { kind: 'usage_limit' } });
+      const notes: unknown[] = [];
+      await scheduler.drainPendingVisibleEvents(async delivery => { notes.push(delivery.transcriptEvent); });
+      expect(notes).toContainEqual(expect.objectContaining({ nextRetryAtMs: waiting!.nextRetryAtMs }));
+      expect(run.server.pending).toEqual([]);
+      run.gainRoom();
+      await scheduler.wakeGroupWaiters({ serviceId: provider.serviceId, groupId: provider.groupId });
+      expect(run.ledger.list().map(entry => entry.proposal.profileId)).toEqual(['d']);
+      expect(run.server.pending).toHaveLength(1);
+    } finally {
+      scheduler.dispose();
+    }
   });
 
   it.each(DRAW_SAMPLES)('fails over past the spent and the held member and queues the continuation on the session (draw sample %s)', async (uniformSample) => {
