@@ -3406,8 +3406,8 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           report: (error, sessionId) => logger.infoFile('[DAEMON RUN] Session intent persistence error', { error, sessionId }),
           warn: (reason, sessionId) => logger.warn('[DAEMON RUN] Reboot recovery', { reason, sessionId }),
         });
-        const registerRunner = (sessionId: string) => {
-          if (!stopSessionInFlightBySessionId.has(sessionId)) rebootRecovery.register(sessionId);
+        const registerRunner = (sessionId: string, newRunner = false) => {
+          if (!stopSessionInFlightBySessionId.has(sessionId)) rebootRecovery.register(sessionId, null, newRunner);
         };
         for (const tracked of pidToTrackedSession.values()) rebootRecovery.adopt(tracked);
         let rebootRetry: ReturnType<typeof setTimeout> | undefined;
@@ -5205,7 +5205,9 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 existingSessionId: normalizedExistingSessionId,
               }).then(() => ({ ok: true as const }), (error: unknown) => ({ ok: false as const, error }));
               try {
-                if (normalizedExistingSessionId && (!respawn || respawn.isCurrent())) registerRunner(normalizedExistingSessionId);
+                if (normalizedExistingSessionId && (!respawn || respawn.isCurrent())) {
+                  registerRunner(normalizedExistingSessionId, !respawn);
+                }
                 await perSessionRunnerRecorded;
                 const acceptedMarker = await acceptedMarkerPersisted;
                 if (!acceptedMarker.ok) throw acceptedMarker.error;
@@ -5284,6 +5286,8 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                   }
                 }
                 if (resolved.type === 'error' && resolved.errorCode === SPAWN_SESSION_ERROR_CODES.SESSION_WEBHOOK_TIMEOUT) {
+                  const tracked = pidToTrackedSession.get(params.webhookCompletion.getCurrentPid());
+                  if (tracked) tracked.launchWebhookTimedOut = true;
                   logger.debug(`[DAEMON RUN] Session webhook timeout for PID ${params.pid} (${params.logLabel})`);
                 }
                 if (resolved.type === 'success' && resolved.sessionId && !normalizedExistingSessionId) {

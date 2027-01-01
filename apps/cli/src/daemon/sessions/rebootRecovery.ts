@@ -11,6 +11,7 @@ const record = z.object({
   sessionId: z.string().min(1),
   turnId: z.string().min(1).nullable(),
   interrupted: z.boolean(),
+  adopted: z.object({ pid: z.number().int().positive(), since: z.number() }).optional(),
 });
 export type RebootRunner = z.infer<typeof record>;
 type Resume = (entry: RebootRunner, current: () => boolean, alreadyRunning: boolean) => Promise<'restored' | 'retired' | 'retry'>;
@@ -97,9 +98,14 @@ export function createRebootRecovery(input: {
     durable('write', () => persist(input.directory, item.sessionId, item), item.sessionId);
     records.set(item.sessionId, item);
   }
-  function register(sessionId: string, turnId: string | null = null) {
-    if (!enabled || !sessionId || isPidPlaceholderSessionId(sessionId) || records.has(sessionId)) return;
-    commit({ sessionId, turnId, interrupted: false });
+  function register(sessionId: string, turnId: string | null = null, newRunner = false) {
+    if (!enabled || !sessionId || isPidPlaceholderSessionId(sessionId)) return;
+    const previous = records.get(sessionId);
+    if (!previous) commit({ sessionId, turnId, interrupted: false });
+    else if (previous.adopted && newRunner) {
+      // An explicit replacement supersedes the adopted runner's exit evidence.
+      commit({ sessionId, turnId: previous.turnId, interrupted: previous.interrupted });
+    }
   }
   function cancel(sessionId: string) {
     if (!records.has(sessionId)) return;
@@ -116,7 +122,15 @@ export function createRebootRecovery(input: {
     adopt(tracked: TrackedSession) {
       const id = tracked.happySessionId?.trim();
       if (!id || !enabled) return;
-      register(id, tracked.activeTurnId);
+      if (isPidPlaceholderSessionId(id)) return;
+      const pid = tracked.sessionRunnerPid ?? tracked.pid;
+      const previous = records.get(id);
+      if (previous?.adopted?.pid !== pid) {
+        commit({
+          ...(previous ?? { sessionId: id, turnId: tracked.activeTurnId ?? null, interrupted: false }),
+          adopted: { pid, since: Date.now() },
+        });
+      }
       const item = records.get(id);
       if (!item) return;
       // Recheck the adopted process at connection time. It can die during startup.
@@ -126,7 +140,7 @@ export function createRebootRecovery(input: {
     recordTurn(sessionId: string, turnId: string | null) {
       const prior = records.get(sessionId);
       if (!prior || (prior.turnId === turnId && !prior.interrupted)) return;
-      commit({ sessionId, turnId, interrupted: false });
+      commit({ ...prior, turnId, interrupted: false });
       pending.delete(sessionId);
     },
     async drain(resume: Resume, ready = () => true) {
@@ -165,7 +179,7 @@ export function createRebootRecovery(input: {
           if (!current()) return;
           if (result === 'retry') return input.warn('retry', id);
           if (result === 'retired') return cancel(id);
-          if (item.interrupted) commit({ sessionId: id, turnId: null, interrupted: false });
+          if (item.interrupted || item.adopted) commit({ sessionId: id, turnId: null, interrupted: false });
           pending.delete(id);
         })));
         // Keep the gate closed until all other sessions have settled, even on disk failure.

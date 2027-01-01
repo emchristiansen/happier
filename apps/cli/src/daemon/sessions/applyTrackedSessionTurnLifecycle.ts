@@ -59,6 +59,9 @@ async function applyTransition(input: TurnInput, matches: TrackedSession[]): Pro
   }
 
   const tracked = matches[0]!;
+  // A terminal report publishes the tracked identity before its first marker.
+  // Hold this transition (and subsequent turns in the same queue) until the write settles.
+  if (tracked.reportMarkerCustody) await tracked.reportMarkerCustody.pending;
   const currentActiveTurnId = tracked.activeTurnId ?? null;
   const turnId = typeof input.turnId === 'string' ? input.turnId.trim() : '';
   if (!turnId) {

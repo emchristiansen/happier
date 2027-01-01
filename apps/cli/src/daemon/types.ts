@@ -34,6 +34,8 @@ export interface TrackedSession {
   spawnOptionsCustody?: 'accepted_live_launch';
   /** Set only by successful webhook finalization. Follows a promoted runner, never a reused PID. */
   registeredLaunchSessionId?: string;
+  /** The caller timed out but the live launch can still report, including via a wrapper. */
+  launchWebhookTimedOut?: boolean;
   /** Vendor resume id (e.g. Claude/Codex session id) supplied/derived at spawn time. */
   vendorResumeId?: string;
   /** Exact session-owned foreground turn currently open in this runner. */

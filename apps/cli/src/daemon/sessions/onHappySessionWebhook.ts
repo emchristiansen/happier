@@ -154,6 +154,14 @@ function findPendingWindowsTerminalTrackedSession(params: Readonly<{
   return matches.length === 1 ? matches[0] : null;
 }
 
+function hasPendingLaunch(sessions: Map<number, TrackedSession>, awaiters: Map<number, unknown>): boolean {
+  if (awaiters.size) return true;
+  for (const session of sessions.values()) {
+    if (session.launchWebhookTimedOut) return true;
+  }
+  return false;
+}
+
 /** Correlate session identity without publishing webhook readiness or promoting custody. */
 export async function correlateTrackedSessionReport(params: Readonly<{
   pidToTrackedSession: Map<number, TrackedSession>;
@@ -168,14 +176,14 @@ export async function correlateTrackedSessionReport(params: Readonly<{
   const reported = findReported();
   if (reported) return reported;
   // Only pending daemon launches perform bounded parent or hosted-tab matching.
-  if (pidToAwaiter.size === 0) return null;
+  if (!hasPendingLaunch(pidToTrackedSession, pidToAwaiter)) return null;
   const ppid = await (params.getParentPidFn ?? getParentPid)(pid);
   // Custody may change while `ps` runs; a session now tracked for this PID wins over the parent match.
   const reportedAfterLookup = findReported();
   if (reportedAfterLookup) return reportedAfterLookup;
-  if (pidToAwaiter.size === 0) return null;
+  if (!hasPendingLaunch(pidToTrackedSession, pidToAwaiter)) return null;
   const parent = typeof ppid === 'number' ? pidToTrackedSession.get(ppid) : undefined;
-  if (parent?.startedBy === 'daemon' && (pidToAwaiter.has(parent.pid) || parent.childProcess?.pid === parent.pid)) {
+  if (parent?.startedBy === 'daemon' && (pidToAwaiter.has(parent.pid) || parent.launchWebhookTimedOut || parent.childProcess?.pid === parent.pid)) {
     return parent;
   }
   return findPendingWindowsTerminalTrackedSession({ pidToTrackedSession, pidToAwaiter, webhookPid: pid, metadata });
@@ -188,7 +196,7 @@ export function createOnHappySessionWebhook(params: Readonly<{
   writeSessionMarkerFn?: typeof writeSessionMarker;
   getParentPidFn?: (pid: number) => Promise<number | null> | number | null;
   readCredentialsFn?: typeof readCredentials;
-  registerRunner?: (sessionId: string) => void;
+  registerRunner?: (sessionId: string, newRunner?: boolean) => void;
   onTrackedSessionReady?: (tracked: TrackedSession) => Promise<void> | void;
   onTrackedSessionReported?: (tracked: TrackedSession) => Promise<void> | void;
 }>): (sessionId: string, sessionMetadata: Metadata, report?: SessionStartedRunnerReport) => Promise<void> {
@@ -207,7 +215,7 @@ export function createOnHappySessionWebhook(params: Readonly<{
   // is already tracked (or with no launch pending) is correlated in the same tick, as before the lookup became async.
   const correlateTrackedReport = (pid: number, metadata: Metadata): TrackedSession | null | Promise<TrackedSession | null> => {
     const reported = pidToTrackedSession.get(pid) ?? findTrackedSessionByRunnerPid(pidToTrackedSession, pid);
-    if (reported || pidToAwaiter.size === 0) return reported ?? null;
+    if (reported || !hasPendingLaunch(pidToTrackedSession, pidToAwaiter)) return reported ?? null;
     return correlateTrackedSessionReport({ pidToTrackedSession, pidToAwaiter, pid, metadata, getParentPidFn });
   };
 
@@ -264,7 +272,7 @@ export function createOnHappySessionWebhook(params: Readonly<{
       }
     }
     if (!isPlaceholderSessionId && trackedForPid?.stopRequestedAtMs === undefined && !trackedForPid?.reportMarkerCustody?.retiring) {
-      params.registerRunner?.(sessionId);
+      params.registerRunner?.(sessionId, !trackedForPid);
     }
     if (trackedForPid) {
       adoptReportedSessionRunnerIdentity(trackedForPid, pid);
@@ -310,6 +318,14 @@ export function createOnHappySessionWebhook(params: Readonly<{
         }
         if (trackedForPid.startedBy === 'daemon' && onTrackedSessionReady) {
           await onTrackedSessionReady(trackedForPid);
+        }
+        // Timeout settles the caller's nonce, not the live child's ability to register.
+        // An on-time report still goes through host-specific launch finalization.
+        if (trackedForPid.launchWebhookTimedOut && trackedForPid.spawnOptionsCustody === 'accepted_live_launch'
+          && trackedForPid.happySessionId === sessionId && !trackedForPid.reportMarkerCustody?.retiring
+          && trackedForPid.stopRequestedAtMs === undefined) {
+          trackedForPid.registeredLaunchSessionId = sessionId;
+          delete trackedForPid.launchWebhookTimedOut;
         }
       }
     }

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { awaitSpawnedSessionId, type SpawnSessionNonceResolver } from '@/session/services/awaitSpawnedSessionId';
+import { hasDeliberateRunnerExit } from '@/session/diagnostics/sessionExitReport';
 import type { Credentials } from '@/persistence';
 import { tryDecryptSessionMetadata } from '@/session/transport/encryption/sessionEncryptionContext';
 import { fetchSessionByIdCompat } from '@/session/transport/http/sessionsHttp';
@@ -24,7 +25,14 @@ export async function resumeRebootRunner(input: {
   const { sessionId, turnId } = input.entry;
   const { credentials, current } = input;
   const rawSession = await fetchSessionByIdCompat({ token: credentials.token, sessionId });
-  if (!rawSession || rawSession.archivedAt != null) return 'retired';
+  if (!rawSession) return 'retired';
+  if (rawSession.id !== sessionId) return 'retry';
+  if (rawSession.archivedAt != null) return 'retired';
+  // Publisher timeout and crashes also leave active=false and can cancel a turn.
+  // Only corroborated user termination can retire an unarchived adopted runner.
+  const adopted = input.entry.adopted;
+  if (!input.alreadyRunning && rawSession.active === false && adopted
+    && hasDeliberateRunnerExit(sessionId, adopted.pid, adopted.since)) return 'retired';
   if (rawSession.share != null) return 'retry';
   const metadata = tryDecryptSessionMetadata({ credentials, rawSession });
   if (!metadata) return 'retry';
@@ -32,7 +40,7 @@ export async function resumeRebootRunner(input: {
     sessionId, rawSession, metadata, initialTranscriptAfterSeq: rawSession.seq,
   });
   if (!options) return 'retry';
-  if (rawSession.id !== sessionId || options.machineId !== input.machineId) return 'retry';
+  if (options.machineId !== input.machineId) return 'retry';
   if (!current()) return 'retry';
 
   if (!input.alreadyRunning) {
