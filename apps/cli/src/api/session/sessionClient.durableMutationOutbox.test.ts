@@ -1974,7 +1974,15 @@ describe('ApiSessionClient durable mutation outbox', () => {
     }
   });
 
-  it.each([false, true])('publishes accepted Claude input between its earlier and later observations (retry: %s)', async (retry) => {
+  it.each(['none', 'settlement', 'exhausted warning'])('publishes accepted Claude input between its earlier and later observations (retry: %s)', async (scenario) => {
+    const retry = scenario === 'settlement';
+    let refusing = scenario === 'exhausted warning';
+    const warningAttempts: string[] = [];
+    if (refusing) {
+      vi.stubEnv('HAPPIER_SESSION_MUTATION_OUTBOX_MAX_ATTEMPTS', '2');
+      vi.stubEnv('HAPPIER_SESSION_MUTATION_OUTBOX_MAX_RETRY_MS', '250');
+      vi.stubEnv('HAPPIER_SESSION_MUTATION_OUTBOX_JITTER_MS', '0');
+    }
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({
       features: { sharing: { pendingQueueV2: { enabled: true }, pendingDeliveryState: { enabled: true } } },
       capabilities: { session: { runtimeActivity: { protocolVersion: 2 }, pendingInput: { protocolVersion: 1 } } },
@@ -2020,9 +2028,17 @@ describe('ApiSessionClient durable mutation outbox', () => {
         if (localId === marks.before) {
           earlierWriteOffered = true;
           await admitRowAtRelay.promise;
+          if (refusing) return { ok: false, error: 'forbidden' };
         }
         committed.push(localId);
         return { ok: true, status: 'observed', id: localId, localId, seq: committed.length, didWrite: true, ingestedAt: 1 };
+      }
+      if (event === 'message') {
+        const { localId } = payload as { localId: string };
+        if (localId.startsWith('session-mutation-issue:blocking:')) {
+          warningAttempts.push(localId);
+          return { ok: false, error: 'transaction-unavailable' };
+        }
       }
       if (event === ACCEPTED_PENDING_SETTLEMENT_EVENT_V1) {
         const { localId } = payload as { localId: string };
@@ -2071,7 +2087,20 @@ describe('ApiSessionClient durable mutation outbox', () => {
       expect((await readPersistedOutboxMutations(fixture.id)).map(row => (
         row as { payload: { localId: string } }
       ).payload.localId)).toEqual([marks.before, marks.after]);
+      if (refusing) vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
       admitRowAtRelay.resolve();
+      if (refusing) {
+        // The warning gets one attempt plus three retries. Its budget must never
+        // strand or discard the authoritative observation or the settlement behind it.
+        await vi.waitFor(() => expect(warningAttempts).toHaveLength(1));
+        await vi.advanceTimersByTimeAsync(6_000);
+        expect(warningAttempts).toEqual(Array(4).fill(`session-mutation-issue:blocking:transcript:${fixture.id}:${marks.before}`));
+        expect(committed).toEqual([]);
+        expect(settlementAttempts).toBe(0);
+        refusing = false;
+        await vi.waitFor(() => expect(committed).toEqual([marks.before, marks.localId, marks.after]));
+        expect(client.hasCanonicalPendingProviderInputDelivery(marks.localId)).toBe(false);
+      }
       if (retry) {
         await expect.poll(() => settlementAttempts).toBe(2);
         expect(committed).toEqual([marks.before]);
@@ -2087,6 +2116,7 @@ describe('ApiSessionClient durable mutation outbox', () => {
         await expect.poll(() => committed).toEqual([marks.before, marks.localId, marks.after, 'second-send-now']);
       }
     } finally {
+      if (scenario === 'exhausted warning') vi.useRealTimers();
       admitRowAtRelay.resolve();
       releaseSettlementRetry.resolve();
       await pendingDrain;
