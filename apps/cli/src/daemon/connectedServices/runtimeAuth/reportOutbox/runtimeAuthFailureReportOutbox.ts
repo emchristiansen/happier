@@ -79,6 +79,7 @@ function buildReportKey(input: Readonly<{
   const classificationIdentity = readStableRuntimeAuthFailureClassificationIdentity(input.classification);
   if (!classificationIdentity) throw new Error('invalid_runtime_auth_failure_report_identity');
   const fingerprint = {
+    reportingPid: process.pid,
     sessionId: input.sessionId,
     ...classificationIdentity,
     action: input.classification.action ?? null,
@@ -117,6 +118,7 @@ function sanitizeReport(report: RuntimeAuthFailureReportOutboxReport): RuntimeAu
     reportKey,
     reportId,
     sessionId,
+    reportingPid: process.pid,
     switchesThisTurn: readNonNegativeInt(report.switchesThisTurn, 0),
     ...(resumePromptMode ? { resumePromptMode } : {}),
     classification,
@@ -156,6 +158,7 @@ function normalizePersistedItem(value: unknown): RuntimeAuthFailureReportOutboxI
     reportKey,
     reportId,
     sessionId,
+    reportingPid: readNonNegativeInt(value.reportingPid, 0),
     switchesThisTurn: readNonNegativeInt(value.switchesThisTurn, 0),
     ...(resumePromptMode ? { resumePromptMode } : {}),
     classification,

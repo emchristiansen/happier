@@ -273,7 +273,7 @@ describe('runtimeAuthFailureReportOutbox', () => {
     }
   });
 
-  it('allocates one report id across child processes released at the same barrier', async () => {
+  it('keeps separate report ids for different reporting processes released at the same barrier', async () => {
     const outboxDir = await createTempDir('happier-runtime-auth-report-outbox-processes-');
     const barrierDir = await createTempDir('happier-runtime-auth-report-outbox-barrier-');
     try {
@@ -287,8 +287,10 @@ describe('runtimeAuthFailureReportOutbox', () => {
       await writeFile(join(barrierDir, 'go'), '', 'utf8');
       const reportIds = new Set(await Promise.all(children));
 
-      expect(reportIds.size).toBe(1);
-      await expect(readRuntimeAuthFailureReportOutboxItems({ outboxDir })).resolves.toHaveLength(1);
+      expect(reportIds.size).toBe(childCount);
+      const items = await readRuntimeAuthFailureReportOutboxItems({ outboxDir });
+      expect(items).toHaveLength(childCount);
+      expect(new Set(items.map(item => item.reportingPid)).size).toBe(childCount);
     } finally {
       await removeTempDir(outboxDir);
       await removeTempDir(barrierDir);

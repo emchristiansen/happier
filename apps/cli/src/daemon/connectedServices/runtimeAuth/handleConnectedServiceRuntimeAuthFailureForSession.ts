@@ -301,7 +301,7 @@ const unavailableSwitchCoordinator: SwitchCoordinatorLike = {
 const defaultSwitchCore = createConnectedServiceSessionAuthSwitchCore();
 
 export async function authorizeConnectedServiceRuntimeAuthFailureSource(input: Readonly<{
-  reportingPid?: number;
+  reportingPid?: number | null;
   getChildren: () => ReadonlyArray<TrackedSession>;
   resolveDurableSessionForRuntimeAuthRecovery?: RuntimeAuthRecoveryDurableSessionResolver | null;
   admittedClaudeLaunchRevision?: string | null;
@@ -320,6 +320,16 @@ export async function authorizeConnectedServiceRuntimeAuthFailureSource(input: R
     classification: input.classification,
     resolveDurableSessionForRuntimeAuthRecovery: input.resolveDurableSessionForRuntimeAuthRecovery ?? null,
   });
+  // Check the runner before any tuple, provider or legacy authorization can succeed.
+  // Internal scheduler retries have no reporting process. A missing wire PID is null.
+  if (input.classification && input.reportingPid !== undefined
+    && (!tracked || !input.reportingPid || input.reportingPid !== readTrackedSessionRunner(tracked).pid)) {
+    return {
+      status: 'recovery_superseded', reason: 'source_tuple_mismatch',
+      serviceId: input.classification.serviceId, groupId: input.classification.groupId,
+      profileId: input.classification.profileId,
+    };
+  }
   const directLiveHotAuth = input.runtimeAuthApply?.directLiveHotAuth;
   const brokerOwnedSourceResolverApplicable = typeof directLiveHotAuth === 'object'
     && directLiveHotAuth.authMode.kind === 'provider_owned'
@@ -569,7 +579,6 @@ export async function authorizeConnectedServiceRuntimeAuthFailureSource(input: R
       ? findConnectedServiceChildSelection(tracked.spawnOptions?.environmentVariables ?? {}, 'claude-subscription')
       : null;
     const matchesClaudeLaunch = sameClaudeMemberHome
-      && (input.reportingPid === undefined || input.reportingPid === readTrackedSessionRunner(tracked).pid)
       && ((launch?.kind === 'profile' && launch.profileId === reportedProfileId
         && launch.credentialRevision === reportedCredentialRevision)
         || input.matchesPendingClaudeRefresh?.(tracked, reportedProfileId, reportedCredentialRevision));
@@ -632,12 +641,8 @@ export async function authorizeConnectedServiceRuntimeAuthFailureSource(input: R
       && (quotaHandoff || (memberHomeFormReport && input.recoveryInvocationSource === 'scheduler_retry'
         && registeredProfileId !== reportedProfileId));
     if (handOffMemberHome) {
-      // The member-home analogue of a newer group generation's adopted target (incident 2026-12-06,
-      // brain-designer): the persisted retry for a member's failure finds the session already moved
-      // to a successor member of the same group. The retry is the only owner of the stopped turn; it
-      // is not closed. The turn continues on the exact current member home and its provider outcome
-      // is awaited, as for a current credential; a failure of the successor is that member's own
-      // fresh report. A fresh handoff requires the same runner PID above.
+      // Only the scheduler owns the stopped turn. A quota handoff still needs
+      // per-session account and draw eligibility before it may continue.
       return {
         status: 'current_credential_revision',
         tracked,
@@ -1683,6 +1688,19 @@ export async function handleConnectedServiceRuntimeAuthFailureForSession(input: 
         : supersededResult;
     }
   }
+  let memberHomeQuotaHandoff: SwitchAfterClassifiedFailureInput['memberHomeQuotaHandoff'];
+  if (sourceAuthorization.status === 'current_credential_revision'
+    && sourceAuthorization.sourceBinding.groupId && sourceAuthorization.sourceBinding.generation === null
+    && input.classification?.kind === 'usage_limit' && input.classification.profileId) {
+    // Keep the failed request's identity through the ordinary pool switch. Neither
+    // a new token nor a registration change proves the account has quota.
+    failedCurrentProfileId = input.classification.profileId;
+    memberHomeQuotaHandoff = {
+      registeredProfileId: sourceAuthorization.sourceBinding.profileId,
+      failedProviderAccountId: input.classification.sourceProviderAccountId ?? null,
+    };
+    sourceAuthorization = { ...sourceAuthorization, status: 'authorized' };
+  }
   if (sourceAuthorization.status === 'current_credential_revision') {
     const sourceBinding = sourceAuthorization.sourceBinding;
     const selection: RuntimeRecoverySelection = sourceBinding.groupId
@@ -2067,7 +2085,11 @@ export async function handleConnectedServiceRuntimeAuthFailureForSession(input: 
         selection: groupSelection,
         classification,
         switchesThisTurn: input.switchesThisTurn,
-        switchCoordinator,
+        switchCoordinator: memberHomeQuotaHandoff ? {
+          switchAfterClassifiedFailure: request => switchCoordinator.switchAfterClassifiedFailure({
+            ...request, memberHomeQuotaHandoff,
+          }),
+        } : switchCoordinator,
         switchAttemptTracker: input.switchAttemptTracker ?? null,
         temporaryThrottleRecovery: input.temporaryThrottleRecovery ?? null,
         recoveryInvocationSource: input.recoveryInvocationSource,

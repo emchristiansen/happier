@@ -144,6 +144,11 @@ function requiredGroupModels(state: ConnectedServiceAuthGroupSwitchState, reques
 /** A shared-generation application refused because the pool assigns each session its own member. */
 export const PER_SESSION_POOL_HAS_NO_SHARED_GENERATION = 'per_session_pool_has_no_shared_generation';
 
+export type MemberHomeQuotaHandoff = Readonly<{
+  registeredProfileId: string;
+  failedProviderAccountId: string | null;
+}>;
+
 export class ConnectedServiceAuthGroupSwitchCoordinator {
   private readonly switchTimestampsBySessionKey = new Map<string, number[]>();
 
@@ -1133,6 +1138,7 @@ export class ConnectedServiceAuthGroupSwitchCoordinator {
   }
 
   async switchAfterClassifiedFailure(input: Readonly<{
+    memberHomeQuotaHandoff?: MemberHomeQuotaHandoff;
     sessionId?: string;
     serviceId: string;
     groupId: string;

@@ -455,7 +455,7 @@ export function createRuntimeAuthFailureReportIntake({
 
 
   return async (body) => await claimRuntimeAuthReport({
-    reportId: body.reportId,
+    reportId: body.reportId ? JSON.stringify([body.sessionId, body.reportingPid, body.reportId]) : undefined,
     retainSettled: (result) => result.ok === true,
     execute: async () => {
     if (!handleConnectedServiceRuntimeAuthFailure) {
@@ -552,15 +552,10 @@ export function createRuntimeAuthFailureReportIntake({
         credentialRevision: ConnectedServiceCredentialRevisionV1Schema.safeParse(classification.credentialRevision).data ?? null,
         ...('reason' in sourceAuthorization ? { reason: sourceAuthorization.reason } : {}),
       });
-      const result = await handleConnectedServiceRuntimeAuthFailure({
-        sessionId,
-        switchesThisTurn,
-        classification,
-        ...(body.reportId ? { interruptedOriginId: buildRuntimeAuthRecoveryAttemptId(body.reportId) } : {}),
-        resumePromptMode,
-        sourceAuthorization,
-      });
-      return ok(result);
+      // A rejected report must never reach a handler that could reauthorize
+      // the tuple without the reporting PID. An adoption needs durable custody.
+      if (adoptedSuccessor) return { ok: false, errorCode: 'connected_service_runtime_auth_recovery_intake_failed' };
+      return ok(sourceAuthorization);
     }
     classification = applyAuthorizedRuntimeAuthFailureSourceBinding(classification, sourceAuthorization);
     if (isRuntimeAuthRecoveryOwnedFailure) {

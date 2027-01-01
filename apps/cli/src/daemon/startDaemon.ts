@@ -2150,6 +2150,12 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         ? resolved.credentialRevision
         : null;
     };
+    const resolveMemberIdentity = async (serviceId: ConnectedServiceId, profileId: string) => {
+      const resolved = await resolveConnectedServiceCredentialsWithRevisions({
+        credentials, api, bindings: [{ serviceId, profileId }],
+      }).then(byServiceId => byServiceId.get(serviceId) ?? null);
+      return resolved ? readCredentialAccountIdentity(resolved.record) : null;
+    };
     const resolveProviderQualifiedRuntimeAuthFailureSource = async (input: Readonly<{
       classification: ConnectedServiceRuntimeFailureClassification;
     }>) => {
@@ -2167,14 +2173,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           });
           return group?.members ?? null;
         },
-        resolveProviderAccountIdentity: async (profileId) => {
-          const resolved = await resolveConnectedServiceCredentialsWithRevisions({
-            credentials,
-            api,
-            bindings: [{ serviceId: serviceId.data, profileId }],
-          }).then((byServiceId) => byServiceId.get(serviceId.data) ?? null);
-          return resolved ? readCredentialAccountIdentity(resolved.record) : null;
-        },
+        resolveProviderAccountIdentity: profileId => resolveMemberIdentity(serviceId.data, profileId),
       });
     };
     const preferredHost = await getPreferredHostName();
@@ -7645,7 +7644,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               })
             : null;
           return await authorizeConnectedServiceRuntimeAuthFailureSource({
-            reportingPid: input.reportingPid,
+            reportingPid: input.recoveryInvocationSource === 'scheduler_retry' ? undefined : input.reportingPid ?? null,
             recoveryInvocationSource: input.recoveryInvocationSource,
             getChildren: getCurrentChildren,
             sessionId,
@@ -7957,6 +7956,8 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             { min: 1_000, max: 60 * 60_000 },
           );
           const perSessionFailoverCoordinator = new PerSessionFailoverCoordinator({
+            resolveProviderAccountId: async (serviceId, profileId) =>
+              (await resolveMemberIdentity(serviceId, profileId))?.providerAccountId ?? null,
             loadGroup: async (groupInput) => await api.getConnectedServiceAuthGroup(groupInput),
             // Stale members are probed before every per-session draw, as the shared switch does, so a
             // provider reset, plan change or re-sign-in is seen on the next draw (2026-12-05).

@@ -130,6 +130,7 @@ function resolveClaudeRuntimeIssueSelection(session: RuntimeIssueSession): Conne
 const requestContextBySession = new WeakMap<RuntimeIssueSession, {
     observedWindows: readonly NormalizedProviderUsageLimitDetailsV1[];
     readonly selection: ConnectedServiceChildSelection | undefined;
+    readonly memberHomeGroupId: string | null;
     readonly identity: Promise<Readonly<{ sourceProviderAccountId: string | null; sourceProviderOrganizationId: string | null }>>;
 }>();
 
@@ -168,7 +169,10 @@ export async function captureClaudeRuntimeAuthRequestIdentity(session: RuntimeIs
             return unproven;
         })
         : Promise.resolve(unproven);
-    requestContextBySession.set(session, { selection, identity, observedWindows: [] });
+    const memberHomeGroupId = selection?.serviceId === 'claude-subscription'
+        ? resolvePerSessionMemberHomeGroupId({ session: session.client, launchSelection: selection })
+        : null;
+    requestContextBySession.set(session, { selection, memberHomeGroupId, identity, observedWindows: [] });
     await identity;
 }
 
@@ -834,17 +838,19 @@ export async function surfaceClaudeRateLimitRuntimeIssue(
         initialClassification.serviceId === 'anthropic' ? 'anthropic' : 'claude-subscription';
     const profileId = initialClassification.profileId ?? (selection ? null : buildNativeClaudeQuotaProfileId());
     const selectedGroup = selection?.kind === 'group' ? selection : null;
-    const issueSource = selection?.serviceId === 'claude-subscription'
-        ? withPerSessionMemberHomeReport({ session: session.client, launchSelection: selection, classification: initialClassification })
-        : initialClassification;
-    const effectiveGroupId = initialClassification.groupId ?? selectedGroup?.groupId ?? null;
+    const issueSource = requestIdentity?.memberHomeGroupId
+        ? { ...initialClassification, groupId: requestIdentity.memberHomeGroupId, perSessionMemberHome: true as const }
+        : selection?.serviceId === 'claude-subscription'
+            ? withPerSessionMemberHomeReport({ session: session.client, launchSelection: selection, classification: initialClassification })
+            : initialClassification;
+    const effectiveGroupId = issueSource.groupId ?? selectedGroup?.groupId ?? null;
     const effectiveGroupGeneration = selectedGroup && effectiveGroupId === selectedGroup.groupId
         ? selectedGroup.generation
         : null;
     const connectedService: RuntimeIssueConnectedService = {
         serviceId: connectedServiceId,
         profileId,
-        groupId: issueSource.groupId ?? effectiveGroupId,
+        groupId: effectiveGroupId,
     };
     // Incident Jun-11 H-B (trigger half) / FIX-3: rows imported from `subagents/agent-*.jsonl`
     // (isSidechain) describe a SUBAGENT request, not the parent turn. They must not fail the
@@ -879,10 +885,11 @@ export async function surfaceClaudeRateLimitRuntimeIssue(
         selection,
     });
     const classification = classifiedFailure
-        ? withPerSessionMemberHomeGroup(session, { ...classifiedFailure,
+        ? { ...classifiedFailure, groupId: effectiveGroupId,
+            ...(issueSource.perSessionMemberHome ? { perSessionMemberHome: true as const } : {}),
             ...(requestIdentity ? await requestIdentity.identity : {}),
             ...await providerOrganization,
-            ...(runtimeIssueFingerprint ? { runtimeIssueFingerprint } : {}) })
+            ...(runtimeIssueFingerprint ? { runtimeIssueFingerprint } : {}) }
         : null;
     if (!classification) return;
     // RD-QUO-2: in-band rate-limit evidence is the freshest usage signal for the real quota

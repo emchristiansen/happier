@@ -639,6 +639,7 @@ export async function requestDaemonSessionConnectedServiceAuthSwitch(
  */
 export async function notifyDaemonConnectedServiceRuntimeAuthFailure(
   body: Readonly<{
+    reportingPid?: number;
     reportId?: string;
     sessionId: string;
     switchesThisTurn?: number;
@@ -648,7 +649,7 @@ export async function notifyDaemonConnectedServiceRuntimeAuthFailure(
   options: DaemonControlRequestOptions & { nativeProviderSource?: NativeProviderTurnSource } = {},
 ): Promise<{ error?: string } | any> {
   return await daemonPost('/connected-service-runtime-auth/failure', {
-    reportingPid: process.pid,
+    reportingPid: body.reportingPid ?? process.pid,
     ...(body.reportId ? { reportId: body.reportId } : {}),
     sessionId: body.sessionId,
     switchesThisTurn: body.switchesThisTurn ?? 0,

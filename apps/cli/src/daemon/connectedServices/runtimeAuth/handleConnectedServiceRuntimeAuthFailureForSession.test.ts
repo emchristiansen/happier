@@ -982,6 +982,18 @@ describe('handleConnectedServiceRuntimeAuthFailureForSession', () => {
       });
     });
 
+    it.each([exactBinding, { ...exactBinding, generation: 8, profileId: 'successor' }])(
+      'refuses another PID even at registered generation $generation', async (binding) => {
+        const result = await authorizeConnectedServiceRuntimeAuthFailureSource({
+          getChildren: () => [tracked], sessionId: tracked.happySessionId, reportingPid: tracked.pid + 1,
+          classification: exactReport, runtimeAuthApply: registryOnlyRuntimeAuthCapability,
+          resolveRegisteredRuntimeAuthFailureSource: () => ({ status: 'bound', binding }),
+        });
+        expect(result.status).toBe('recovery_superseded');
+        expect(result).not.toHaveProperty('adoptedTarget');
+      },
+    );
+
     // FAILOVER-SRC-01: a per_session_softmax runner is launched on its member's own home inside the
     // group; no shared group generation applies to it.
     it('keeps same-generation stale quota reports on the pool recovery path for the reporting runner', async () => {

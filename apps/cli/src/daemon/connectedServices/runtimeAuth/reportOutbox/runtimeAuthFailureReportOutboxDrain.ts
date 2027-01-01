@@ -11,6 +11,7 @@ import type {
 
 type RuntimeAuthFailureReportOutboxDaemonNotify = (body: Readonly<{
   reportId: string;
+  reportingPid: number;
   sessionId: string;
   switchesThisTurn: number;
   resumePromptMode?: RuntimeAuthFailureReportOutboxItem['resumePromptMode'];
@@ -31,7 +32,10 @@ export async function drainRuntimeAuthFailureReportOutboxToDaemon(input: Readonl
     ...(input.nowMs === undefined ? {} : { nowMs: input.nowMs }),
     ...(input.maxItemAgeMs === undefined ? {} : { maxItemAgeMs: input.maxItemAgeMs }),
     deliver: async (item) => {
+      // A different runner or the daemon may be draining this shared outbox.
+      if (!item.reportingPid) return { status: 'drop' };
       const response = await notify({
+        reportingPid: item.reportingPid,
         reportId: item.reportId,
         sessionId: item.sessionId,
         switchesThisTurn: item.switchesThisTurn,

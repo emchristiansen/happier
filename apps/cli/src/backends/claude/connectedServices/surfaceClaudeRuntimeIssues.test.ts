@@ -2336,6 +2336,25 @@ describe('R3-4: Claude in-band evidence becomes source-backed → predictive sof
     }));
   });
 
+  it('keeps the issued member home on the failed turn and report when metadata changes', async () => {
+    process.env[HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY] = JSON.stringify([{
+      kind: 'profile', serviceId: 'claude-subscription', profileId: 'alpha', credentialRevision: 'csr_7123456789ABCDEFGHJKMNPQRS',
+    }]);
+    const binding = { source: 'connected', selection: 'group', groupId: 'pool',
+      member: { assignment: 'per_session', profileId: 'alpha', decisionId: 'd1', reason: 'initial_sampled', appliedAtMs: 1 } };
+    const failTurn = createClaudeFailTurnSpy();
+    const session = { client: { sessionId: 'issued-member', sessionTurnLifecycle: { failTurn },
+      getMetadataSnapshot: () => ({ connectedServices: { v: 1, bindingsByServiceId: { 'claude-subscription': binding } } }) } };
+    await captureClaudeRuntimeAuthRequestIdentity(session);
+    binding.groupId = 'later-pool';
+    await surfaceClaudeRateLimitRuntimeIssue(session, {
+      ...passiveUtilizationDetails(), limitCategory: 'usage_limit', utilization: 100,
+    }, '[test]');
+    const issued = { serviceId: 'claude-subscription', profileId: 'alpha', groupId: 'pool' };
+    expect(failTurn.mock.calls.at(-1)?.[0]?.issue?.usageLimit?.connectedService).toEqual(issued);
+    expect(mockNotifyDaemonConnectedServiceRuntimeAuthFailure.mock.calls.at(-1)?.[0]?.classification).toMatchObject(issued);
+  });
+
   it.each([
     ['an applied member', { member: { assignment: 'per_session', profileId: 'alpha', decisionId: 'd1', reason: 'initial_sampled', appliedAtMs: 1 } }, 'pool'],
     // Incident 2026-12-06 (brain-designer): a binding that still names the previous member does not

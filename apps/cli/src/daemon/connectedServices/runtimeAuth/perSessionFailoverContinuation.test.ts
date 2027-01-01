@@ -30,7 +30,9 @@ import {
   ConnectedServiceSessionAuthSwitchLockRegistry,
   createConnectedServiceSessionAuthSwitchCore,
 } from './connectedServiceSessionAuthSwitchCore';
-import { handleConnectedServiceRuntimeAuthFailureForSession } from './handleConnectedServiceRuntimeAuthFailureForSession';
+import { createRuntimeAuthFailureReportIntake } from '@/daemon/controlServer';
+import { RuntimeAuthRecoveryScheduler } from './RuntimeAuthRecoveryScheduler';
+import { authorizeConnectedServiceRuntimeAuthFailureSource, handleConnectedServiceRuntimeAuthFailureForSession } from './handleConnectedServiceRuntimeAuthFailureForSession';
 import { withPerSessionMemberHomeReport } from './markPerSessionMemberHomeFailureReport';
 import type { ConnectedServiceRuntimeFailureClassification } from './types';
 
@@ -180,7 +182,7 @@ function serveSession(sessionId: string, connectedServices: unknown, queuedBefor
 
 const directories: string[] = [];
 
-async function failOver(provider: Provider, options: Readonly<{ queuedBefore: readonly PendingEntry[]; uniformSample: number; restart: RestartControl }>) {
+async function failOver(provider: Provider, options: Readonly<{ queuedBefore: readonly PendingEntry[]; uniformSample: number; restart: RestartControl; registered?: string }>) {
   const { serviceId, groupId } = provider;
   const sessionId = FAILED_SESSION_ID;
   const dir = await mkdtemp(join(tmpdir(), 'per-session-failover-continuation-'));
@@ -190,7 +192,7 @@ async function failOver(provider: Provider, options: Readonly<{ queuedBefore: re
   });
   // a: the failing member. b: spent until its provider reset. c: held by an operator. d: the only
   // member a failover may draw. c carries the best score, so only the hold keeps it out.
-  const profiles = ['a', 'b', 'c', 'd'];
+  const profiles = options.registered ? ['a', 'alias', 'b', 'c', 'd'] : ['a', 'b', 'c', 'd'];
   const group: any = {
     v: 1, serviceId, groupId, displayName: null, activeProfileId: 'a', generation: 1, runtimeStateRevision: 0, state: { v: 1 },
     policy,
@@ -206,9 +208,9 @@ async function failOver(provider: Provider, options: Readonly<{ queuedBefore: re
     existing: null, policy, reason: 'usage_limit', limitCategory: 'usage_limit',
     retryAtMs: SPENT_UNTIL_MS, providerResetsAtMs: SPENT_UNTIL_MS, planType: 'pro', observedAtMs: NOW - 5_000,
   });
-  const memberStatesByProfileId = new Map<string, unknown>([['a', scored(60)], ['b', spent], ['c', scored(95)], ['d', scored(40)]]);
+  const memberStatesByProfileId = new Map<string, unknown>([['a', scored(60)], ['alias', scored(100)], ['b', spent], ['c', scored(95)], ['d', scored(40)]]);
 
-  const member = { assignment: 'per_session', profileId: 'a', decisionId: 'spawn-a', reason: 'initial_sampled', appliedAtMs: 1 } as const;
+  const member = { assignment: 'per_session', profileId: options.registered ?? 'a', decisionId: 'spawn-a', reason: 'initial_sampled', appliedAtMs: 1 } as const;
   const connectedServices = { v: 1, bindingsByServiceId: { [serviceId]: { source: 'connected', selection: 'group', groupId, member } } };
   const launchSelection: ConnectedServiceChildSelection = {
     kind: 'profile', serviceId, profileId: 'a', credentialRevision: CREDENTIAL_REVISION,
@@ -248,6 +250,7 @@ async function failOver(provider: Provider, options: Readonly<{ queuedBefore: re
   };
   const coordinator = new PerSessionFailoverCoordinator({
     loadGroup: async () => group,
+    resolveProviderAccountId: async (_serviceId, profileId) => profileId === 'alias' ? 'acct-a' : `acct-${profileId}`,
     buildState: async () => ({
       serviceId, groupId, activeProfileId: 'a', generation: 1, runtimeStateRevision: 0,
       lastSwitchAt: null, lastSwitchReason: null,
@@ -325,16 +328,19 @@ async function failOver(provider: Provider, options: Readonly<{ queuedBefore: re
   });
   // The recovery owner as the daemon runs it; called again for a replay of the same failure (the
   // durable scheduler retrying the same recovery intent, or a duplicate report of the same failure).
-  const recover = () => handleConnectedServiceRuntimeAuthFailureForSession({
+  const registeredSource = () => ({
+    status: 'bound' as const,
+    binding: { serviceId, groupId, profileId: options.registered ?? 'a', generation: null,
+      credentialRevision: options.registered ? 'csr_bbbbbbbbbbbbbbbbbbbbbb' : CREDENTIAL_REVISION },
+    perSessionMemberHome: true,
+  });
+  const recover = (classification = report) => handleConnectedServiceRuntimeAuthFailureForSession({
     getChildren: () => [tracked, bystander],
     sessionId,
     switchesThisTurn: 0,
-    classification: report,
-    resolveRegisteredRuntimeAuthFailureSource: () => ({
-      status: 'bound',
-      binding: { serviceId, groupId, profileId: 'a', generation: null, credentialRevision: CREDENTIAL_REVISION },
-      perSessionMemberHome: true,
-    }),
+    classification,
+    recoveryInvocationSource: options.registered ? 'scheduler_retry' : 'daemon_report',
+    resolveRegisteredRuntimeAuthFailureSource: registeredSource,
     runtimeAuthApply: { directLiveHotAuth: 'unsupported' } satisfies ConnectedServiceRuntimeAuthApplyCapability,
     switchCoordinator: coordinator,
     restartSession: async () => {
@@ -349,7 +355,26 @@ async function failOver(provider: Provider, options: Readonly<{ queuedBefore: re
     },
     emitSessionEvent: () => {},
   } as any);
-  const recovery = recover();
+  const scheduled = async () => {
+    const scheduler = new RuntimeAuthRecoveryScheduler({
+      nowMs: () => NOW, recover: ({ classification }) => recover(classification),
+    });
+    try {
+      const intake = createRuntimeAuthFailureReportIntake({
+        authorizeConnectedServiceRuntimeAuthFailure: input => authorizeConnectedServiceRuntimeAuthFailureSource({
+          ...input, getChildren: () => [tracked], runtimeAuthApply: { directLiveHotAuth: 'unsupported' },
+          resolveRegisteredRuntimeAuthFailureSource: registeredSource,
+        }),
+        handleConnectedServiceRuntimeAuthFailure: async () => { throw new Error('unexpected in-band switch'); },
+        runtimeAuthRecoveryScheduler: scheduler,
+      });
+      expect(await intake({ sessionId, reportingPid: tracked.pid, reportId: 'runtime-auth-report:member-home-switch',
+        classification: report })).toMatchObject({ ok: true, result: { status: 'recovery_retry_scheduled' } });
+      expect(scheduler.readForSession(sessionId)).toMatchObject([{ profileId: 'a', status: 'waiting' }]);
+      await scheduler.wake({ sessionId, reason: 'manual' });
+    } finally { scheduler.dispose(); }
+  };
+  const recovery = options.registered ? scheduled() : recover();
   return { recovery, recover, tracked, effects, persisted, ledger, server, continuationTargets, resumePromptMode };
 }
 
@@ -360,6 +385,14 @@ describe.each([CODEX, CLAUDE, AGY])('$label: a usage-limit failure on a per-sess
   afterEach(async () => {
     vi.resetAllMocks();
     for (const dir of directories.splice(0)) await rm(dir, { recursive: true, force: true });
+  });
+
+  it.each(['a', 'alias', 'b', 'c', 'd'])('resumes the scheduled stale report only on an eligible different account (registered %s)', async (registered) => {
+    const run = await failOver(provider, { registered, queuedBefore: [], uniformSample: 0, restart: immediateRestart() });
+    await run.recovery;
+    expect(run.continuationTargets).toEqual([expect.objectContaining({ profileId: 'd' })]);
+    expect(run.server.pending).toHaveLength(1);
+    expect(run.persisted).toHaveLength(registered === 'd' ? 0 : 1);
   });
 
   it.each(DRAW_SAMPLES)('fails over past the spent and the held member and queues the continuation on the session (draw sample %s)', async (uniformSample) => {

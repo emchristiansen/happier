@@ -829,7 +829,8 @@ describe('continueSessionAfterUsageLimitReset', () => {
     [1798776868099, 1798777159726],
     [1798776886028, 1798777168427],
   ])('continues a later Claude pool rejection once per failed turn after replacement (%s)', async (armedAtMs, occurredAt) => {
-    const rejection = { ...issue, providerTurnId: undefined, occurredAt };
+    const rejection = { ...issue, providerTurnId: undefined, occurredAt,
+      usageLimit: { ...issue.usageLimit!, connectedService: { ...issue.usageLimit!.connectedService!, groupId: 'pool' } } };
     fixture({ latestTurnId: 'failed-retry', latestTurnStatusObservedAt: occurredAt, lastRuntimeIssue: rejection });
     const dispatcher = createConnectedServiceContinuationMessageDispatcher({ credentials });
     const resume = (attemptId: string) => dispatcher.enqueueInterruptedOriginContinuation({
@@ -843,6 +844,21 @@ describe('continueSessionAfterUsageLimitReset', () => {
     expect(first.status).toBe('enqueued');
     await expect(resume('retry')).resolves.toEqual(first);
   });
+
+  it.each([null, issue.usageLimit!.connectedService, { ...issue.usageLimit!.connectedService!, groupId: 'other' }])(
+    'rejects a later quota failure without matching pool attribution (%j)', async (connectedService) => {
+      fixture({ latestTurnId: 'failed-retry', latestTurnStatusObservedAt: 300,
+        lastRuntimeIssue: { ...issue, occurredAt: 300, usageLimit: { ...issue.usageLimit!, connectedService } } });
+      const dispatcher = createConnectedServiceContinuationMessageDispatcher({ credentials });
+      await expect(dispatcher.enqueueInterruptedOriginContinuation({
+        sessionId, attemptId: 'switch', interruptedOriginId: 'switch', interruption: 'provider_failed_turn',
+        serviceId: 'claude-subscription', recoveryKind: 'usage_limit', resumePromptMode: 'standard',
+        runtimeAuthRecovery: { armedAtMs: 200, groupId: 'pool', runtimeIssueFingerprint: null,
+          isCurrent: () => true, readActiveTurnId: () => null },
+      })).rejects.toMatchObject({ code: 'connected_service_continuation_failure_superseded' });
+      expect(transport.enqueuePendingQueueV2MessageViaHttp).not.toHaveBeenCalled();
+    },
+  );
 
   it.each(['archived', 'different_active_turn', 'unidentified_failure_after_rearm', 'newer_running_turn'])('settles a superseded interrupted recovery (%s)', async (supersededBy) => {
     const unidentified = supersededBy === 'unidentified_failure_after_rearm';

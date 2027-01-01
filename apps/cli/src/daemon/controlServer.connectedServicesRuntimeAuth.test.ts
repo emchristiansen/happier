@@ -397,14 +397,7 @@ describe('createDaemonControlApp connected-service runtime auth handling', () =>
       });
       expect(readRuntimeIdentity).not.toHaveBeenCalled();
       expect(beginClassifiedFailure).not.toHaveBeenCalled();
-      expect(handleConnectedServiceRuntimeAuthFailure).toHaveBeenCalledWith(expect.objectContaining({
-        sessionId: tracked.happySessionId,
-        interruptedOriginId: buildRuntimeAuthRecoveryAttemptId('runtime-auth-report:post-apply-superseded'),
-        sourceAuthorization: expect.objectContaining({
-          status: 'recovery_superseded',
-          reason: 'source_tuple_mismatch',
-        }),
-      }));
+      expect(handleConnectedServiceRuntimeAuthFailure).not.toHaveBeenCalled();
       await expect(readRuntimeAuthFailureReportOutboxItems({ outboxDir })).resolves.toHaveLength(0);
     } finally {
       await app.close();
@@ -796,32 +789,32 @@ describe('createDaemonControlApp connected-service runtime auth handling', () =>
     }
   });
 
-  it('schedules a same-PID quota report without attributing the rejection to the successor', async () => {
-    const sessionId = 'member-home-switch';
+  it.each([7, 8])('refuses another PID before scheduling or handling a report at generation %s', async generation => {
+    const sessionId = 'runner-ownership';
     const tracked = { startedBy: 'daemon' as const, happySessionId: sessionId, pid: 1059201 };
-    const binding = { serviceId: 'claude-subscription' as const, profileId: 'mcortex',
-      groupId: 'claude-all', generation: null, credentialRevision: 'csr_bbbbbbbbbbbbbbbbbbbbbb' };
+    const binding = { serviceId: 'claude-subscription' as const, profileId: generation === 7 ? 'spent' : 'other',
+      groupId: 'claude-all', generation, credentialRevision: 'csr_bbbbbbbbbbbbbbbbbbbbbb' };
     const scheduler = new RuntimeAuthRecoveryScheduler({
       nowMs: () => 1000,
-      recover: async () => ({ status: 'credential_refreshed' }),
+      recover: async () => { throw new Error('unexpected scheduled recovery'); },
     });
     try {
       const intake = createRuntimeAuthFailureReportIntake({
         authorizeConnectedServiceRuntimeAuthFailure: async input => authorizeConnectedServiceRuntimeAuthFailureSource({
           ...input, getChildren: () => [tracked], runtimeAuthApply: { directLiveHotAuth: 'unsupported' },
-          resolveRegisteredRuntimeAuthFailureSource: () => ({ status: 'bound', binding, perSessionMemberHome: true }),
+          resolveRegisteredRuntimeAuthFailureSource: () => ({ status: 'bound', binding }),
         }),
         handleConnectedServiceRuntimeAuthFailure: async () => { throw new Error('unexpected in-band switch'); },
         runtimeAuthRecoveryScheduler: scheduler,
       });
       const result = await intake({
-        sessionId, reportingPid: tracked.pid, reportId: 'runtime-auth-report:member-home-switch',
+        sessionId, reportingPid: tracked.pid + 1, reportId: 'runtime-auth-report:wrong-runner',
         classification: { kind: 'usage_limit', serviceId: binding.serviceId, groupId: binding.groupId,
-          profileId: 'spent', credentialRevision: 'csr_aaaaaaaaaaaaaaaaaaaaaa', perSessionMemberHome: true,
+          profileId: 'spent', credentialRevision: binding.credentialRevision, groupGeneration: 7,
           resetsAtMs: null, planType: null, rateLimits: null, source: 'stable_provider_message' },
       });
-      expect(result).toMatchObject({ ok: true, result: { status: 'recovery_retry_scheduled' } });
-      expect(scheduler.readForSession(sessionId)).toMatchObject([{ profileId: 'spent', status: 'waiting' }]);
+      expect(result).toMatchObject({ ok: true, result: { status: 'recovery_superseded' } });
+      expect(scheduler.readForSession(sessionId)).toEqual([]);
     } finally {
       scheduler.dispose();
     }

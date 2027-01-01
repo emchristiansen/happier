@@ -206,9 +206,10 @@ export function createConnectedServiceContinuationMessageDispatcher(
             const projectedService = issue?.usageLimit?.connectedService;
             const retryQuotaTurn = poolQuotaRecovery && Boolean(session.latestTurnId?.trim())
               && issue?.code === 'usage_limit' && issue.status === 'failed'
-              && (!projectedService?.groupId || projectedService.groupId === recovery.groupId)
-              && (!projectedService?.serviceId || projectedService.serviceId === input.serviceId);
+              && projectedService?.groupId === recovery.groupId
+              && Boolean(input.serviceId) && projectedService?.serviceId === input.serviceId;
             const supersededRecovery = session.archivedAt != null
+              || (poolQuotaRecovery && session.latestTurnStatus === 'failed' && !retryQuotaTurn)
               || Boolean(activeTurnId && session.latestTurnId && activeTurnId !== session.latestTurnId)
               || (session.latestTurnStatus === 'failed' && typeof failedAtMs === 'number'
                 && Number.isFinite(recovery.armedAtMs) && failedAtMs > recovery.armedAtMs && !retryQuotaTurn);

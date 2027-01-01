@@ -36,7 +36,7 @@ describe('runtimeAuthFailureReportOutboxDrain', () => {
       expect(await readRuntimeAuthFailureReportOutboxItems({ outboxDir })).toEqual([]);
     } finally { await removeTempDir(outboxDir); }
   });
-  it('drains a persisted old-generation item without forwarding launcher-daemon authority', async () => {
+  it.each([undefined, 1234])('drains an old-generation item only with its original PID (%s)', async reportingPid => {
     const outboxDir = await createTempDir('happier-runtime-auth-report-outbox-legacy-generation-');
     const reportKey = 'runtime-auth-failure-report:v1:legacy-generation-key';
     const fileId = `report-${createHash('sha256').update(reportKey).digest('base64url').slice(0, 32)}`;
@@ -47,6 +47,7 @@ describe('runtimeAuthFailureReportOutboxDrain', () => {
         reportKey,
         reportId: 'runtime-auth-report:legacy-generation-report',
         originDaemonExecutionGenerationV1: 'daemon-before-replacement',
+        reportingPid,
         sessionId: 'sess_legacy_generation',
         switchesThisTurn: 1,
         classification: classifiedFailure,
@@ -70,13 +71,18 @@ describe('runtimeAuthFailureReportOutboxDrain', () => {
         notify,
         nowMs: () => 1_700_000_000_500,
       })).resolves.toEqual({
-        delivered: 1,
-        dropped: 0,
+        delivered: reportingPid ? 1 : 0,
+        dropped: reportingPid ? 0 : 1,
         retried: 0,
       });
-      expect(notify).toHaveBeenCalledWith(expect.not.objectContaining({
-        originDaemonExecutionGenerationV1: expect.anything(),
-      }));
+      if (reportingPid) {
+        expect(notify).toHaveBeenCalledWith(expect.objectContaining({ reportingPid }));
+        expect(notify).toHaveBeenCalledWith(expect.not.objectContaining({
+          originDaemonExecutionGenerationV1: expect.anything(),
+        }));
+      } else {
+        expect(notify).not.toHaveBeenCalled();
+      }
       await expect(readRuntimeAuthFailureReportOutboxItems({ outboxDir })).resolves.toEqual([]);
     } finally {
       await removeTempDir(outboxDir);
@@ -115,6 +121,7 @@ describe('runtimeAuthFailureReportOutboxDrain', () => {
 
       expect(result).toEqual({ delivered: 1, dropped: 0, retried: 0 });
       expect(notify).toHaveBeenCalledWith({
+        reportingPid: process.pid,
         reportId: expect.stringMatching(/^runtime-auth-report:/),
         sessionId: 'sess_group_401',
         switchesThisTurn: 2,

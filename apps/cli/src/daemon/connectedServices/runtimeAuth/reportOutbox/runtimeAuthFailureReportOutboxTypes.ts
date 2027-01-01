@@ -33,6 +33,7 @@ export type RuntimeAuthFailureReportOutboxItem = Readonly<{
   fileId: string;
   reportKey: string;
   reportId: string;
+  reportingPid?: number;
   sessionId: string;
   switchesThisTurn: number;
   resumePromptMode?: SessionUsageLimitRecoveryResumePromptModeV1;
