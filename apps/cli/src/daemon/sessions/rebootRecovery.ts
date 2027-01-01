@@ -1,102 +1,162 @@
-import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { closeSync, fsyncSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { z } from 'zod';
 
 import { createSpawnConcurrencyGate } from '../spawn/createSpawnConcurrencyGate';
+import type { TrackedSession } from '../types';
 import { isPidPlaceholderSessionId } from './pidPlaceholderSessionId';
 
-const runner = z.object({ sessionId: z.string().min(1), turnId: z.string().nullable() });
 const record = z.object({
-  bootId: z.string().min(1),
-  live: z.array(runner),
-  pending: z.array(runner),
+  sessionId: z.string().min(1),
+  turnId: z.string().min(1).nullable(),
+  interrupted: z.boolean(),
 });
-export type RebootRunner = z.infer<typeof runner>;
-type Resume = (entry: RebootRunner, current: () => boolean) => Promise<'restored' | 'retired' | 'retry'>;
+export type RebootRunner = z.infer<typeof record>;
+type Resume = (entry: RebootRunner, current: () => boolean, alreadyRunning: boolean) => Promise<'restored' | 'retired' | 'retry'>;
 
-export function readLinuxBootId(): string | null {
-  if (process.platform !== 'linux') return null;
-  try {
-    return readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim() || null;
-  } catch {
-    return null;
+export class SessionIntentError extends Error {
+  readonly code = 'session_intent_persistence_failed';
+  constructor(readonly operation: 'read' | 'write' | 'remove', cause: unknown) {
+    super(`Session intent ${operation} failed`, { cause });
   }
 }
 
-// The daemon lock owns this file. Keep the last live set separate from work
-// owed by an earlier boot so a daemon restart during recovery loses neither.
-export function createRebootRecovery(input: {
-  file: string;
-  concurrency?: number;
-  bootId: string | null;
-  warn: (reason: string, sessionId?: string) => void;
-}) {
-  const { file, bootId, warn } = input;
-  let live: RebootRunner[] = [];
-  const pending = new Map<string, RebootRunner>();
-  let previous = '';
-  if (bootId) {
+function filename(sessionId: string) {
+  return `runner-v1-${createHash('sha256').update(sessionId).digest('hex')}.json`;
+}
+
+// The daemon lock serializes writers. Commit the turn and the intent in the same
+// rename. A successful unlink needs the same directory barrier as a rename.
+function persist(directory: string, sessionId: string, value: RebootRunner | null) {
+  const file = join(directory, filename(sessionId));
+  if (value) {
+    const tmp = file + '.' + randomUUID() + '.tmp';
+    const fd = openSync(tmp, 'wx', 0o600);
     try {
-      const saved = record.parse(JSON.parse(readFileSync(file, 'utf8')));
-      for (const item of saved.pending) pending.set(item.sessionId, item);
-      if (saved.bootId === bootId) live = saved.live;
-      else for (const item of saved.live) {
-        if (item.turnId || !pending.has(item.sessionId)) pending.set(item.sessionId, item);
+      try {
+        writeFileSync(fd, JSON.stringify(value));
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
       }
+      renameSync(tmp, file);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') warn('read');
+      rmSync(tmp, { force: true });
+      throw error;
     }
+  } else {
+    rmSync(file, { force: true });
   }
+  const fd = openSync(directory, 'r');
+  try { fsyncSync(fd); } finally { closeSync(fd); }
+}
 
-  function save() {
-    if (!bootId) return;
-    const next = JSON.stringify({ bootId, live, pending: [...pending.values()] });
-    if (previous === next) return;
+export function createRebootRecovery(input: {
+  directory: string;
+  concurrency?: number;
+  isRunning: (sessionId: string) => Promise<boolean>;
+  report: (error: SessionIntentError, sessionId?: string) => void;
+  warn: (reason: string, sessionId: string) => void;
+}) {
+  const records = new Map<string, RebootRunner>();
+  const pending = new Set<string>();
+  const enabled = process.platform === 'linux';
+  function durable<T>(operation: SessionIntentError['operation'], action: () => T, sessionId?: string): T {
     try {
-      writeFileSync(file + '.tmp', next, { mode: 0o600 });
-      renameSync(file + '.tmp', file);
-      previous = next;
-    } catch {
-      warn('write');
+      return action();
+    } catch (cause) {
+      input.report(new SessionIntentError(operation, cause), sessionId);
+      try {
+        return action();
+      } catch (retryCause) {
+        throw new SessionIntentError(operation, retryCause);
+      }
     }
   }
-
+  if (enabled) {
+    for (const file of durable('read', () => readdirSync(input.directory))) {
+      if (!/^runner-v1-[a-f0-9]{64}\.json$/.test(file)) continue;
+      const item = durable('read', () => {
+        const saved = record.parse(JSON.parse(readFileSync(join(input.directory, file), 'utf8')));
+        if (filename(saved.sessionId) !== file) throw new Error('Session intent identity mismatch');
+        return saved;
+      });
+      records.set(item.sessionId, item);
+      pending.add(item.sessionId);
+    }
+  }
+  function commit(item: RebootRunner) {
+    durable('write', () => persist(input.directory, item.sessionId, item), item.sessionId);
+    records.set(item.sessionId, item);
+  }
+  function register(sessionId: string, turnId: string | null = null) {
+    if (!enabled || !sessionId || isPidPlaceholderSessionId(sessionId) || records.has(sessionId)) return;
+    commit({ sessionId, turnId, interrupted: false });
+  }
+  function cancel(sessionId: string) {
+    if (!records.has(sessionId)) return;
+    durable('remove', () => persist(input.directory, sessionId, null), sessionId);
+    records.delete(sessionId);
+    pending.delete(sessionId);
+  }
   const gate = createSpawnConcurrencyGate(input.concurrency ?? 1);
   let draining = false;
   return {
-    capture(children: Iterable<{ happySessionId?: string; activeTurnId?: string }>) {
-      if (!bootId) return;
-      const sessions = new Map<string, RebootRunner>();
-      for (const child of children) {
-        const sessionId = child.happySessionId?.trim();
-        if (sessionId && !isPidPlaceholderSessionId(sessionId) && (child.activeTurnId || !sessions.has(sessionId))) {
-          sessions.set(sessionId, { sessionId, turnId: child.activeTurnId ?? null });
-        }
-      }
-      live = [...sessions.values()];
-      save();
+    register,
+    cancel,
+    // A surviving runner still owns its turn. Older builds have only the PID marker.
+    adopt(tracked: TrackedSession) {
+      const id = tracked.happySessionId?.trim();
+      if (!id || !enabled) return;
+      register(id, tracked.activeTurnId);
+      const item = records.get(id);
+      if (!item) return;
+      if (!item.interrupted) pending.delete(id);
+      if (item.turnId && !item.interrupted) tracked.activeTurnId = item.turnId;
+      else delete tracked.activeTurnId;
     },
-    cancel(sessionId: string) {
+    recordTurn(sessionId: string, turnId: string | null) {
+      const prior = records.get(sessionId);
+      if (!prior || (prior.turnId === turnId && !prior.interrupted)) return;
+      commit({ sessionId, turnId, interrupted: false });
       pending.delete(sessionId);
-      live = live.filter(entry => entry.sessionId !== sessionId);
-      save();
     },
     async drain(resume: Resume, ready = () => true) {
       if (draining) return false;
       draining = true;
       try {
-        await Promise.all(Array.from(pending, ([id, item]) => gate.run(async () => {
-          const current = () => ready() && pending.has(id);
-          if (!current()) return;
-          try {
-            const result = await resume(item, current);
-            if (result !== 'retry') {
-              pending.delete(id);
-              save();
-            } else warn('retry', id);
-          } catch {
-            warn('retry', id);
+        const outcomes = await Promise.allSettled(Array.from(pending, id => gate.run(async () => {
+          if (!ready() || !pending.has(id)) return;
+          const saved = records.get(id)!;
+          // A lock may prove the runner survived even if no PID marker was adopted.
+          const running = await input.isRunning(id);
+          if (!ready() || !pending.has(id) || records.get(id) !== saved) return;
+          if (running && !saved.interrupted) {
+            pending.delete(id);
+            return;
           }
+          // Persist interruption before launching. A second daemon may adopt
+          // the replacement before the first one has reached Pending admission.
+          const item = saved.turnId && !saved.interrupted ? { ...saved, interrupted: true } : saved;
+          if (item !== saved) commit(item);
+          const current = () => ready() && pending.has(id) && records.get(id) === item;
+          let result: Awaited<ReturnType<Resume>>;
+          try {
+            result = await resume(item, current, running);
+          } catch (error) {
+            if (error instanceof SessionIntentError) throw error;
+            result = 'retry';
+          }
+          if (!current()) return;
+          if (result === 'retry') return input.warn('retry', id);
+          if (result === 'retired') return cancel(id);
+          if (item.interrupted) commit({ sessionId: id, turnId: null, interrupted: false });
+          pending.delete(id);
         })));
+        // Keep the gate closed until all other sessions have settled, even on disk failure.
+        const failure = outcomes.find(outcome => outcome.status === 'rejected');
+        if (failure) throw failure.reason;
         return pending.size > 0;
       } finally {
         draining = false;

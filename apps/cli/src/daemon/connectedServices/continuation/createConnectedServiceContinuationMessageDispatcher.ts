@@ -82,6 +82,8 @@ export function createConnectedServiceContinuationHandler(params: Readonly<{
   };
 }
 
+export const CREDENTIAL_INTERRUPTION = 'credential-interruption';
+
 function createContinuationLocalId(sessionId: string, attemptId: string, interruptedOriginId: string): string {
   if (!sessionId.trim() || !attemptId.trim() || !interruptedOriginId.trim()) {
     throw new Error('connected_service_continuation_identity_invalid');
@@ -244,7 +246,7 @@ export function createConnectedServiceContinuationMessageDispatcher(
       // Auth expiry can wake a Claude credential restart on either a group or a member home.
       // Pending admits the same turn once, even across daemon retries.
       const continuationLocalIdForTurn = poolQuotaRecovery || input.claudeCredentialRestart || (input.serviceId === 'claude-subscription' && input.recoveryKind === 'auth_expired')
-        ? (turnId: string) => createContinuationLocalId(input.sessionId, 'credential-interruption', turnId)
+        ? (turnId: string) => createContinuationLocalId(input.sessionId, CREDENTIAL_INTERRUPTION, turnId)
         : undefined;
       const sent = await this.sendContinuationPrompt({
         sessionId: input.sessionId, prompt, localId, isCurrent, continuationLocalIdForTurn,

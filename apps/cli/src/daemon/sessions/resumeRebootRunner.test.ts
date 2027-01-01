@@ -1,3 +1,4 @@
+import { createConnectedServiceContinuationMessageDispatcher } from '../connectedServices/continuation/createConnectedServiceContinuationMessageDispatcher';
 import { V2SessionRecordSchema } from '@happier-dev/protocol';
 import { beforeEach, expect, it, vi } from 'vitest';
 
@@ -26,7 +27,7 @@ const raw = V2SessionRecordSchema.parse({
 });
 
 const input = {
-  entry: { sessionId, turnId: 'turn' },
+  entry: { sessionId, turnId: 'turn', interrupted: true },
   credentials: { token: 'token', encryption: { type: 'legacy' as const, secret: new Uint8Array(32) } },
   resolveSpawn: async () => ({ status: 'success' as const, sessionId }),
   machineId: 'machine', current: () => true, present: async () => true,
@@ -58,7 +59,7 @@ it('does not acknowledge a missing runner or prompt over newer work', async () =
 });
 
 it('leaves archived and relocated sessions alone', async () => {
-  expect(await resumeRebootRunner({ ...input, machineId: 'other' })).toBe('retired');
+  expect(await resumeRebootRunner({ ...input, machineId: 'other' })).toBe('retry');
   network.fetch.mockResolvedValue({ ...raw, archivedAt: 3 });
   expect(await resumeRebootRunner(input)).toBe('retired');
   expect(input.spawn).not.toHaveBeenCalled();
@@ -70,5 +71,47 @@ it('retains an accepted launch whose webhook failed before readiness', async () 
     resolveSpawn: async () => ({ status: 'error', errorCode: 'SPAWN_FAILED', errorMessage: 'child exited' }),
   });
   expect(result).toBe('retry');
+  expect(network.enqueue).not.toHaveBeenCalled();
+});
+
+it('never queues a completed turn even when the durable record still names it', async () => {
+  network.fetch.mockResolvedValue({ ...raw, latestTurnStatus: 'completed' });
+  await resumeRebootRunner(input);
+  expect(network.enqueue).not.toHaveBeenCalled();
+});
+
+it('shares Pending admission for the same interruption with credential recovery', async () => {
+  const admitted = new Set<string>();
+  network.enqueue.mockImplementation(async ({ body }) => {
+    const didWrite = !admitted.has(body.localId);
+    admitted.add(body.localId);
+    return { didWrite, terminal: false };
+  });
+  const dispatcher = createConnectedServiceContinuationMessageDispatcher({ credentials: input.credentials });
+  await dispatcher.enqueueInterruptedOriginContinuation({
+    sessionId, attemptId: 'auth-attempt', interruptedOriginId: 'auth-origin',
+    interruption: 'forced_turn_cancelled', resumePromptMode: 'standard', claudeCredentialRestart: true,
+  });
+  await resumeRebootRunner({ ...input, alreadyRunning: true });
+  expect(input.spawn).not.toHaveBeenCalled();
+  expect(network.enqueue).toHaveBeenCalledTimes(2);
+  expect(admitted.size).toBe(1);
+});
+
+it.each([null, 'turn'])('does not replay a completed live turn with latest id %s', async latestTurnId => {
+  network.fetch.mockResolvedValue({ ...raw, latestTurnId, latestTurnStatus: 'completed' });
+  await resumeRebootRunner({ ...input, alreadyRunning: true });
+  expect(input.spawn).not.toHaveBeenCalled();
+  expect(network.enqueue).not.toHaveBeenCalled();
+});
+
+it('requires a durable interruption even when a turn id is present', async () => {
+  await resumeRebootRunner({ ...input, entry: { ...input.entry, interrupted: false } });
+  expect(network.enqueue).not.toHaveBeenCalled();
+});
+
+it('rechecks completion just before Pending admission', async () => {
+  network.fetch.mockResolvedValueOnce(raw).mockResolvedValue({ ...raw, latestTurnStatus: 'completed' });
+  await resumeRebootRunner(input);
   expect(network.enqueue).not.toHaveBeenCalled();
 });

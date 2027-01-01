@@ -5,7 +5,7 @@ import { tryDecryptSessionMetadata } from '@/session/transport/encryption/sessio
 import { fetchSessionByIdCompat } from '@/session/transport/http/sessionsHttp';
 import type { SpawnSessionOptions, SpawnSessionResult } from '@/rpc/handlers/registerSessionHandlers';
 
-import { createConnectedServiceContinuationMessageDispatcher } from '../connectedServices/continuation/createConnectedServiceContinuationMessageDispatcher';
+import { CREDENTIAL_INTERRUPTION, createConnectedServiceContinuationMessageDispatcher } from '../connectedServices/continuation/createConnectedServiceContinuationMessageDispatcher';
 import { SessionRunnerRespawnSuppressedError } from '../processSupervision/sessionRunnerRespawn';
 import { resolveSessionStartupTimeoutMs } from '../spawn/waitForSessionWebhook';
 import { buildInactiveSessionResumeSpawnOptions } from './runtimeSnapshot/buildInactiveSessionResumeSpawnOptions';
@@ -18,48 +18,52 @@ export async function resumeRebootRunner(input: {
   current: () => boolean;
   spawn: (options: SpawnSessionOptions) => Promise<SpawnSessionResult>;
   resolveSpawn: SpawnSessionNonceResolver;
+  alreadyRunning?: boolean;
   present: () => Promise<boolean>;
 }): Promise<'restored' | 'retired' | 'retry'> {
   const { sessionId, turnId } = input.entry;
   const { credentials, current } = input;
   const rawSession = await fetchSessionByIdCompat({ token: credentials.token, sessionId });
-  if (!rawSession || rawSession.archivedAt != null || rawSession.share != null) return 'retired';
+  if (!rawSession || rawSession.archivedAt != null) return 'retired';
+  if (rawSession.share != null) return 'retry';
   const metadata = tryDecryptSessionMetadata({ credentials, rawSession });
   if (!metadata) return 'retry';
   const options = buildInactiveSessionResumeSpawnOptions({
     sessionId, rawSession, metadata, initialTranscriptAfterSeq: rawSession.seq,
   });
   if (!options) return 'retry';
-  if (rawSession.id !== sessionId || options.machineId !== input.machineId) return 'retired';
+  if (rawSession.id !== sessionId || options.machineId !== input.machineId) return 'retry';
   if (!current()) return 'retry';
 
-  // Automatic admission fences explicit Stop. A racing pending activation or
-  // fresh builder can already own this session, without --existing-session.
-  try {
-    const spawnNonce = `reboot:${sessionId}:${randomUUID()}`;
-    const result = await input.spawn({ ...options, spawnNonce });
-    if (result.type !== 'success' || result.sessionId !== sessionId) return 'retry';
-    // Accepted is not ready. Use the same terminal webhook outcome as CLI background Resume.
-    const ready = await awaitSpawnedSessionId({
-      result: { type: 'success', sessionIdStatus: 'pending', spawnNonce },
-      resolveSpawnSessionByNonce: input.resolveSpawn,
-      timeoutMs: resolveSessionStartupTimeoutMs(),
-    });
-    if (ready.type !== 'success' || ready.sessionId !== sessionId) return 'retry';
-  } catch (error) {
-    if (!(error instanceof SessionRunnerRespawnSuppressedError && error.reason === 'already_running')) throw error;
+  if (!input.alreadyRunning) {
+    // Automatic admission fences explicit Stop. A racing pending activation or
+    // fresh builder can already own this session, without --existing-session.
+    try {
+      const spawnNonce = `reboot:${sessionId}:${randomUUID()}`;
+      const result = await input.spawn({ ...options, spawnNonce });
+      if (result.type !== 'success' || result.sessionId !== sessionId) return 'retry';
+      // Accepted is not ready. Use the same terminal webhook outcome as CLI background Resume.
+      const ready = await awaitSpawnedSessionId({
+        result: { type: 'success', sessionIdStatus: 'pending', spawnNonce },
+        resolveSpawnSessionByNonce: input.resolveSpawn,
+        timeoutMs: resolveSessionStartupTimeoutMs(),
+      });
+      if (ready.type !== 'success' || ready.sessionId !== sessionId) return 'retry';
+    } catch (error) {
+      if (!(error instanceof SessionRunnerRespawnSuppressedError && error.reason === 'already_running')) throw error;
+    }
   }
   if (!current() || !await input.present()) return 'retry';
-  if (turnId) {
+  if (input.entry.interrupted && turnId && rawSession.latestTurnStatus !== 'completed') {
     const dispatcher = createConnectedServiceContinuationMessageDispatcher({ credentials });
     await dispatcher.enqueueInterruptedOriginContinuation({
       sessionId,
-      attemptId: 'reboot',
+      attemptId: CREDENTIAL_INTERRUPTION,
       interruptedOriginId: turnId,
       interruption: 'forced_turn_cancelled',
       resumePromptMode: 'standard',
       isCurrent: ({ rawSession: latest }) => current() && latest.archivedAt == null
-        && (!latest.latestTurnId || latest.latestTurnId === turnId),
+        && latest.latestTurnId === turnId && latest.latestTurnStatus !== 'completed',
     });
   }
   return 'restored';

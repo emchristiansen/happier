@@ -149,9 +149,8 @@ import { createRuntimeAuthFailureReportIntake, startDaemonControlServer } from '
 import { readBuiltInCatalogAgentIdFromBackendTarget, resolveTrackedSessionCatalogAgentId } from './sessions/resolveTrackedSessionCatalogAgentId';
 import { extractResumeIdFromCommand } from './sessions/extractResumeIdFromCommand';
 import { activatePendingSessionRuntime } from './sessions/activatePendingInactiveSession';
-import { isPidAliveBySignal } from './processRunState';
-import { processInstanceFingerprintsProveDifferentInstances } from './processInstanceFingerprintEvidence';
-import { createRebootRecovery, readLinuxBootId } from './sessions/rebootRecovery';
+import { isPidPlaceholderSessionId } from './sessions/pidPlaceholderSessionId';
+import { createRebootRecovery } from './sessions/rebootRecovery';
 import { resumeRebootRunner } from './sessions/resumeRebootRunner';
 import {
   recoverPendingSessionActivations,
@@ -2777,6 +2776,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           if (presence === 'absent' || !isUnboundFreshChild(tracked)) return null;
           // Identity is learned here; readiness, marker promotion and acceptance completion
           // still belong to the webhook. Unknown/stopped owners go through normal fencing.
+          registerRunner(sessionId);
           adoptReportedHappySessionId(tracked, sessionId);
           return await resolveTrackedStartup();
         };
@@ -3386,17 +3386,16 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         logger.debug('[DAEMON RUN] Running startup session reattach scan');
         const startupReattachResult = await reattachTrackedSessionsFromMarkers({ pidToTrackedSession, credentials });
         const rebootRecovery = createRebootRecovery({
-          file: join(dirname(configuration.daemonStateFile), 'reboot-sessions-v1.json'),
-          bootId: readLinuxBootId(),
+          directory: dirname(configuration.daemonStateFile),
+          isRunning: isSessionRunnerActive,
           concurrency: configuration.daemonReattachCatchUpConcurrency,
+          report: (error, sessionId) => logger.infoFile('[DAEMON RUN] Session intent persistence error', { error, sessionId }),
           warn: (reason, sessionId) => logger.warn('[DAEMON RUN] Reboot recovery', { reason, sessionId }),
         });
-        const captureRunners = () => {
-          if (!shutdownInitiated && !isDaemonShutdownRequested()) {
-            rebootRecovery.capture(getCurrentChildren().filter(child => child.stopRequestedAtMs === undefined));
-          }
+        const registerRunner = (sessionId: string) => {
+          if (!stopSessionInFlightBySessionId.has(sessionId)) rebootRecovery.register(sessionId);
         };
-        captureRunners();
+        for (const tracked of pidToTrackedSession.values()) rebootRecovery.adopt(tracked);
         let rebootRetry: ReturnType<typeof setTimeout> | undefined;
         for (const tracked of pidToTrackedSession.values()) {
           if (!tracked.reattachedFromDiskMarker) continue;
@@ -3682,6 +3681,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         const versionRuntimeRefreshRestartPids = new Set<number>();
         // Handle webhook from happy session reporting itself
         const onHappySessionWebhook = createOnHappySessionWebhook({
+          registerRunner,
           pidToTrackedSession,
           pidToAwaiter,
           onTrackedSessionReady: async (tracked) => {
@@ -3704,7 +3704,6 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             });
           },
           onTrackedSessionReported: async (tracked) => {
-            captureRunners();
             persistPiResumeEnvironment({ tracked, happyHomeDir: configuration.happyHomeDir, logger });
             // A wrapper launch's reporter child: bind it to the wrapper's per-session decisions while the
             // wrapper is still its live parent (R16-WRAPPER-02). The reporter's own process instance is
@@ -4082,6 +4081,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                   throw new SessionRunnerRespawnSuppressedError('already_running');
                 }
                 if (acceptedExistingSessionStartup.type === 'success') {
+                  registerRunner(normalizedExistingSessionId);
                   onExplicitResumeAccepted?.();
                   logger.debug('[DAEMON RUN] Rejoining accepted existing-session launch while its exact child awaits the session webhook', {
                     sessionId: normalizedExistingSessionId,
@@ -4295,6 +4295,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                     sessionId: normalizedExistingSessionId,
                     runnerAcceptance,
                   } satisfies Extract<SpawnSessionResult, { type: 'success' }>;
+                  registerRunner(normalizedExistingSessionId);
                   onExplicitResumeAccepted?.();
                   daemonSpawnAttemptRegistry.rememberAccepted({ spawnNonce: normalizedOptions.spawnNonce, result });
                   daemonSpawnAttemptRegistry.settle(normalizedOptions.spawnNonce ?? '', result);
@@ -5189,8 +5190,9 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 directory: resolvedDirectory,
                 existingSessionId: normalizedExistingSessionId,
               }).then(() => ({ ok: true as const }), (error: unknown) => ({ ok: false as const, error }));
-              await perSessionRunnerRecorded;
               try {
+                if (normalizedExistingSessionId && (!respawn || respawn.isCurrent())) registerRunner(normalizedExistingSessionId);
+                await perSessionRunnerRecorded;
                 const acceptedMarker = await acceptedMarkerPersisted;
                 if (!acceptedMarker.ok) throw acceptedMarker.error;
               } catch (error) {
@@ -5272,6 +5274,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 }
                 if (resolved.type === 'success' && resolved.sessionId && !normalizedExistingSessionId) {
                   try {
+                    registerRunner(resolved.sessionId);
                     await saveSessionCreateEnvironment(
                       configuration.activeServerDir, resolved.sessionId, spawnEnvironment.createEnvironment, credentials.encryption,
                     );
@@ -7306,7 +7309,6 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           if (trackedBeforeExit) claudeRefreshRestart.forget(trackedBeforeExit);
           const wasConnectedServicesRestartRequested = connectedServicesRestartRequestedPids.has(pid);
           await onChildExitedBase(pid, exit);
-          captureRunners();
           if (trackedBeforeExit?.happySessionId) wakePendingRestarts(trackedBeforeExit.happySessionId);
           if (!pidToTrackedSession.has(pid)) {
             connectedServiceRuntimeRegistry.unregisterPid(pid);
@@ -7355,7 +7357,14 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         };
 
         const supersedeAutomaticRecoveryForExplicitStop = async (normalizedSessionId: string): Promise<void> => {
-          rebootRecovery.cancel(normalizedSessionId);
+          if (isPidPlaceholderSessionId(normalizedSessionId)) {
+            const tracked = pidToTrackedSession.get(Number(normalizedSessionId.slice(4)));
+            const existingId = tracked?.spawnOptions?.existingSessionId;
+            if (tracked?.happySessionId) rebootRecovery.cancel(tracked.happySessionId);
+            if (existingId) rebootRecovery.cancel(existingId);
+          } else {
+            rebootRecovery.cancel(normalizedSessionId);
+          }
           const automaticRecoveryCancellations = await Promise.allSettled([
             inactiveUsageLimitRecoveryCheckOwner.cancelSession({
               sessionId: normalizedSessionId,
@@ -9342,7 +9351,8 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         const event = input.event;
         const isAcpSettlement = event === 'acp_prompt_completed' || event === 'acp_turn_settled';
         const commitQuotaNativeCompletion = isAcpSettlement ? null : guardedQuotaRecovery.prepareNativeCompletion(input);
-        // Publish foreground custody in event order, independently of marker and recovery completion.
+        // Keep restart deferral conservative while persistence is outstanding.
+        // Only the committed tracked marker below conveys recovery ownership.
         const isTurnStart = event === 'prompt_or_steer' || event === 'task_started';
         if (isTurnStart) {
           connectedServiceTurnDeferralQueue.recordTurnLifecycleEvent({
@@ -9353,6 +9363,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         }
         const trackedTurnResult = await applyTrackedSessionTurnLifecycle({
           trackedSessions: getCurrentChildren(),
+          commitTurn: rebootRecovery.recordTurn,
           sessionId: input.sessionId,
           runnerBoundarySource: input.runnerBoundarySource,
           acpPromptStopReason: input.acpPromptStopReason,
@@ -9363,7 +9374,6 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             wakePendingRestarts(input.sessionId);
           },
         });
-        if (trackedTurnResult.status === 'recorded') captureRunners();
         if (isAcpSettlement) return connectedServiceTurnLifecycleContinue(trackedTurnResult);
         if (trackedTurnResult.status === 'recorded') {
           commitQuotaNativeCompletion?.();
@@ -10875,7 +10885,9 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                       idOrPrefix: sessionId,
                       archived: true,
                     });
-                    return archived.ok && archived.archivedAt !== null;
+                    if (!archived.ok || archived.archivedAt === null) return false;
+                    rebootRecovery.cancel(sessionId);
+                    return true;
                   },
                 }),
                 stopSession,
@@ -11168,12 +11180,13 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               const publishDaemonMetadata = cliUpdateMetadataPublisher.publish;
               const recoverBootSessions = async (): Promise<void> => {
                 const ready = () => daemonServerWorkOnline && !shutdownInitiated && !isDaemonShutdownRequested();
-                const remaining = await rebootRecovery.drain(async (entry, current) => {
+                const remaining = await rebootRecovery.drain(async (entry, current, alreadyRunning) => {
                   const isCurrent = () => current() && !stopSessionInFlightBySessionId.has(entry.sessionId);
                   return await resumeRebootRunner({
                     entry, credentials, machineId, current: isCurrent,
+                    alreadyRunning,
                     spawn: options => spawnSession(options, undefined, {
-                      isCurrent, trackReplacement: captureRunners,
+                      isCurrent, trackReplacement: () => {},
                     }),
                     resolveSpawn: async nonce => daemonSpawnAttemptRegistry.resolve(nonce),
                     present: async () => {
@@ -11182,7 +11195,10 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                       return isCurrent() && await isSessionRunnerActive(entry.sessionId);
                     },
                   });
-                }, ready);
+                }, ready).catch(error => {
+                  logger.infoFile('[DAEMON RUN] Recovery persistence failed, retrying', { error });
+                  return true;
+                });
                 if (remaining && ready()) {
                   clearTimeout(rebootRetry);
                   rebootRetry = setTimeout(() => void recoverBootSessions(), 60_000);
@@ -11350,13 +11366,6 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 const cleanupAndShutdown = async (source: 'happier-app' | 'happier-cli' | 'os-signal' | 'exception', errorMessage?: string) => {
           shutdownInitiated = true;
           clearTimeout(rebootRetry);
-          rebootRecovery.capture(getCurrentChildren().filter(child => {
-            if (child.stopRequestedAtMs !== undefined) return false;
-            const runner = readTrackedSessionRunner(child);
-            return isPidAliveBySignal(runner.pid) && !processInstanceFingerprintsProveDifferentInstances(
-              runner.processInstanceFingerprint, readProcessInstanceFingerprintSync(runner.pid),
-            );
-          }));
           claudeRefreshRestart.stop();
           connectedServiceQuotaActivationAbort.abort();
           eventLoopStallMonitor.stop();
