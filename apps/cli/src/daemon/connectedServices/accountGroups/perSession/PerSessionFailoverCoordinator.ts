@@ -337,7 +337,7 @@ export class PerSessionFailoverCoordinator {
     };
   }
 
-  async switchAfterClassifiedFailure(input: ClassifiedFailureInput, reportedProfileId?: string): Promise<ConnectedServiceAuthGroupSwitchResult> {
+  async switchAfterClassifiedFailure(input: ClassifiedFailureInput, staleReportProfileId?: string): Promise<ConnectedServiceAuthGroupSwitchResult> {
     const serviceId = input.serviceId as ConnectedServiceId;
     const sessionId = input.sessionId;
     const group = await this.deps.loadGroup({ serviceId, groupId: input.groupId });
@@ -355,7 +355,7 @@ export class PerSessionFailoverCoordinator {
     const servingProfileId = binding?.currentProfileId ?? pendingTarget?.fromProfileId ?? null;
     // The account the report is about: its own observation, else the serving account.
     const failedProfileId = input.observedProfileId?.trim() || servingProfileId || null;
-    const observedProfileId = reportedProfileId ?? failedProfileId;
+    const observedProfileId = staleReportProfileId ?? failedProfileId;
     if (observedProfileId) {
       await this.deps.recordFailure({ ...input, observedProfileId });
       this.recordFailedAttempt(this.sessionKey(input), observedProfileId);
@@ -363,7 +363,8 @@ export class PerSessionFailoverCoordinator {
     const state = await this.deps.buildState((await this.deps.loadGroup({ serviceId, groupId: input.groupId })) ?? group, sessionId);
     const memberRevoked = failedProfileId !== null
       && !state.members.some((member) => member.profileId === failedProfileId && member.enabled);
-    const policy = this.policyResult(input, state, memberRevoked);
+    // A stale member-home report must continue or wait for room, even on a retry at the switch limit.
+    const policy = staleReportProfileId === undefined ? this.policyResult(input, state, memberRevoked) : null;
     if (policy) return policy;
     if (!binding) {
       throw new PerSessionRecoveryInputUnavailableError('session_binding_unreadable', `per-session recovery could not read the session binding (${sessionId})`);

@@ -181,13 +181,14 @@ function serveSession(sessionId: string, connectedServices: unknown, queuedBefor
 
 const directories: string[] = [];
 
-async function failOver(provider: Provider, options: Readonly<{ queuedBefore: readonly PendingEntry[]; uniformSample: number; restart: RestartControl; successor?: 'a' | 'b' | 'd'; allSpent?: boolean }>) {
+async function failOver(provider: Provider, options: Readonly<{ queuedBefore: readonly PendingEntry[]; uniformSample: number; restart: RestartControl; successor?: 'a' | 'b' | 'd'; allSpent?: boolean; autoSwitch?: boolean; maxSwitchesPerTurn?: number }>) {
   const { serviceId, groupId } = provider;
   const sessionId = FAILED_SESSION_ID;
   const dir = await mkdtemp(join(tmpdir(), 'per-session-failover-continuation-'));
   directories.push(dir);
   const policy = ConnectedServiceAuthGroupPolicyV1Schema.parse({
-    v: 1, strategy: 'per_session_softmax', autoSwitch: true, recoveryMode: 'switch_then_resume',
+    v: 1, strategy: 'per_session_softmax', autoSwitch: options.autoSwitch ?? true, recoveryMode: 'switch_then_resume',
+    maxSwitchesPerTurn: options.maxSwitchesPerTurn,
   });
   // a: the failing member. b: spent until its provider reset. c: held by an operator. d: the only
   // member a failover may draw. c carries the best score, so only the hold keeps it out.
@@ -376,15 +377,15 @@ describe.each([CODEX, CLAUDE, AGY])('$label: a usage-limit failure on a per-sess
   });
 
   it.each(['a', 'b'] as const)('draws past spent registered member %s after a stale quota report', async successor => {
-    const run = await failOver(provider, { queuedBefore: [], uniformSample: 0, restart: immediateRestart(), successor });
+    const run = await failOver(provider, { queuedBefore: [], uniformSample: 0, restart: immediateRestart(), successor, autoSwitch: false });
     expect(await run.recovery).toMatchObject({ status: 'switch_attempted', result: { status: 'switched', activeProfileId: 'd' } });
     expect(run.reportedFailures).toEqual(['a']);
     expect(run.server.pending).toHaveLength(1);
   });
 
-  it('parks a stale quota report visibly and resumes when another member gains room', async () => {
+  it('parks a stale quota report visibly at the switch limit and resumes when another member gains room', async () => {
     const run = await failOver(provider, {
-      queuedBefore: [], uniformSample: 0, restart: immediateRestart(), successor: 'b', allSpent: true,
+      queuedBefore: [], uniformSample: 0, restart: immediateRestart(), successor: 'b', allSpent: true, maxSwitchesPerTurn: 0,
     });
     expect(await run.recovery).toMatchObject({ result: { status: 'no_eligible_member' } });
     const { scheduler } = createRuntimeAuthRecoverySchedulerForDaemon({
