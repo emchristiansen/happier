@@ -37,7 +37,8 @@ import {
 } from './connectedServiceSessionAuthSwitchCore';
 import { createRuntimeAuthFailureReportIntake } from '@/daemon/controlServer';
 import { drainRuntimeAuthFailureReportOutboxToDaemon } from './reportOutbox/runtimeAuthFailureReportOutboxDrain';
-import { readRuntimeAuthFailureReportOutboxItems } from './reportOutbox/runtimeAuthFailureReportOutbox';
+import { resolveRuntimeAuthFailureReportOutboxDelivery } from './reportOutbox/resolveRuntimeAuthFailureReportOutboxDelivery';
+import { drainRuntimeAuthFailureReportOutboxItems, readRuntimeAuthFailureReportOutboxItems } from './reportOutbox/runtimeAuthFailureReportOutbox';
 import { RuntimeAuthRecoveryScheduler } from './RuntimeAuthRecoveryScheduler';
 import { authorizeConnectedServiceRuntimeAuthFailureSource, handleConnectedServiceRuntimeAuthFailureForSession } from './handleConnectedServiceRuntimeAuthFailureForSession';
 import { attributeMemberHomeFailure, withPerSessionMemberHomeReport } from './markPerSessionMemberHomeFailureReport';
@@ -428,7 +429,43 @@ async function failOver(provider: Provider, options: Readonly<{
         expect(await drain()).toEqual({ delivered: 0, dropped: 0, retried: 1 });
         expect(scheduler.readForSession(sessionId)).toEqual([]);
         attached = true;
-        expect(await drain()).toEqual({ delivered: 1, dropped: 0, retried: 0 });
+        // d62e4968 (0.2.28), 1507e761 (0.2.29) and ac99957d share the same
+        // delivery callback, response classifier and removal loop. Their client
+        // supplies process.pid even when another runner wrote this file.
+        const foreignStarted = deferred();
+        const ownerStarted = deferred();
+        const legacyDrain = (reportingPid: number, concurrent = false) => drainRuntimeAuthFailureReportOutboxItems({
+          outboxDir, nowMs: () => NOW,
+          deliver: async item => {
+            if (concurrent) {
+              const foreign = reportingPid === bystander.pid;
+              (foreign ? foreignStarted : ownerStarted).resolve();
+              await (foreign ? ownerStarted : foreignStarted).promise;
+            }
+            const response = await intake({
+              reportingPid, reportId: item.reportId, sessionId: item.sessionId,
+              switchesThisTurn: item.switchesThisTurn,
+              ...(item.resumePromptMode ? { resumePromptMode: item.resumePromptMode } : {}),
+              classification: item.classification,
+            });
+            // daemonPost wraps a non-2xx body under response.
+            const envelope = response.ok ? response : { errorCode: response.errorCode, response };
+            return { status: resolveRuntimeAuthFailureReportOutboxDelivery({ expectedReportId: item.reportId, response: envelope }) };
+          },
+        });
+        const retry = { delivered: 0, dropped: 0, retried: 1 };
+        expect(await legacyDrain(bystander.pid)).toEqual(retry);
+        expect(await readRuntimeAuthFailureReportOutboxItems({ outboxDir })).toMatchObject([{ reportId }]);
+        expect(scheduler.readForSession(sessionId)).toEqual([]);
+        if (!options.unmarkedReport) {
+          expect(await drain()).toEqual({ delivered: 1, dropped: 0, retried: 0 });
+        } else {
+          const [foreign, owner] = await Promise.all([
+            legacyDrain(bystander.pid, true), legacyDrain(tracked.pid, true),
+          ]);
+          expect(foreign).toEqual(retry);
+          expect(owner).toEqual({ delivered: 1, dropped: 0, retried: 0 });
+        }
         expect(await readRuntimeAuthFailureReportOutboxItems({ outboxDir })).toEqual([]);
       } else {
         expect(await intake({ sessionId, reportingPid: tracked.pid, reportId, classification: report }))

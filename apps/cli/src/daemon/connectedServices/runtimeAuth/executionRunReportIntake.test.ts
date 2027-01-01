@@ -87,6 +87,14 @@ describe('execution-run runtime auth report intake', () => {
     expect(restartSession).not.toHaveBeenCalled();
   });
 
+  it('keeps a foreign drainer from switching the run pool', async () => {
+    const { intake, classification, groups, restartSession } = fixture();
+    await expect(intake({ sessionId: 'execution_run:child', reportingPid: 43, classification }))
+      .resolves.toEqual({ ok: false, errorCode: 'connected_service_runtime_auth_recovery_intake_failed' });
+    expect(groups.get('child-pool')).toEqual(authGroup('child-pool'));
+    expect(restartSession).not.toHaveBeenCalled();
+  });
+
   it('returns the shared pool exhaustion disposition without arming session recovery', async () => {
     const { intake, classification, groups, restartSession } = fixture();
     const child = groups.get('child-pool')!;
@@ -134,7 +142,7 @@ describe('execution-run runtime auth report intake', () => {
     expect(groups.get('child-pool')).toEqual(authGroup('child-pool'));
   });
 
-  it('routes a registered run report through the real pool decision without parent session recovery', async () => {
+  it.each([undefined, 42])('routes a registered run report from PID %s without parent session recovery', async reportingPid => {
     const { groups, restartSession, intake, classification } = fixture();
     const app = createDaemonControlApp({
       getChildren: () => [], machineId: 'machine', stopSession: async () => ({ status: 'not_found' }),
@@ -146,7 +154,7 @@ describe('execution-run runtime auth report intake', () => {
       const response = await app.inject({
         method: 'POST', url: '/connected-service-runtime-auth/failure',
         headers: { 'x-happier-daemon-token': 'token' },
-        payload: { sessionId: 'execution_run:child', classification },
+        payload: { sessionId: 'execution_run:child', reportingPid, classification },
       });
       expect(response.statusCode).toBe(200);
       expect(response.json()).toMatchObject({

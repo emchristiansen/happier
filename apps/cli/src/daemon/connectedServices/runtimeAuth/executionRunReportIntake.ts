@@ -21,6 +21,12 @@ export function createExecutionRunRuntimeAuthFailureReportIntake(input: Readonly
     if (input.isShuttingDown()) {
       return { ok: true, result: { status: 'daemon_lifecycle_unavailable', reason: 'recovery_deferred_shutdown' } };
     }
+    // Older outbox entries omit the PID. Only this exact run registration
+    // may supply it, and an explicit PID must match the host runner.
+    const runnerPid = registration.target.pid;
+    if (!(runnerPid > 0) || (body.reportingPid ?? runnerPid) !== runnerPid) {
+      return { ok: false, errorCode: 'connected_service_runtime_auth_recovery_intake_failed' };
+    }
     const reported = body.classification;
     const binding = registration.target.activeBindings.find((candidate) => candidate.serviceId === reported.serviceId);
     if (

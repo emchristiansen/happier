@@ -562,7 +562,12 @@ export function createRuntimeAuthFailureReportIntake({
       });
       // A rejected report must never reach a handler that could reauthorize
       // the tuple without the reporting PID. An adoption needs durable custody.
-      if (adoptedSuccessor) return { ok: false, errorCode: 'connected_service_runtime_auth_recovery_intake_failed' };
+      // Legacy drainers send their own PID for any session in the shared
+      // outbox. A superseded response would let them delete another runner's
+      // report before its owner or the daemon can take custody.
+      if (adoptedSuccessor || ('reportingPidRejected' in sourceAuthorization && sourceAuthorization.reportingPidRejected)) {
+        return { ok: false, errorCode: 'connected_service_runtime_auth_recovery_intake_failed' };
+      }
       return ok(sourceAuthorization);
     }
     classification = applyAuthorizedRuntimeAuthFailureSourceBinding(classification, sourceAuthorization);

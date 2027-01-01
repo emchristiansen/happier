@@ -274,6 +274,7 @@ export type RuntimeAuthRecoverySuperseded = Readonly<{
   status: 'recovery_superseded';
   reason: 'source_tuple_unavailable' | 'source_tuple_mismatch';
   replacementAdopted?: true;
+  reportingPidRejected?: true;
   serviceId: string;
   groupId: string | null;
   profileId: string | null;
@@ -329,7 +330,7 @@ export async function authorizeConnectedServiceRuntimeAuthFailureSource(input: R
   if (input.classification && reportingPid !== undefined
     && (!tracked || !reportingPid || reportingPid !== readTrackedSessionRunner(tracked).pid)) {
     return {
-      status: 'recovery_superseded', reason: 'source_tuple_mismatch',
+      status: 'recovery_superseded', reason: 'source_tuple_mismatch', reportingPidRejected: true,
       serviceId: input.classification.serviceId, groupId: input.classification.groupId,
       profileId: input.classification.profileId,
     };

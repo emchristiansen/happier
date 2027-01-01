@@ -813,7 +813,7 @@ describe('createDaemonControlApp connected-service runtime auth handling', () =>
           profileId: 'spent', credentialRevision: binding.credentialRevision, groupGeneration: 7,
           resetsAtMs: null, planType: null, rateLimits: null, source: 'stable_provider_message' },
       });
-      expect(result).toMatchObject({ ok: true, result: { status: 'recovery_superseded' } });
+      expect(result).toEqual({ ok: false, errorCode: 'connected_service_runtime_auth_recovery_intake_failed' });
       expect(scheduler.readForSession(sessionId)).toEqual([]);
     } finally {
       scheduler.dispose();
