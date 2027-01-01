@@ -60,7 +60,7 @@ describe('runCodexLocalModePass', () => {
       formatError: (error: unknown) => String(error),
     });
 
-    expect(result).toEqual({ type: 'exit' });
+    expect(result).toEqual({ type: 'exit', code: 0 });
   });
 
   it('returns remote with resume id after local launcher switch', async () => {

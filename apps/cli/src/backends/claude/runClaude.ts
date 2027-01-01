@@ -70,7 +70,7 @@ import { initializeBackendApiContext } from '@/agent/runtime/initializeBackendAp
 import { ClaudeLocalPermissionBridge } from '@/backends/claude/localPermissions/localPermissionBridge';
 import { isClaudeLocalPermissionBridgeNeeded, routeClaudePermissionHook } from './localPermissions/routeClaudePermissionHook';
 import { formatErrorForUi } from '@/ui/formatErrorForUi';
-import { registerRunnerTerminationHandlers } from '@/agent/runtime/runnerTerminationHandlers';
+import { finishRunnerSession, registerRunnerTerminationHandlers } from '@/agent/runtime/runnerTerminationHandlers';
 import { settleClaudeRunnerLoop, type ClaudeRunnerLoopSettlement } from './claudeRunnerLoopSettlement';
 import { createClaudeShouldTerminateOnUnhandledRejection } from './claudeUnhandledRejectionPolicy';
 import { requestClaudeExplicitRunnerStop } from './claudeExplicitRunnerStop';
@@ -1207,7 +1207,7 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
         const terminationHandlers = registerRunnerTerminationHandlers({
             process,
             exit: (code) => process.exit(code),
-            sessionExitReport: { sessionId: session.sessionId },
+            sessionExitReport: { get sessionId() { return session.sessionId; } },
             onTerminationRequested: () => {
                 terminationRequested = true;
                 session.beginRuntimeTermination?.();
@@ -1486,6 +1486,7 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
         throw loopError;
     }
 
+    if (exitCode === 0) await finishRunnerSession(session.sessionId);
     // Exit with the code from Claude
     process.exit(exitCode);
     } finally {
@@ -2400,7 +2401,7 @@ async function runClaudeLocalFastStart(credentials: Credentials, options: StartO
         const terminationHandlers = registerRunnerTerminationHandlers({
             process,
             exit: (code) => process.exit(code),
-            sessionExitReport: { sessionId: coordinator.artifacts.deferredSession.sessionId },
+            sessionExitReport: { get sessionId() { return coordinator.artifacts.deferredSession.sessionId; } },
             onTerminationRequested: () => {
                 terminationRequested = true;
                 coordinator.artifacts.deferredSession.beginRuntimeTermination?.();
@@ -2470,6 +2471,7 @@ async function runClaudeLocalFastStart(credentials: Credentials, options: StartO
         throw spawnError;
     }
 
+    if (exitCode === 0) await finishRunnerSession(coordinator.artifacts.deferredSession.sessionId);
     process.exit(exitCode);
     } finally {
         try {

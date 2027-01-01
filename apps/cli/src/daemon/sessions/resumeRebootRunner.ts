@@ -54,17 +54,23 @@ export async function resumeRebootRunner(input: {
     }
   }
   if (!current() || !await input.present()) return 'retry';
-  if (input.entry.interrupted && turnId && rawSession.latestTurnStatus !== 'completed') {
+  if (input.entry.interrupted && turnId) {
+    if (rawSession.latestTurnId === turnId && rawSession.latestTurnStatus === 'completed') return 'restored';
+    let completed = false;
     const dispatcher = createConnectedServiceContinuationMessageDispatcher({ credentials });
-    await dispatcher.enqueueInterruptedOriginContinuation({
+    const admission = await dispatcher.enqueueInterruptedOriginContinuation({
       sessionId,
       attemptId: CREDENTIAL_INTERRUPTION,
       interruptedOriginId: turnId,
       interruption: 'forced_turn_cancelled',
       resumePromptMode: 'standard',
-      isCurrent: ({ rawSession: latest }) => current() && latest.archivedAt == null
-        && latest.latestTurnId === turnId && latest.latestTurnStatus !== 'completed',
+      isCurrent: ({ rawSession: latest }) => {
+        if (!current() || latest.archivedAt != null || latest.latestTurnId !== turnId) return false;
+        completed = latest.latestTurnStatus === 'completed';
+        return !completed;
+      },
     });
+    if (!completed && admission.status !== 'enqueued') return 'retry';
   }
   return 'restored';
 }

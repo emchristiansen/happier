@@ -54,7 +54,7 @@ it('restores the native thread with its pool and offers the interrupted turn und
 it('does not acknowledge a missing runner or prompt over newer work', async () => {
   expect(await resumeRebootRunner({ ...input, present: async () => false })).toBe('retry');
   network.fetch.mockResolvedValue({ ...raw, latestTurnId: 'next' });
-  expect(await resumeRebootRunner(input)).toBe('restored');
+  expect(await resumeRebootRunner(input)).toBe('retry');
   expect(network.enqueue).not.toHaveBeenCalled();
 });
 
@@ -76,7 +76,7 @@ it('retains an accepted launch whose webhook failed before readiness', async () 
 
 it('never queues a completed turn even when the durable record still names it', async () => {
   network.fetch.mockResolvedValue({ ...raw, latestTurnStatus: 'completed' });
-  await resumeRebootRunner(input);
+  expect(await resumeRebootRunner(input)).toBe('restored');
   expect(network.enqueue).not.toHaveBeenCalled();
 });
 
@@ -100,7 +100,8 @@ it('shares Pending admission for the same interruption with credential recovery'
 
 it.each([null, 'turn'])('does not replay a completed live turn with latest id %s', async latestTurnId => {
   network.fetch.mockResolvedValue({ ...raw, latestTurnId, latestTurnStatus: 'completed' });
-  await resumeRebootRunner({ ...input, alreadyRunning: true });
+  const result = await resumeRebootRunner({ ...input, alreadyRunning: true });
+  expect(result).toBe(latestTurnId === 'turn' ? 'restored' : 'retry');
   expect(input.spawn).not.toHaveBeenCalled();
   expect(network.enqueue).not.toHaveBeenCalled();
 });
@@ -112,6 +113,13 @@ it('requires a durable interruption even when a turn id is present', async () =>
 
 it('rechecks completion just before Pending admission', async () => {
   network.fetch.mockResolvedValueOnce(raw).mockResolvedValue({ ...raw, latestTurnStatus: 'completed' });
-  await resumeRebootRunner(input);
+  expect(await resumeRebootRunner(input)).toBe('restored');
   expect(network.enqueue).not.toHaveBeenCalled();
+});
+
+it('keeps the interruption when Pending suppresses the matching turn', async () => {
+  network.enqueue.mockResolvedValueOnce({ didWrite: false, terminal: false, suppressed: true });
+  expect(await resumeRebootRunner(input)).toBe('retry');
+  expect(await resumeRebootRunner({ ...input, alreadyRunning: true })).toBe('restored');
+  expect(network.enqueue.mock.calls[0]![0].body.localId).toBe(network.enqueue.mock.calls[1]![0].body.localId);
 });

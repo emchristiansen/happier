@@ -32,7 +32,7 @@ import { createSessionMetadata, type CreateSessionMetadataOptions } from '@/agen
 import { createStartupMetadataOverrides } from '@/agent/runtime/createStartupMetadataOverrides';
 import { initializeBackendApiContext } from '@/agent/runtime/initializeBackendApiContext';
 import { initializeBackendRunSession, type InitializeBackendRunSessionOptions } from '@/agent/runtime/initializeBackendRunSession';
-import { registerRunnerTerminationHandlers, type RunnerTerminationHandlerRegistration } from '@/agent/runtime/runnerTerminationHandlers';
+import { finishRunnerSession, registerRunnerTerminationHandlers, type RunnerTerminationHandlerRegistration } from '@/agent/runtime/runnerTerminationHandlers';
 import type { RunnerTerminationEvent } from '@/agent/runtime/runnerTerminationOutcome';
 import { runPermissionModePromptLoop, type DescribeUnavailableRuntimeReset, type ProviderStartupControls, type ReadyNotificationTurnContext } from '@/agent/runtime/runPermissionModePromptLoop';
 import { getSessionNotificationTitle } from '@/agent/runtime/readyNotificationContext';
@@ -487,6 +487,7 @@ export async function runStandardAcpProvider(
       messageBuffer,
       logPath: process.env.DEBUG ? logger.getLogPath() : undefined,
       onExit: async () => {
+        await finishRunnerSession(session.sessionId);
         shouldExit = true;
         await handleAbort({ sessionEnding: true });
       },
@@ -714,7 +715,7 @@ export async function runStandardAcpProvider(
   const registeredTerminationHandlers = registerRunnerTerminationHandlers({
     process,
     exit: (code) => process.exit(code),
-    sessionExitReport: { sessionId: session.sessionId },
+    sessionExitReport: { get sessionId() { return session.sessionId; } },
     onTerminationRequested: () => {
       session.beginRuntimeTermination?.();
       void closeProviderInputAdmission();

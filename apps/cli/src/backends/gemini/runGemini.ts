@@ -58,7 +58,7 @@ import {
 import { createStartupMetadataOverrides } from '@/agent/runtime/createStartupMetadataOverrides';
 import { initializeBackendRunSession } from '@/agent/runtime/initializeBackendRunSession';
 import { initializeBackendApiContext } from '@/agent/runtime/initializeBackendApiContext';
-import { registerRunnerTerminationHandlers } from '@/agent/runtime/runnerTerminationHandlers';
+import { finishRunnerSession, registerRunnerTerminationHandlers } from '@/agent/runtime/runnerTerminationHandlers';
 import { initializeRuntimeOverridesSynchronizer } from '@/agent/runtime/runtimeOverridesSynchronizer';
 import { resolvePermissionModeSeedForAgentStart } from '@/settings/permissions/permissionModeSeed';
 import { shouldSendReadyPushNotification } from '@/settings/notifications/notificationsPolicy';
@@ -631,6 +631,7 @@ export async function runGemini(opts: {
     initialModel: initialDisplayedModel,
     onExit: async () => {
       logger.debug('[gemini]: Exiting agent via Ctrl-C');
+      await finishRunnerSession(session.sessionId);
       shouldExit = true;
       firstInputLifetime.abort();
       await handleAbort();
@@ -672,7 +673,7 @@ export async function runGemini(opts: {
   terminationHandlers = registerRunnerTerminationHandlers({
     process,
     exit: (code) => process.exit(code),
-    sessionExitReport: { sessionId: session.sessionId },
+    sessionExitReport: { get sessionId() { return session.sessionId; } },
     onTerminationRequested: () => {
       session.beginRuntimeTermination?.();
       firstInputLifetime.abort();

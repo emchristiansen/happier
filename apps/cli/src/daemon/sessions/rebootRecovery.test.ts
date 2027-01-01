@@ -15,7 +15,7 @@ function fixture() {
   dirs.push(directory);
   const report = vi.fn();
   const isRunning = vi.fn(async () => false);
-  const open = () => createRebootRecovery({ directory, report, warn: vi.fn(), isRunning });
+  const open = () => createRebootRecovery({ directory, report, warn: vi.fn(), isRunning, getActiveRegisteredRunner: async () => null });
   return { open, directory, report, isRunning };
 }
 
@@ -43,10 +43,11 @@ describe.runIf(process.platform === 'linux')('runner reboot recovery', () => {
     open().register('busy', 'turn');
     isRunning.mockResolvedValue(true);
     const resume = vi.fn(async () => 'restored' as const);
-    await open().drain(resume);
+    const daemon = open();
+    expect(await daemon.drain(resume)).toBe(true);
     expect(resume).not.toHaveBeenCalled();
     isRunning.mockResolvedValue(false);
-    await open().drain(resume);
+    await daemon.drain(resume);
     expect(resume).toHaveBeenCalledWith(expect.objectContaining({ turnId: 'turn', interrupted: true }), expect.any(Function), false);
   });
 

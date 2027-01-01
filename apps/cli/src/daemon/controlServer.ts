@@ -837,6 +837,7 @@ export function createDaemonControlApp({
   handleConnectedServiceRuntimeAuthFailure,
   authorizeConnectedServiceRuntimeAuthFailure,
   resolveConnectedServiceRuntimeAuthResumePromptMode,
+  finishSession,
   handleClaudeProviderTaskActivity,
   handleConnectedServiceTurnLifecycle,
   handleConnectedServiceUsageLimitWaitResumeCancel,
@@ -919,6 +920,7 @@ export function createDaemonControlApp({
   // stopping), runtime-auth recovery handlers MUST NOT run switch/restart/continuation:
   // post-shutdown work can never reach provider-outcome proof and races a dying endpoint.
   isShuttingDown?: () => boolean;
+  finishSession?: (sessionId: string, pid: number) => void;
   handleClaudeProviderTaskActivity?: (report: { sessionId: string; pid: number }) => void;
   handleConnectedServiceTurnLifecycle?: (
     input: ConnectedServiceTurnLifecycleRequestBody & {
@@ -1993,6 +1995,18 @@ export function createDaemonControlApp({
     }
   });
 
+  // The reporting runner is already exiting. Do not signal it or wait for its exit here.
+  typed.post('/session-finished', {
+    schema: {
+      body: z.object({ sessionId: z.string().trim().min(1), pid: z.number().int().positive() }),
+      response: { 200: z.object({ ok: z.boolean() }), 401: authSchema401 },
+    },
+    preHandler: requireAuth,
+  }, async ({ body }) => {
+    finishSession?.(body.sessionId, body.pid);
+    return { ok: Boolean(finishSession) };
+  });
+
   // Stop specific session
   typed.post('/stop-session', {
     schema: {
@@ -2501,6 +2515,7 @@ export function startDaemonControlServer({
   handleConnectedServiceRuntimeAuthFailure,
   authorizeConnectedServiceRuntimeAuthFailure,
   resolveConnectedServiceRuntimeAuthResumePromptMode,
+  finishSession,
   handleClaudeProviderTaskActivity,
   handleConnectedServiceTurnLifecycle,
   handleConnectedServiceUsageLimitWaitResumeCancel,
@@ -2573,6 +2588,7 @@ export function startDaemonControlServer({
   runtimeAuthRecoveryScheduler?: RuntimeAuthRecoverySchedulerForControlServer;
   runtimeAuthFailureReportIntake?: (body: RuntimeAuthFailureReportBody) => Promise<RuntimeAuthFailureReportResult>;
   isShuttingDown?: () => boolean;
+  finishSession?: (sessionId: string, pid: number) => void;
   handleClaudeProviderTaskActivity?: (report: { sessionId: string; pid: number }) => void;
   handleConnectedServiceTurnLifecycle?: (
     input: ConnectedServiceTurnLifecycleRequestBody & {
@@ -2647,6 +2663,7 @@ export function startDaemonControlServer({
       handleConnectedServiceRuntimeAuthFailure,
       authorizeConnectedServiceRuntimeAuthFailure,
       resolveConnectedServiceRuntimeAuthResumePromptMode,
+      finishSession,
       handleClaudeProviderTaskActivity,
       handleConnectedServiceTurnLifecycle,
       handleConnectedServiceUsageLimitWaitResumeCancel,

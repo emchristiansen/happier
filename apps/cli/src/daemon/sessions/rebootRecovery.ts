@@ -52,10 +52,17 @@ function persist(directory: string, sessionId: string, value: RebootRunner | nul
   try { fsyncSync(fd); } finally { closeSync(fd); }
 }
 
+// Runners can outlive the daemon. When there is no control endpoint, the runner
+// must still be able to retire its own intent before leaving.
+export function retireRunnerIntent(directory: string, sessionId: string) {
+  persist(directory, sessionId, null);
+}
+
 export function createRebootRecovery(input: {
   directory: string;
   concurrency?: number;
   isRunning: (sessionId: string) => Promise<boolean>;
+  getActiveRegisteredRunner: (sessionId: string) => Promise<TrackedSession | null>;
   report: (error: SessionIntentError, sessionId?: string) => void;
   warn: (reason: string, sessionId: string) => void;
 }) {
@@ -96,7 +103,7 @@ export function createRebootRecovery(input: {
   }
   function cancel(sessionId: string) {
     if (!records.has(sessionId)) return;
-    durable('remove', () => persist(input.directory, sessionId, null), sessionId);
+    durable('remove', () => retireRunnerIntent(input.directory, sessionId), sessionId);
     records.delete(sessionId);
     pending.delete(sessionId);
   }
@@ -112,7 +119,7 @@ export function createRebootRecovery(input: {
       register(id, tracked.activeTurnId);
       const item = records.get(id);
       if (!item) return;
-      if (!item.interrupted) pending.delete(id);
+      // Recheck the adopted process at connection time. It can die during startup.
       if (item.turnId && !item.interrupted) tracked.activeTurnId = item.turnId;
       else delete tracked.activeTurnId;
     },
@@ -132,9 +139,16 @@ export function createRebootRecovery(input: {
           // A lock may prove the runner survived even if no PID marker was adopted.
           const running = await input.isRunning(id);
           if (!ready() || !pending.has(id) || records.get(id) !== saved) return;
-          if (running && !saved.interrupted) {
-            pending.delete(id);
-            return;
+          if (running) {
+            // A lock or accepted child fences duplicate spawns, but can still fail its webhook.
+            const registered = await input.getActiveRegisteredRunner(id);
+            if (!registered || !ready() || !pending.has(id) || records.get(id) !== saved) return;
+            // A competing Resume can supply the new runner, but only a surviving
+            // runner can still be executing the turn recorded before startup.
+            if (!saved.interrupted && (!saved.turnId || registered.reattachedFromDiskMarker)) {
+              pending.delete(id);
+              return;
+            }
           }
           // Persist interruption before launching. A second daemon may adopt
           // the replacement before the first one has reached Pending admission.

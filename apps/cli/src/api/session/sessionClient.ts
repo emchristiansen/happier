@@ -6135,7 +6135,7 @@ export class ApiSessionClient extends EventEmitter {
         requestedAction?: PendingRequestedActionV1,
         acpPromptStopReason?: StopReason,
     ): Promise<ConnectedServiceTurnLifecycleResult | null> {
-        if (!this.startedByDaemonProcess) return null;
+        // Terminal runners register with the same daemon and own turns there too.
         if (event === 'assistant_message_end' && terminalStatus === 'completed') {
             recordRuntimeAuthProviderCompletion(this.sessionId);
         }

@@ -58,7 +58,7 @@ import { registerKillSessionHandler } from '@/rpc/handlers/killSession';
 import { delay } from "@/utils/time";
 import { stopCaffeinate } from '@/integrations/caffeinate';
 import { formatErrorForUi } from '@/ui/formatErrorForUi';
-import { registerRunnerTerminationHandlers } from '@/agent/runtime/runnerTerminationHandlers';
+import { finishRunnerSession, registerRunnerTerminationHandlers } from '@/agent/runtime/runnerTerminationHandlers';
 import {
     createSessionProviderInputConsumer,
     type SessionProviderInputConsumerSession,
@@ -1614,6 +1614,7 @@ export async function runCodex(opts: {
                 configOverrides: codexConfigOverrides,
             }));
         if (localResult.type === 'exit') {
+            if (localResult.code === 0) await finishRunnerSession(session.sessionId);
             await cleanupRunResourcesOnce();
             return;
         }
@@ -1836,7 +1837,7 @@ export async function runCodex(opts: {
     const terminationHandlers = registerRunnerTerminationHandlers({
         process,
         exit: (code) => process.exit(code),
-        sessionExitReport: { sessionId: session.sessionId },
+        sessionExitReport: { get sessionId() { return session.sessionId; } },
         onTerminationRequested: () => {
             session.beginRuntimeTermination?.();
             firstInputLifetime.abort();
@@ -1976,6 +1977,7 @@ export async function runCodex(opts: {
         stdin: process.stdin,
         onExit: async () => {
             logger.debug('[codex]: Exiting agent via Ctrl-C');
+            await finishRunnerSession(session.sessionId);
             shouldExit = true;
             firstInputLifetime.abort();
             await handleAbort();
@@ -2235,7 +2237,7 @@ export async function runCodex(opts: {
         // continue, and the session's pending input stays on the server for the next runner
         // instead of being claimed by one with no provider.
         const endRunnerOnProviderExit = (): void => {
-            terminationHandlers.requestTermination({ kind: 'exit', code: 0 });
+            terminationHandlers.requestTermination({ kind: 'exit', code: 0, providerExited: true });
         };
         if (useCodexSharedControl) {
             codexSharedAppServer = await createCodexSharedAppServer({
@@ -2695,6 +2697,7 @@ export async function runCodex(opts: {
                 });
 
                 if (localPass.type === 'exit') {
+                    if (localPass.code === 0) await finishRunnerSession(session.sessionId);
                     shouldExit = true;
                     break;
                 }

@@ -32,6 +32,8 @@ export interface TrackedSession {
   spawnOptions?: SpawnSessionOptions;
   /** Positive in-memory custody from accepted launch; never restored from markers or metadata. */
   spawnOptionsCustody?: 'accepted_live_launch';
+  /** Set only by successful webhook finalization. Follows a promoted runner, never a reused PID. */
+  registeredLaunchSessionId?: string;
   /** Vendor resume id (e.g. Claude/Codex session id) supplied/derived at spawn time. */
   vendorResumeId?: string;
   /** Exact session-owned foreground turn currently open in this runner. */

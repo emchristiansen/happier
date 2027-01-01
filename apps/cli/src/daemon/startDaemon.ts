@@ -3385,9 +3385,23 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
 
         logger.debug('[DAEMON RUN] Running startup session reattach scan');
         const startupReattachResult = await reattachTrackedSessionsFromMarkers({ pidToTrackedSession, credentials });
+        // Accepted existing-session launches already carry an ID. Their final webhook
+        // outcome, not that ID, establishes registration for this particular child.
+        const getActiveRegisteredRunner = async (sessionId: string) => {
+          const tracked = getCurrentChildren().find(child => trackedSessionMatchesSessionIdInDaemon(child, sessionId));
+          if (!tracked) return null;
+          await tracked.startupCustody?.finalization;
+          const registered = tracked.spawnOptionsCustody === 'accepted_live_launch'
+            ? tracked.registeredLaunchSessionId === sessionId
+            : tracked.happySessionId === sessionId && Boolean(tracked.reattachedFromDiskMarker || tracked.happySessionMetadataFromLocalWebhook);
+          if (!registered || await classifyTrackedSessionRunnerPresence({ tracked }) !== 'present') return null;
+          if (pidToTrackedSession.get(tracked.pid) !== tracked || tracked.stopRequestedAtMs !== undefined) return null;
+          return tracked;
+        };
         const rebootRecovery = createRebootRecovery({
           directory: dirname(configuration.daemonStateFile),
           isRunning: isSessionRunnerActive,
+          getActiveRegisteredRunner,
           concurrency: configuration.daemonReattachCatchUpConcurrency,
           report: (error, sessionId) => logger.infoFile('[DAEMON RUN] Session intent persistence error', { error, sessionId }),
           warn: (reason, sessionId) => logger.warn('[DAEMON RUN] Reboot recovery', { reason, sessionId }),
@@ -5287,6 +5301,10 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                   }
                 }
                 if (resolved.type === 'success' && observedSpawnExit) resolved = exitedBeforeFinalizationResult();
+                if (resolved.type === 'success' && resolved.sessionId) {
+                  const registered = pidToTrackedSession.get(params.webhookCompletion.getCurrentPid());
+                  if (registered) registered.registeredLaunchSessionId = resolved.sessionId;
+                }
                 daemonSpawnAttemptRegistry.settle(trackedSpawnOptions.spawnNonce ?? '', resolved);
                 await nudgeAttachedExistingSessionPendingQueue({
                   requestedExistingSessionId: normalizedExistingSessionId,
@@ -8749,6 +8767,11 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
       machineId,
       runtimeId,
       stopSession,
+      finishSession: (sessionId, pid) => {
+        const owners = getCurrentChildren().filter(child => trackedSessionMatchesSessionIdInDaemon(child, sessionId));
+        if (owners.some(child => readTrackedSessionRunner(child).pid !== pid)) return;
+        rebootRecovery.cancel(sessionId);
+      },
       prepareStopSession: prepareStopSessionForDaemonStop,
       handleSessionPendingQueueWake: async ({ sessionId }) => {
         if (shutdownInitiated || connectedServiceQuotaProducersQuiesced) {
@@ -11189,11 +11212,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                       isCurrent, trackReplacement: () => {},
                     }),
                     resolveSpawn: async nonce => daemonSpawnAttemptRegistry.resolve(nonce),
-                    present: async () => {
-                      const tracked = getCurrentChildren().find(child => trackedSessionMatchesSessionIdInDaemon(child, entry.sessionId));
-                      await tracked?.startupCustody?.finalization;
-                      return isCurrent() && await isSessionRunnerActive(entry.sessionId);
-                    },
+                    present: async () => Boolean(await getActiveRegisteredRunner(entry.sessionId)) && isCurrent(),
                   });
                 }, ready).catch(error => {
                   logger.infoFile('[DAEMON RUN] Recovery persistence failed, retrying', { error });
