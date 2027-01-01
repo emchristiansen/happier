@@ -1590,6 +1590,50 @@ describe('startDaemon spawn resume wiring (integration)', () => {
     }
   });
 
+  it.runIf(process.platform === 'linux')('resumes a prior boot runner on connect without a pending message', async () => {
+    if (ORIGINAL_PLATFORM_DESCRIPTOR) Object.defineProperty(process, 'platform', ORIGINAL_PLATFORM_DESCRIPTOR);
+    const busEnv = createEnvKeyScope(['DBUS_SESSION_BUS_ADDRESS', 'HAPPIER_DAEMON_SPAWN_SELF_MIGRATE_CGROUP']);
+    busEnv.patch({ DBUS_SESSION_BUS_ADDRESS: '', HAPPIER_DAEMON_SPAWN_SELF_MIGRATE_CGROUP: '1' });
+    const { configuration } = await import('@/configuration');
+    const originalFile = configuration.daemonStateFile;
+    const file = join(activeServerFixture.temporaryDirectory, 'reboot-sessions-v1.json');
+    const sessionId = 'sess_plain';
+    await writeFile(file, JSON.stringify({ bootId: 'previous', live: [{ sessionId, turnId: null }], pending: [] }));
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+    const previous = process.env.HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED;
+    let run: Promise<void> | undefined;
+    try {
+      process.env.HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED = 'false';
+      Object.defineProperty(configuration, 'daemonStateFile', { value: join(activeServerFixture.temporaryDirectory, 'daemon.state.json') });
+      vi.mocked(fetchSessionByIdCompat).mockResolvedValue(createSessionRecordFixture({
+        id: sessionId, seq: 12, active: false, encryptionMode: 'plain', dataEncryptionKey: null,
+        metadata: JSON.stringify({ machineId: 'machine-1', flavor: 'codex', codexSessionId: 'vendor-plain-1', path: '/tmp' }),
+        machineId: 'machine-1', path: '/tmp', pendingCount: 0,
+      }));
+      sessionRunnerActivityBoundaryMocks.readProcessRunState.mockResolvedValue('servable');
+      harness.apiMachine.connect.mockImplementationOnce((params?: { onConnect?: () => void | Promise<void> }) => {
+        void params?.onConnect?.();
+      });
+      const { startDaemon } = await import('./startDaemon');
+      run = startDaemon();
+      await vi.waitFor(() => expect(spawnHappyCLI).toHaveBeenCalledTimes(1), { timeout: 60_000 });
+      expect(spawnHappyCLI.mock.calls[0]?.[0]).toEqual(expect.arrayContaining(['--existing-session', sessionId, '--resume', 'vendor-plain-1']));
+      await vi.waitFor(async () => {
+        expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject({ live: [{ sessionId }], pending: [] });
+      }, { timeout: 60_000 });
+    } finally {
+      if (run) {
+        harness.requestShutdown('happier-cli');
+        await run.catch(() => {});
+      }
+      busEnv.restore();
+      Object.defineProperty(configuration, 'daemonStateFile', { value: originalFile });
+      if (previous === undefined) delete process.env.HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED;
+      else process.env.HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED = previous;
+      await restoreDaemonExitBoundary(exitSpy);
+    }
+  }, 150_000);
+
   it('recovers a waiting exact-machine activation from one reconnect scan without a live hint', async () => {
     const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
     const refreshEnvOriginal = process.env.HAPPIER_CONNECTED_SERVICES_REFRESH_ENABLED;
