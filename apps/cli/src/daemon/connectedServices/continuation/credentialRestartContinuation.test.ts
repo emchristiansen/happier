@@ -138,7 +138,7 @@ describe('credential-refresh restart continuation', () => {
     expect(sendMessage).not.toHaveBeenCalled();
   });
 
-  it('derives the Pending local id from the retired runner and turn, so a repeat cannot queue a second continuation', async () => {
+  it('reuses the Pending local id across runner replacements, so a repeat cannot queue a second continuation', async () => {
     const first = await restartAndContinue({
       trackedActiveTurnId: 'session-turn:open',
       readServerSession: async () => null,
@@ -229,9 +229,10 @@ describe('credential-refresh restart continuation', () => {
       work: { kind: 'interrupted', evidence: 'daemon_tracked_turn', interruptedOriginId: turnId,
         latestTurnAtSignal: { kind: 'read', turnId } },
     });
-    expect(ids.size).toBe(3);
+    // Runner replacement and boot recovery share the same turn across services.
+    expect(ids.size).toBe(2);
     turnId = 'later';
     await retry();
-    expect(ids.size).toBe(4);
+    expect(ids.size).toBe(3);
   });
 });

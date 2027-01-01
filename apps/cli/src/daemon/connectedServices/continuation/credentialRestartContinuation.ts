@@ -127,7 +127,7 @@ export async function continueSessionAfterCredentialRestart(input: Readonly<{
     attemptId: `credential-restart:${input.previousPid}`,
     interruptedOriginId: input.work.interruptedOriginId,
     interruption: 'forced_turn_cancelled',
-    claudeCredentialRestart: input.serviceId === 'claude-subscription',
+    runnerRestart: true,
     resumePromptMode: input.resumePromptMode,
     customResumePrompt: input.customResumePrompt,
   });

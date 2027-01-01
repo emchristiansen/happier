@@ -196,7 +196,6 @@ export function createOnHappySessionWebhook(params: Readonly<{
   writeSessionMarkerFn?: typeof writeSessionMarker;
   getParentPidFn?: (pid: number) => Promise<number | null> | number | null;
   readCredentialsFn?: typeof readCredentials;
-  registerRunner?: (sessionId: string, newRunner?: boolean) => void;
   onTrackedSessionReady?: (tracked: TrackedSession) => Promise<void> | void;
   onTrackedSessionReported?: (tracked: TrackedSession) => Promise<void> | void;
 }>): (sessionId: string, sessionMetadata: Metadata, report?: SessionStartedRunnerReport) => Promise<void> {
@@ -270,9 +269,6 @@ export function createOnHappySessionWebhook(params: Readonly<{
         logger.infoFile('[DAEMON RUN] Warning: ignored a positively dead untracked daemon session report', { pid });
         return;
       }
-    }
-    if (!isPlaceholderSessionId && trackedForPid?.stopRequestedAtMs === undefined && !trackedForPid?.reportMarkerCustody?.retiring) {
-      params.registerRunner?.(sessionId, !trackedForPid);
     }
     if (trackedForPid) {
       adoptReportedSessionRunnerIdentity(trackedForPid, pid);

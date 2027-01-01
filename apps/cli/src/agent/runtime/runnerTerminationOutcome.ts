@@ -1,5 +1,5 @@
 export type RunnerTerminationReason =
-  | Readonly<{ kind: 'exit'; code: number; providerExited?: boolean }>
+  | Readonly<{ kind: 'exit'; code: number }>
   | Readonly<{ kind: 'signal'; signal: NodeJS.Signals }>
   | Readonly<{ kind: 'killSession' }>
   | Readonly<{ kind: 'unhandledRejection'; reason?: unknown }>

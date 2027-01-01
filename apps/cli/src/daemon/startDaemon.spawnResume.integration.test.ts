@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import { encodeBase64, encrypt } from '@/api/encryption';
 import * as processInstanceBoundary from '@happier-dev/cli-common/processInstance';
 import type { Metadata } from '@/api/types';
-import { access, mkdir, mkdtemp, readdir, readFile, rm, unlink, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { EventEmitter } from 'node:events';
 import { tmpdir } from 'node:os';
@@ -824,10 +824,8 @@ vi.mock('./connectedServices/resolveConnectedServiceAuthForSpawn', async (import
   };
 });
 
-const runnerEnd = vi.hoisted(() => vi.fn<(id: string, pid: number) => void | Promise<void>>());
 vi.mock('./controlClient', async (importOriginal) => ({
   ...await importOriginal<typeof import('./controlClient')>(),
-  notifyDaemonSessionFinished: async (id: string, pid: number) => { await runnerEnd(id, pid); return true; },
   notifyDaemonConnectedServiceTurnLifecycle: (body: Parameters<NonNullable<ReturnType<typeof harness.getTurnLifecycleHandler>>>[0]) =>
     harness.getTurnLifecycleHandler()!(body),
   resolveDaemonSpawnSessionByNonce: vi.fn(async () => ({ status: 'not_found' as const })),
@@ -845,7 +843,6 @@ vi.mock('./controlServer', async (importOriginal) => ({
   ...await importOriginal<typeof import('./controlServer')>(),
   startDaemonControlServer: vi.fn(async ({
     spawnSession,
-    finishSession,
     stopSession,
     prepareStopSession,
     beforeShutdown,
@@ -856,7 +853,6 @@ vi.mock('./controlServer', async (importOriginal) => ({
     handleSessionRunnerStatusGet,
   }: {
     spawnSession: (options: any) => Promise<any>;
-    finishSession: (id: string, pid: number) => void;
     stopSession: (sessionId: string) => Promise<import('./sessions/stopSessionContract').StopSessionResult>;
     prepareStopSession?: (child: any) => Promise<void> | void;
     beforeShutdown?: () => Promise<void>;
@@ -871,7 +867,6 @@ vi.mock('./controlServer', async (importOriginal) => ({
     handleSessionRunnerStatusGet?: (input: { sessionId: string }) => Promise<any>;
     handleSessionPendingQueueWake?: (input: { sessionId: string }) => Promise<import('./sessions/pendingQueueWake').SessionPendingQueueWakeDiagnostic>;
   }) => {
-    runnerEnd.mockImplementation(finishSession);
     harness.setSpawnSession(spawnSession);
     if (runtimeAuthRecoveryScheduler) {
       harness.setRuntimeAuthRecoveryScheduler(runtimeAuthRecoveryScheduler);
@@ -1601,10 +1596,8 @@ describe('startDaemon spawn resume wiring (integration)', () => {
     }
   });
 
-  describe.runIf(process.platform === 'linux')('durable runner startup', () => {
-    it.each(['runner killed', 'daemon SIGKILL', 'explicit Stop', 'PID Stop', 'archived', 'older build', 'interrupted', 'completed', 'write failure',
-      'legacy kill', 'legacy kill stale', 'legacy kill then Resume', 'late webhook', 'late webhook via wrapper', 'early terminal',
-      'runner Kill', 'finish', 'terminal interruption', 'missing projection', 'unregistered process', 'failed competing webhook', 'competing resume', 'provider exit', 'unresponsive daemon'] as const)(
+  describe.runIf(process.platform === 'linux')('relay runner startup', () => {
+    it.each(['runner killed', 'daemon SIGKILL', 'explicit Stop', 'archived', 'older build', 'competing resume', 'survivor', 'retry'] as const)(
       'recovers through daemon startup after %s', async mode => {
         if (ORIGINAL_PLATFORM_DESCRIPTOR) Object.defineProperty(process, 'platform', ORIGINAL_PLATFORM_DESCRIPTOR);
         const env = createEnvKeyScope(['DBUS_SESSION_BUS_ADDRESS', 'HAPPIER_DAEMON_SPAWN_SELF_MIGRATE_CGROUP',
@@ -1616,10 +1609,7 @@ describe('startDaemon spawn resume wiring (integration)', () => {
         const originalHome = configuration.happyHomeDir;
         const childDir = mode === 'daemon SIGKILL' ? process.env.HAPPIER_TEST_CRASH_DAEMON_DIR : undefined;
         const directory = childDir ?? activeServerFixture.temporaryDirectory;
-        const intents = async () => (await readdir(directory)).filter(name => name.startsWith('runner-v1-'));
         const sessionId = 'sess_plain';
-        const lateWebhook = mode.startsWith('late webhook');
-        const legacyKill = mode.startsWith('legacy kill');
         const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
         let run: Promise<void> | undefined;
         const shutdown = async () => {
@@ -1634,7 +1624,6 @@ describe('startDaemon spawn resume wiring (integration)', () => {
           Object.defineProperty(configuration, 'daemonStateFile', { value: join(directory, 'daemon.state.json') });
           Object.defineProperty(configuration, 'happyHomeDir', { value: directory });
           const admitted = new Set<string>();
-          let publishTurn: (() => void) | undefined;
           enqueueContinuation.mockReset().mockImplementation(async ({ body }) => {
             const didWrite = !admitted.has(body.localId);
             admitted.add(body.localId);
@@ -1648,14 +1637,23 @@ describe('startDaemon spawn resume wiring (integration)', () => {
           vi.mocked(fetchSessionByIdCompat).mockResolvedValue(raw);
           sessionRunnerActivityBoundaryMocks.readProcessRunState.mockResolvedValue('servable');
           const { startDaemon } = daemonStartupOwner;
-          expect(await intents()).toHaveLength(0);
+          const reattachOlderRunner = async () => {
+            const reattach = await import('./sessions/reattachFromMarkers');
+            vi.mocked(reattach.reattachTrackedSessionsFromMarkers).mockImplementationOnce(async ({ pidToTrackedSession }) => {
+              pidToTrackedSession.set(6480, {
+                pid: 6480, startedBy: 'daemon', happySessionId: sessionId, reattachedFromDiskMarker: true,
+                processCommand: 'happier-v0.2.4-linux-x64 codex --started-by daemon',
+              });
+              return { orphanedDeadDaemonSessions: [], connectedServiceRestartIntents: [] };
+            });
+          };
           if (mode === 'daemon SIGKILL' && !childDir) {
             // Run the same startup harness in a private fork. Only the nested
             // Vitest worker running startDaemon is killed, without cleanup.
             const worker = spawn(process.execPath, [
               join(dirname(createRequire(import.meta.url).resolve('vitest/package.json')), 'vitest.mjs'),
               'run', '--config', 'vitest.integration.config.ts', 'src/daemon/startDaemon.spawnResume.integration.test.ts',
-              '-t', 'durable runner startup.*daemon SIGKILL',
+              '-t', 'relay runner startup.*daemon SIGKILL',
             ], { env: { ...process.env, HAPPIER_TEST_CRASH_DAEMON_DIR: directory }, stdio: ['ignore', 'pipe', 'pipe'] });
             let output = '';
             worker.stdout.on('data', chunk => { output += chunk; });
@@ -1666,19 +1664,9 @@ describe('startDaemon spawn resume wiring (integration)', () => {
             });
             expect(status, output).not.toBe(0);
             expect(await readFile(join(directory, 'killing-daemon'), 'utf8'), output).toBe('SIGKILL');
-            expect(await intents()).toHaveLength(1);
           } else {
-            const adopted = mode === 'older build' || legacyKill;
-            if (adopted) {
-              const reattach = await import('./sessions/reattachFromMarkers');
-              vi.mocked(reattach.reattachTrackedSessionsFromMarkers).mockImplementationOnce(async ({ pidToTrackedSession }) => {
-                pidToTrackedSession.set(6480, {
-                  pid: 6480, startedBy: 'daemon', happySessionId: sessionId, reattachedFromDiskMarker: true,
-                  processCommand: 'happier-v0.2.4-linux-x64 codex --started-by daemon',
-                });
-                return { orphanedDeadDaemonSessions: [], connectedServiceRestartIntents: [] };
-              });
-            }
+            const adopted = mode === 'older build';
+            if (adopted) await reattachOlderRunner();
             if (mode === 'runner killed') {
               realExitLifecycle.enabled = true;
               runner = spawn(process.execPath, ['-e', 'process.stdin.resume()'], { stdio: ['pipe', 'ignore', 'ignore'] });
@@ -1689,135 +1677,13 @@ describe('startDaemon spawn resume wiring (integration)', () => {
             }
             run = startDaemon();
             const launch = await waitForSpawnSessionRegistration();
-            const releaseMarker = createDeferred<void>();
-            if (mode === 'terminal interruption' || mode === 'early terminal') {
-              if (mode === 'early terminal') {
-                const markers = await vi.importActual<typeof import('./sessionRegistry')>('./sessionRegistry');
-                sessionRegistryCapture.writeSessionMarker.mockImplementationOnce(async marker => {
-                  await releaseMarker.promise;
-                  await markers.writeSessionMarker(marker);
-                });
-              }
-              const { createOnHappySessionWebhook } = await import('./sessions/onHappySessionWebhook');
-              const report = vi.mocked(createOnHappySessionWebhook).mock.results.at(-1)!.value;
-              await report(sessionId, { hostPid: 12345, path: '/tmp', startedBy: 'terminal' });
-            } else if (mode === 'write failure') {
-              const { createOnHappySessionWebhook } = await import('./sessions/onHappySessionWebhook');
-              const report = vi.mocked(createOnHappySessionWebhook).mock.results.at(-1)!.value;
-              const fs = await import('node:fs/promises');
-              const moved = directory + '-moved';
-              await fs.rename(directory, moved);
-              try {
-                await expect(report(sessionId, { hostPid: 12345, path: '/tmp', startedBy: 'terminal' }))
-                  .rejects.toMatchObject({ code: 'session_intent_persistence_failed', operation: 'write' });
-              } finally {
-                await fs.rename(moved, directory);
-              }
-              await report(sessionId, { hostPid: 12345, path: '/tmp', startedBy: 'terminal' });
-            } else if (!adopted) {
+            if (!adopted) {
               await expect(launch({ directory: '/tmp', existingSessionId: sessionId, spawnNonce: 'before-boot',
                 backendTarget: { kind: 'builtInAgent', agentId: 'codex' },
               })).resolves.toMatchObject({ type: 'success' });
               await vi.waitFor(async () => {
                 expect(await harness.getResolveSpawnSessionByNonce()?.('before-boot')).toMatchObject({ status: 'success', sessionId });
               });
-            }
-            expect(await intents()).toHaveLength(1);
-            if (legacyKill) {
-              // ac99957d logs the request locally, then closes its publisher without a daemon finish RPC.
-              const { writeSessionExitReportSync } = await import('@/session/diagnostics/sessionExitReport');
-              const observedAt = mode === 'legacy kill stale' ? 1 : Date.now();
-              writeSessionExitReportSync({ sessionId, pid: 6480, report: {
-                observedAt, observedBy: 'session', reason: 'runner-termination',
-                terminationKind: 'killSession', terminationRequestedAt: observedAt, terminationReason: 'Killed by user',
-              } });
-            }
-            if (mode === 'legacy kill then Resume') {
-              const { createOnHappySessionWebhook } = await import('./sessions/onHappySessionWebhook');
-              const tracking = vi.mocked(createOnHappySessionWebhook).mock.calls.at(-1)![0];
-              tracking.pidToTrackedSession.delete(6480);
-              await expect(launch({ directory: '/tmp', existingSessionId: sessionId, spawnNonce: 'manual',
-                backendTarget: { kind: 'builtInAgent', agentId: 'codex' },
-              })).resolves.toMatchObject({ type: 'success' });
-              await vi.waitFor(async () => expect(await harness.getResolveSpawnSessionByNonce()?.('manual'))
-                .toMatchObject({ status: 'success' }));
-            }
-            if (mode === 'runner Kill' || mode === 'finish' || mode === 'provider exit' || mode === 'unresponsive daemon') {
-              if (mode === 'unresponsive daemon') runnerEnd.mockImplementationOnce(() => new Promise<void>(() => {}));
-              const cleanup = vi.fn();
-              const { registerRunnerTerminationHandlers } = await import('@/agent/runtime/runnerTerminationHandlers');
-              const { EventEmitter } = await import('node:events');
-              const termination = registerRunnerTerminationHandlers({
-                process: new EventEmitter(), exit: vi.fn(), onTerminate: cleanup,
-                sessionExitReport: { sessionId, pid: 12345, baseDir: directory },
-              });
-              if (mode === 'runner Kill') {
-                const { registerKillSessionHandler } = await import('@/rpc/handlers/killSession');
-                const { RPC_METHODS } = await import('@happier-dev/protocol/rpc');
-                const handlers = new Map<string, (input: unknown) => unknown>();
-                registerKillSessionHandler({
-                  registerHandler(method, handler) { handlers.set(method, handler as (input: unknown) => unknown); },
-                }, async () => {
-                  termination.requestTermination({ kind: 'killSession' });
-                  await termination.whenTerminated;
-                });
-                await expect(handlers.get(RPC_METHODS.KILL_SESSION)?.({})).resolves.toEqual({ status: 'requested' });
-              } else {
-                termination.requestTermination({ kind: 'exit', code: 0, providerExited: mode === 'provider exit' });
-              }
-              await termination.whenTerminated;
-              termination.dispose();
-              expect(cleanup).toHaveBeenCalledTimes(1);
-              expect(await intents()).toHaveLength(mode === 'provider exit' ? 1 : 0);
-            }
-            if (mode === 'early terminal' || lateWebhook || mode === 'interrupted' || mode === 'completed' || mode === 'competing resume' || mode === 'terminal interruption' || mode === 'missing projection') {
-              const markers = await vi.importActual<typeof import('./sessionRegistry')>('./sessionRegistry');
-              if (mode !== 'early terminal') await markers.writeSessionMarker({ pid: 12345, happySessionId: sessionId, startedBy: mode === 'terminal interruption' ? 'terminal' : 'daemon' });
-              const lifecycle = harness.getTurnLifecycleHandler()!;
-              const turnId = 'turn-before-boot';
-              if (mode === 'terminal interruption') {
-                const { ApiSessionClient } = await import('@/api/session/sessionClient');
-                // Keep sockets and the outbox outside the daemon fixture.
-                const client = Object.assign(Object.create(ApiSessionClient.prototype), {
-                  sessionId, startedByDaemonProcess: false, daemonTurnLifecycleNotifyTail: Promise.resolve(),
-                  getMetadataSnapshot: () => ({ startedBy: 'terminal' }),
-                });
-                await client.notifyDaemonConnectedServiceTurnLifecycle('task_started', undefined, turnId);
-                const [file] = await intents();
-                expect(JSON.parse(await readFile(join(directory, file!), 'utf8')).turnId).toBe(turnId);
-              } else {
-                const started = lifecycle({ sessionId, event: 'task_started', turnId });
-                releaseMarker.resolve();
-                await expect(started)
-                  .resolves.toMatchObject({ turnCustody: { status: 'recorded', activeTurnId: turnId } });
-              }
-              if (mode === 'completed') {
-                await expect(lifecycle({ sessionId, event: 'acp_turn_settled', turnId }))
-                  .resolves.toMatchObject({ turnCustody: { status: 'recorded', activeTurnId: null } });
-              }
-              const latest = { ...raw, latestTurnId: turnId, latestTurnStatus: mode === 'completed' ? 'completed' as const : 'failed' as const };
-              vi.mocked(fetchSessionByIdCompat).mockResolvedValue(latest);
-              publishTurn = () => pendingMaterializationRpcMocks.resolveSessionTransportContext.mockResolvedValue({
-                ok: true, sessionId, rawSession: { ...latest, active: true, encryptionMode: 'plain' },
-                mode: 'plain', ctx: pendingMaterializationRpcMocks.ctx,
-              });
-              publishTurn();
-              if (mode === 'missing projection') {
-                pendingMaterializationRpcMocks.resolveSessionTransportContext.mockResolvedValue({
-                  ok: true, sessionId, rawSession: { ...raw, active: true, encryptionMode: 'plain' },
-                  mode: 'plain', ctx: pendingMaterializationRpcMocks.ctx,
-                });
-              }
-              if (mode === 'interrupted') {
-                const { createConnectedServiceContinuationMessageDispatcher } = await import('./connectedServices/continuation/createConnectedServiceContinuationMessageDispatcher');
-                const credential = createConnectedServiceContinuationMessageDispatcher({
-                  credentials: { token: 'token-daemon', encryption: { type: 'legacy', secret: new Uint8Array(32) } },
-                });
-                await credential.enqueueInterruptedOriginContinuation({
-                  sessionId, attemptId: 'credential', interruptedOriginId: 'credential-origin',
-                  interruption: 'forced_turn_cancelled', resumePromptMode: 'standard', claudeCredentialRestart: true,
-                });
-              }
             }
             if (mode === 'daemon SIGKILL' && childDir) {
               await writeFile(join(directory, 'killing-daemon'), 'SIGKILL');
@@ -1830,121 +1696,112 @@ describe('startDaemon spawn resume wiring (integration)', () => {
               expect(await exited).toBe('SIGKILL');
               await vi.waitFor(() => expect(sessionRegistryCapture.removeSessionMarker).toHaveBeenCalledWith(runner!.pid));
             }
-            if (mode === 'explicit Stop' || mode === 'PID Stop') {
-              await expect(harness.getStopSession()?.(mode === 'PID Stop' ? 'PID-12345' : sessionId)).resolves.toMatchObject({ status: 'stopped' });
-              expect(await intents()).toHaveLength(0);
+            if (mode === 'explicit Stop') {
+              await expect(harness.getStopSession()?.(sessionId)).resolves.toMatchObject({ status: 'stopped' });
             }
-            if (mode === 'archived') vi.mocked(fetchSessionByIdCompat).mockResolvedValue({ ...raw, archivedAt: 123 });
             await shutdown();
           }
           spawnHappyCLI.mockClear();
-          if (mode === 'unregistered process') {
-            sessionRunnerActivityBoundaryMocks.readSessionRunnerLockStatus.mockResolvedValue({
-              ok: true, lock: { sessionId, pid: 54321, acquiredAtMs: 1 },
+          const latest = { ...raw, active: mode !== 'explicit Stop', archivedAt: mode === 'archived' ? 123 : null,
+            latestTurnId: 'turn-before-boot', latestTurnStatus: 'in_progress' as const };
+          const second = { ...latest, id: 'sess_second', latestTurnId: 'turn-second',
+            metadata: latest.metadata.replace('vendor-plain-1', 'vendor-plain-2') };
+          const multiple = mode === 'daemon SIGKILL';
+          if (multiple) {
+            spawnHappyCLI.mockImplementation((argv, options) => {
+              const child = spawnHappyCliBoundary(argv, options);
+              if (argv.includes(second.id)) child.pid = 12346;
+              return child;
             });
+            const report = (params: Parameters<typeof waitForSessionWebhook>[0]) =>
+              completeReportedSession(params, params.pid === 12346 ? second.id : sessionId);
+            vi.mocked(waitForSessionWebhook).mockImplementationOnce(report).mockImplementationOnce(report);
           }
-          let failedLaunch: Parameters<typeof waitForSessionWebhook>[0] | undefined;
+          vi.mocked(fetchSessionByIdCompat).mockImplementation(async params => params.sessionId === second.id ? second : latest);
+          pendingMaterializationRpcMocks.resolveSessionTransportContext.mockImplementation(async (...args: unknown[]) => {
+            const { idOrPrefix } = args[0] as Parameters<typeof resolveSessionTransportContext>[0];
+            const row = idOrPrefix === second.id ? second : latest;
+            return { ok: true, sessionId: row.id, rawSession: { ...row, encryptionMode: 'plain' },
+              mode: 'plain', ctx: pendingMaterializationRpcMocks.ctx };
+          });
+          const pages: Array<string | undefined> = [];
+          vi.mocked(fetchSessionsPage).mockImplementation(async ({ activeOnly, cursor }) => {
+            if (!activeOnly) return { sessions: [], nextCursor: null, hasNext: false };
+            pages.push(cursor);
+            if (!cursor) return { sessions: multiple ? [second] : [], nextCursor: 'page2', hasNext: true };
+            return { sessions: [{ ...latest, active: true, archivedAt: null }], nextCursor: null, hasNext: false };
+          });
+          if (mode === 'survivor') await reattachOlderRunner();
           const connected = createDeferred<void>();
           let reconnect: (() => void | Promise<void>) | undefined;
           harness.apiMachine.connect.mockImplementationOnce((params?: { onConnect?: () => void | Promise<void> }) => {
             reconnect = params?.onConnect;
-            if (mode === 'failed competing webhook' || mode === 'competing resume' || lateWebhook) connected.resolve();
-            else void Promise.resolve(reconnect?.()).then(() => connected.resolve());
+            connected.resolve();
           });
-          if (mode === 'late webhook via wrapper') {
-            const webhook = await import('./sessions/onHappySessionWebhook');
-            const actual = await vi.importActual<typeof webhook>('./sessions/onHappySessionWebhook');
-            vi.mocked(webhook.createOnHappySessionWebhook).mockImplementationOnce(params =>
-              actual.createOnHappySessionWebhook({ ...params, getParentPidFn: () => 12345 }));
-          }
           run = startDaemon();
           await connected.promise;
-          if (lateWebhook) {
-            vi.mocked(waitForSessionWebhook).mockImplementationOnce(params =>
-              actualSessionWebhookOwner.waitForSessionWebhook({ ...params, timeoutMs: 1 }));
-            const launch = await waitForSpawnSessionRegistration();
-            await expect(launch({ directory: '/tmp', existingSessionId: sessionId, spawnNonce: 'late', resume: 'vendor-plain-1',
-              backendTarget: { kind: 'builtInAgent', agentId: 'codex' },
-            })).resolves.toMatchObject({ type: 'success' });
-            await vi.waitFor(async () => expect(await harness.getResolveSpawnSessionByNonce()?.('late'))
-              .toMatchObject({ status: 'error', errorCode: 'SESSION_WEBHOOK_TIMEOUT' }));
-            const { createOnHappySessionWebhook } = await import('./sessions/onHappySessionWebhook');
-            const report = vi.mocked(createOnHappySessionWebhook).mock.results.at(-1)!.value;
-            const hostPid = mode === 'late webhook via wrapper' ? 12346 : 12345;
-            await report(sessionId, { hostPid, path: '/tmp', startedBy: 'daemon' });
-            await reconnect!();
-          }
+          const releaseReport = createDeferred<void>();
           if (mode === 'competing resume') {
+            vi.mocked(waitForSessionWebhook).mockImplementationOnce(params => {
+              const completion = actualSessionWebhookOwner.waitForSessionWebhook(params);
+              void releaseReport.promise.then(() => params.pidToAwaiter.get(params.pid)?.({
+                pid: params.pid, startedBy: 'daemon', happySessionId: sessionId,
+              }));
+              return completion;
+            });
             const launch = await waitForSpawnSessionRegistration();
             await expect(launch({ directory: '/tmp', existingSessionId: sessionId, spawnNonce: 'winner', resume: 'vendor-plain-1',
               backendTarget: { kind: 'builtInAgent', agentId: 'codex' },
             })).resolves.toMatchObject({ type: 'success' });
-            await vi.waitFor(async () => expect(await harness.getResolveSpawnSessionByNonce()?.('winner')).toMatchObject({ status: 'success' }));
-            await reconnect!();
           }
-          if (mode === 'failed competing webhook') {
-            vi.mocked(waitForSessionWebhook).mockImplementationOnce(params => {
-              failedLaunch = params;
-              return actualSessionWebhookOwner.waitForSessionWebhook(params);
+          if (mode === 'retry') {
+            sessionRunnerActivityBoundaryMocks.readSessionRunnerLockStatus.mockClear();
+            sessionRunnerActivityBoundaryMocks.readSessionRunnerLockStatus.mockResolvedValue({
+              ok: true, lock: { sessionId, pid: 54321, acquiredAtMs: 1 },
             });
-            const launch = await waitForSpawnSessionRegistration();
-            await expect(launch({ directory: '/tmp', existingSessionId: sessionId, spawnNonce: 'competing',
-              backendTarget: { kind: 'builtInAgent', agentId: 'codex' },
-            })).resolves.toMatchObject({ type: 'success' });
-            sessionRunnerActivityBoundaryMocks.readProcessRunState.mockClear();
-            await reconnect!();
-            await vi.waitFor(() => expect(sessionRunnerActivityBoundaryMocks.readProcessRunState).toHaveBeenCalledWith(12345));
-            const pending = failedLaunch!;
-            clearTimeout(pending.pidToSpawnWebhookTimeout.get(pending.pid));
-            pending.pidToSpawnResultResolver.get(pending.pid)!({
-              type: 'error', errorCode: 'CHILD_EXITED_BEFORE_WEBHOOK', errorMessage: 'competing child exited',
-            });
-            await vi.waitFor(async () => expect(await harness.getResolveSpawnSessionByNonce()?.('competing')).toMatchObject({ status: 'error' }));
-            const { createOnHappySessionWebhook } = await import('./sessions/onHappySessionWebhook');
-            const tracking = vi.mocked(createOnHappySessionWebhook).mock.calls.at(-1)![0];
-            tracking.pidToTrackedSession.delete(pending.pid);
-            expect(spawnHappyCLI).toHaveBeenCalledTimes(1);
-            spawnHappyCLI.mockClear();
-            await reconnect!();
           }
-          if (mode === 'unregistered process') {
+          vi.mocked(fetchSessionByIdCompat).mockClear();
+          const scanStarted = Date.now();
+          await reconnect!();
+          await vi.waitFor(() => expect(pages).toEqual([undefined, 'page2']));
+          if (mode === 'competing resume') {
+            await vi.waitFor(() => expect(fetchSessionByIdCompat).toHaveBeenCalled());
+            expect(enqueueContinuation).not.toHaveBeenCalled();
+          }
+          releaseReport.resolve();
+          if (mode === 'retry') {
             await vi.waitFor(() => expect(sessionRunnerActivityBoundaryMocks.readSessionRunnerLockStatus).toHaveBeenCalled());
-            expect(spawnHappyCLI).not.toHaveBeenCalled();
             sessionRunnerActivityBoundaryMocks.readSessionRunnerLockStatus.mockResolvedValue({ ok: false, reason: 'not_found' });
             await reconnect!();
-          }
-          if (mode === 'legacy kill' || mode === 'archived' || mode === 'explicit Stop' || mode === 'PID Stop' || mode === 'runner Kill' || mode === 'finish' || mode === 'unresponsive daemon') {
-            await vi.waitFor(async () => expect(await intents()).toHaveLength(0));
             expect(spawnHappyCLI).not.toHaveBeenCalled();
-          } else {
-            await vi.waitFor(() => expect(spawnHappyCLI).toHaveBeenCalledTimes(1), { timeout: 60_000 });
-            expect(spawnHappyCLI.mock.calls[0]?.[0]).toEqual(expect.arrayContaining(['--existing-session', sessionId, '--resume', 'vendor-plain-1']));
-            expect(await intents()).toHaveLength(1);
-            if (mode === 'interrupted') {
-              await vi.waitFor(() => expect(enqueueContinuation).toHaveBeenCalledTimes(2));
-              expect(admitted.size).toBe(1);
-            }
-            if (mode === 'early terminal' || lateWebhook || mode === 'missing projection' || mode === 'terminal interruption' || mode === 'competing resume') {
-              const [file] = await intents();
-              const intent = async () => JSON.parse(await readFile(join(directory, file!), 'utf8'));
-              if (mode === 'missing projection') {
-                await vi.waitFor(() => expect(continuationAdmissionMocks.sendSessionMessage).toHaveBeenCalled());
-                await expect(continuationAdmissionMocks.sendSessionMessage.mock.results.at(-1)?.value).resolves.toMatchObject({ suppressed: true });
-                expect(await intent()).toMatchObject({ turnId: 'turn-before-boot', interrupted: true });
-                expect(enqueueContinuation).not.toHaveBeenCalled();
-                publishTurn!();
-                await reconnect!();
-              }
-              await vi.waitFor(async () => expect(await intent()).toMatchObject({ turnId: null, interrupted: false }));
-              expect(enqueueContinuation).toHaveBeenCalledTimes(1);
-              expect(spawnHappyCLI).toHaveBeenCalledTimes(1);
-            }
-            if (mode === 'completed') {
-              const [file] = await intents();
-              expect(JSON.parse(await readFile(join(directory, file!), 'utf8'))).toMatchObject({ turnId: null });
-              expect(enqueueContinuation).not.toHaveBeenCalled();
-            }
           }
+          if (mode === 'archived' || mode === 'explicit Stop' || mode === 'survivor') {
+            await vi.waitFor(() => expect(fetchSessionByIdCompat).toHaveBeenCalled());
+            expect(spawnHappyCLI).not.toHaveBeenCalled();
+            expect(enqueueContinuation).not.toHaveBeenCalled();
+          } else {
+            const count = multiple ? 2 : 1;
+            await vi.waitFor(() => expect(enqueueContinuation).toHaveBeenCalledTimes(count), { timeout: 75_000 });
+            if (mode === 'retry') expect(Date.now() - scanStarted).toBeGreaterThanOrEqual(60_000);
+            expect(spawnHappyCLI).toHaveBeenCalledTimes(count);
+            const launches = spawnHappyCLI.mock.calls.map(([argv]) => argv);
+            expect(launches).toContainEqual(expect.arrayContaining(['--existing-session', sessionId, '--resume', 'vendor-plain-1']));
+            if (multiple) expect(launches).toContainEqual(expect.arrayContaining(['--existing-session', second.id, '--resume', 'vendor-plain-2']));
+            const { createConnectedServiceContinuationMessageDispatcher } = await import('./connectedServices/continuation/createConnectedServiceContinuationMessageDispatcher');
+            const { continueSessionAfterCredentialRestart } = await import('./connectedServices/continuation/credentialRestartContinuation');
+            await continueSessionAfterCredentialRestart({
+              sessionId, previousPid: 6480, serviceId: 'openai-codex',
+              work: { kind: 'interrupted', evidence: 'server_turn_in_progress', interruptedOriginId: latest.latestTurnId,
+                latestTurnAtSignal: { kind: 'read', turnId: latest.latestTurnId } },
+              dispatcher: createConnectedServiceContinuationMessageDispatcher({
+                credentials: { token: 'token-daemon', encryption: { type: 'legacy', secret: new Uint8Array(32) } },
+              }),
+              resumePromptMode: 'standard', customResumePrompt: null,
+            });
+            expect(enqueueContinuation).toHaveBeenCalledTimes(count + 1);
+            expect(admitted.size).toBe(count);
+          }
+          expect(pages).toEqual([undefined, 'page2']);
         } finally {
           if (runner && !runner.killed) runner.kill('SIGKILL');
           if (run) await shutdown();

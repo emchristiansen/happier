@@ -23,27 +23,6 @@ describe('daemon control server: /stop', () => {
     vi.restoreAllMocks();
   });
 
-  it('authenticates a runner finish without issuing a second Stop', async () => {
-    const finishSession = vi.fn();
-    const stopSession = vi.fn(async () => ({ status: 'stopped' as const }));
-    const app = createDaemonControlApp({
-      getChildren: () => [], machineId: 'machine_local', finishSession, stopSession,
-      spawnSession: async () => ({ type: 'success', sessionId: 'unused' } as const),
-      requestShutdown: vi.fn(), onHappySessionWebhook: vi.fn(), controlToken: 'test-token',
-    });
-    try {
-      const request = { method: 'POST' as const, url: '/session-finished', payload: { sessionId: 'sess-1', pid: 111 } };
-      expect((await app.inject(request)).statusCode).toBe(401);
-      expect(finishSession).not.toHaveBeenCalled();
-      const result = await app.inject({ ...request, headers: { 'x-happier-daemon-token': 'test-token' } });
-      expect(result.json()).toEqual({ ok: true });
-      expect(finishSession).toHaveBeenCalledWith('sess-1', 111);
-      expect(stopSession).not.toHaveBeenCalled();
-    } finally {
-      await app.close();
-    }
-  });
-
   it('defers shutdown until beforeShutdown resolves (when provided)', async () => {
     const calls: string[] = [];
     const barrier = createDeferred<void>();

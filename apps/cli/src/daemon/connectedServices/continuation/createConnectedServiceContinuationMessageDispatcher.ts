@@ -82,8 +82,6 @@ export function createConnectedServiceContinuationHandler(params: Readonly<{
   };
 }
 
-export const CREDENTIAL_INTERRUPTION = 'credential-interruption';
-
 function createContinuationLocalId(sessionId: string, attemptId: string, interruptedOriginId: string): string {
   if (!sessionId.trim() || !attemptId.trim() || !interruptedOriginId.trim()) {
     throw new Error('connected_service_continuation_identity_invalid');
@@ -165,7 +163,7 @@ export function createConnectedServiceContinuationMessageDispatcher(
       customResumePrompt?: string | null;
       recoveryKind?: ConnectedServiceRuntimeAuthFailureKind | null;
       afterUsageLimitReset?: boolean;
-      claudeCredentialRestart?: boolean;
+      runnerRestart?: boolean;
       serviceId?: string;
       runtimeAuthRecovery?: RuntimeAuthRecoveryContinuationAdmission;
       isCurrent?: Parameters<typeof sendSessionMessage>[0]['canAdmit'];
@@ -185,7 +183,12 @@ export function createConnectedServiceContinuationMessageDispatcher(
         recoveryKind: input.recoveryKind,
         afterUsageLimitReset: input.afterUsageLimitReset,
       });
-      const localId = createContinuationLocalId(input.sessionId, input.attemptId, input.interruptedOriginId);
+      // Both restart paths use the same Pending identity, including before the
+      // first projected turn. A process id cannot identify work across boots.
+      const restartId = (turnId: string) => createContinuationLocalId(input.sessionId, 'credential-interruption', turnId);
+      const localId = input.runnerRestart
+        ? restartId('before-first-turn')
+        : createContinuationLocalId(input.sessionId, input.attemptId, input.interruptedOriginId);
       const recovery = input.runtimeAuthRecovery;
       const poolQuotaRecovery = Boolean(recovery?.groupId && input.recoveryKind === 'usage_limit');
       const isCurrent: typeof input.isCurrent = recovery
@@ -245,8 +248,8 @@ export function createConnectedServiceContinuationMessageDispatcher(
         : input.isCurrent;
       // Auth expiry can wake a Claude credential restart on either a group or a member home.
       // Pending admits the same turn once, even across daemon retries.
-      const continuationLocalIdForTurn = poolQuotaRecovery || input.claudeCredentialRestart || (input.serviceId === 'claude-subscription' && input.recoveryKind === 'auth_expired')
-        ? (turnId: string) => createContinuationLocalId(input.sessionId, CREDENTIAL_INTERRUPTION, turnId)
+      const continuationLocalIdForTurn = poolQuotaRecovery || input.runnerRestart || (input.serviceId === 'claude-subscription' && input.recoveryKind === 'auth_expired')
+        ? restartId
         : undefined;
       const sent = await this.sendContinuationPrompt({
         sessionId: input.sessionId, prompt, localId, isCurrent, continuationLocalIdForTurn,

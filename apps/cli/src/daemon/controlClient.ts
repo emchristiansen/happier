@@ -943,11 +943,6 @@ export async function listDaemonSessions(): Promise<any[]> {
   return result.children || [];
 }
 
-export async function notifyDaemonSessionFinished(sessionId: string, pid: number): Promise<boolean> {
-  const result = await daemonPost('/session-finished', { sessionId, pid });
-  return result?.ok === true;
-}
-
 export async function stopDaemonSession(
   sessionId: string,
   options: DaemonControlRequestOptions & { source?: StopSessionRequestSource } = {},

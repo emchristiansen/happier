@@ -1,8 +1,4 @@
 import type { EventEmitter } from 'node:events';
-import { dirname } from 'node:path';
-import { configuration } from '@/configuration';
-import { notifyDaemonSessionFinished } from '@/daemon/controlClient';
-import { retireRunnerIntent } from '@/daemon/sessions/rebootRecovery';
 
 import {
   computeRunnerTerminationOutcome,
@@ -66,19 +62,6 @@ function writeRunnerTerminationSessionExitReport(params: Readonly<{
   }
 }
 
-function retireWithoutDaemon(sessionId: string): void {
-  try {
-    retireRunnerIntent(dirname(configuration.daemonStateFile), sessionId);
-  } catch (error) {
-    logger.warnFile('[runner] Failed to retire session intent', { sessionId, error });
-  }
-}
-
-export async function finishRunnerSession(sessionId: string, pid = process.pid): Promise<void> {
-  if (process.platform !== 'linux' || !sessionId) return;
-  if (!await notifyDaemonSessionFinished(sessionId, pid).catch(() => false)) retireWithoutDaemon(sessionId);
-}
-
 export function registerRunnerTerminationHandlers(params: Readonly<{
   process: ProcessLike;
   exit: (code: number) => void;
@@ -126,21 +109,12 @@ export function registerRunnerTerminationHandlers(params: Readonly<{
 
     const outcome = computeRunnerTerminationOutcome(event);
     writeRunnerTerminationSessionExitReport({ options: params.sessionExitReport, event, outcome });
-    const ended = event.kind === 'killSession'
-      || (event.kind === 'exit' && event.code === 0 && !event.providerExited)
-      || (event.kind === 'signal' && event.signal === 'SIGINT');
-    const report = params.sessionExitReport;
-    // Cleanup and retirement share the existing exit budget. Neither may starve the other.
-    const sessionId = ended && process.platform === 'linux' ? report?.sessionId : null;
-    let retirementPending = Boolean(sessionId);
-    const terminationWork = Promise.allSettled([
-      sessionId && finishRunnerSession(sessionId, report?.pid).finally(() => { retirementPending = false; }),
-      Promise.resolve().then(() => params.onTerminate(event, outcome)),
-    ]);
+    const terminationWork = Promise.resolve()
+      .then(() => params.onTerminate(event, outcome))
+      .catch(() => undefined);
     const terminationStartedAtMs = Date.now();
     const completion = new Promise<void>((resolve) => {
       const timer = setTimeout(() => {
-        if (retirementPending && sessionId) retireWithoutDaemon(sessionId);
         // Exiting now skips the rest of cleanup (transcript drain, backend disposal); keep it visible.
         try {
           logger.warnFile('[runner] Runner termination cleanup exceeded its budget; exiting without completing cleanup', {

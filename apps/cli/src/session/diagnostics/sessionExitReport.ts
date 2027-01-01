@@ -30,23 +30,6 @@ function readExistingReportSync(path: string): Record<string, unknown> {
   }
 }
 
-function reportPath(baseDir: string, sessionId: string | null | undefined, pid: number): string {
-  const sessionPart = sessionId ? `session-${sessionId}` : 'session-unknown';
-  return join(baseDir, `${sessionPart}-pid-${pid}.json`);
-}
-
-// Earlier runners wrote their termination reason here before closing relay presence.
-// Daemon exit diagnostics merge into the same file and can replace observedAt.
-export function hasDeliberateRunnerExit(sessionId: string, pid: number, since: number): boolean {
-  if (/[/\\]/.test(sessionId)) return false;
-  const baseDir = join(configuration.happyHomeDir, 'logs', 'session-exit');
-  const report = readExistingReportSync(reportPath(baseDir, sessionId, pid));
-  return report.sessionId === sessionId && report.pid === pid
-    && typeof report.terminationRequestedAt === 'number' && report.terminationRequestedAt >= since
-    && (report.terminationKind === 'killSession'
-      || (report.terminationKind === 'signal' && report.terminationSignal === 'SIGINT'));
-}
-
 /**
  * Persist a small, structured "why did this session stop?" record to disk.
  *
@@ -62,7 +45,8 @@ export async function writeSessionExitReport(opts: {
   const baseDir = opts.baseDir ?? join(configuration.happyHomeDir, 'logs', 'session-exit');
   await mkdir(baseDir, { recursive: true });
 
-  const path = reportPath(baseDir, opts.sessionId, opts.pid);
+  const sessionPart = opts.sessionId ? `session-${opts.sessionId}` : 'session-unknown';
+  const path = join(baseDir, `${sessionPart}-pid-${opts.pid}.json`);
 
   const payload = {
     ...readExistingReportSync(path),
@@ -84,7 +68,8 @@ export function writeSessionExitReportSync(opts: {
   const baseDir = opts.baseDir ?? join(configuration.happyHomeDir, 'logs', 'session-exit');
   mkdirSync(baseDir, { recursive: true });
 
-  const path = reportPath(baseDir, opts.sessionId, opts.pid);
+  const sessionPart = opts.sessionId ? `session-${opts.sessionId}` : 'session-unknown';
+  const path = join(baseDir, `${sessionPart}-pid-${opts.pid}.json`);
 
   const payload = {
     ...readExistingReportSync(path),

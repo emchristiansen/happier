@@ -14,7 +14,7 @@ type DiscardController = (args: Parameters<typeof discardQueuedAndPendingForLoca
 
 export type CodexLocalModePassResult =
   | { type: 'remote'; resumeId: string | null }
-  | { type: 'exit'; code: number };
+  | { type: 'exit' };
 
 export async function runCodexLocalModePass<Mode extends QueueModeWithLocalId>(opts: {
   session: ApiSessionClient;
@@ -84,7 +84,7 @@ export async function runCodexLocalModePass<Mode extends QueueModeWithLocalId>(o
   });
 
   if (localResult.type === 'exit') {
-    return localResult;
+    return { type: 'exit' };
   }
 
   return { type: 'remote', resumeId: localResult.resumeId };

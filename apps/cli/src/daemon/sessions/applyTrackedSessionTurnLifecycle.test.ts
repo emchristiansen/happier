@@ -70,7 +70,7 @@ describe('applyTrackedSessionTurnLifecycle', () => {
     expect(updateSessionMarkerActiveTurn).not.toHaveBeenCalled();
   });
 
-  it('retains prior ownership when its marker is unavailable', async () => {
+  it('keeps the observed successor live when its marker is unavailable', async () => {
     const current = tracked({ activeTurnId: 'session-turn:existing' });
     const updateSessionMarkerActiveTurn = vi.fn(async () => false);
 
@@ -82,12 +82,12 @@ describe('applyTrackedSessionTurnLifecycle', () => {
       updateSessionMarkerActiveTurn,
     })).resolves.toEqual({
       status: 'ignored_marker_not_updated',
-      activeTurnId: 'session-turn:existing',
+      activeTurnId: 'session-turn:replacement',
     });
-    expect(current.activeTurnId).toBe('session-turn:existing');
+    expect(current.activeTurnId).toBe('session-turn:replacement');
   });
 
-  it('retains the matching live turn even when terminal marker persistence fails', async () => {
+  it('releases the matching live turn even when terminal marker persistence fails', async () => {
     const current = tracked({ activeTurnId: 'session-turn:existing' });
     const updateSessionMarkerActiveTurn = vi.fn(async () => {
       throw new Error('marker write failed');
@@ -100,7 +100,7 @@ describe('applyTrackedSessionTurnLifecycle', () => {
       turnId: 'session-turn:existing',
       updateSessionMarkerActiveTurn,
     })).rejects.toThrow('marker write failed');
-    expect(current.activeTurnId).toBe('session-turn:existing');
+    expect(current.activeTurnId).toBeUndefined();
   });
 });
 
@@ -110,35 +110,5 @@ it.each([{ entries: [] }, { entries: [tracked(), tracked()] }])('ignores an ACP 
     trackedSessions: entries, sessionId: 'session-1', event: 'turn_cancelled',
     runnerBoundarySource: 'acp', onTurnBoundary,
   });
-  expect(onTurnBoundary).not.toHaveBeenCalled();
-});
-
-it('serializes a terminal behind a pending start without exposing speculative ownership', async () => {
-  const current = tracked();
-  let release!: () => void;
-  const pending = new Promise<boolean>(resolve => { release = () => resolve(true); });
-  const commitTurn = vi.fn();
-  const transition = { trackedSessions: [current], sessionId: 'session-1', turnId: 'turn', commitTurn,
-    updateSessionMarkerActiveTurn: async () => pending };
-  const start = applyTrackedSessionTurnLifecycle({ ...transition, event: 'task_started' });
-  const terminal = applyTrackedSessionTurnLifecycle({ ...transition, event: 'assistant_message_end' });
-  expect(current.activeTurnId).toBeUndefined();
-  expect(commitTurn).not.toHaveBeenCalled();
-  release();
-  await Promise.all([start, terminal]);
-  expect(commitTurn.mock.calls).toEqual([['session-1', 'turn'], ['session-1', null]]);
-  expect(current.activeTurnId).toBeUndefined();
-});
-
-it('publishes neither ownership nor a restart boundary when the durable intent fails', async () => {
-  const current = tracked({ activeTurnId: 'turn' });
-  const onTurnBoundary = vi.fn();
-  await expect(applyTrackedSessionTurnLifecycle({
-    trackedSessions: [current], sessionId: 'session-1', turnId: 'turn',
-    event: 'assistant_message_end', onTurnBoundary,
-    updateSessionMarkerActiveTurn: async () => true,
-    commitTurn: () => { throw new Error('intent failed'); },
-  })).rejects.toThrow('intent failed');
-  expect(current.activeTurnId).toBe('turn');
   expect(onTurnBoundary).not.toHaveBeenCalled();
 });
