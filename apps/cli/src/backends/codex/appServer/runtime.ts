@@ -5551,25 +5551,26 @@ export function createCodexAppServerRuntime(params: Readonly<{
                     providerPrompt: pendingProviderPrompt,
                 });
                 try {
-                    const currentReasoningEffort = effectiveReasoningEffort();
+                    const input = await buildCodexTurnInputForPrompt(promptForAttempt, params.directory, optionsForAttempt);
+                    const model = currentModelId;
+                    const currentReasoningEffort = effectiveCodexReasoningEffort(model, requestedReasoningEffort);
                     const collaborationMode = currentCollaborationMode
                         ? {
                             ...currentCollaborationMode,
                             settings: {
                                 ...currentCollaborationMode.settings,
-                                model: currentModelId ?? currentCollaborationMode.settings.model,
+                                model: model ?? currentCollaborationMode.settings.model,
                                 reasoning_effort:
                                     currentReasoningEffort
                                     ?? currentCollaborationMode.settings.reasoning_effort,
                             },
                         }
                         : null;
-                    const input = await buildCodexTurnInputForPrompt(promptForAttempt, params.directory, optionsForAttempt);
                     const baseTurnStartParams = {
                         threadId: activeThreadId,
                         input,
                         ...(clientUserMessageId ? { clientUserMessageId } : {}),
-                        ...(currentModelId ? { model: currentModelId } : {}),
+                        ...(model ? { model } : {}),
                         ...(currentReasoningEffort ? { effort: currentReasoningEffort } : {}),
                         // Loaded native threads can ignore resume config; enforce the fixed session preference here too.
                         ...(params.reasoningSummary !== undefined ? { summary: params.reasoningSummary } : {}),
