@@ -6,12 +6,16 @@ import {
     SessionTranscriptObservationCapabilityAckV1Schema,
     SessionTranscriptObservationProvenanceV1Schema,
     SessionTranscriptObservationV1Schema,
+    type SessionTranscriptObservationV1,
     MessageAckResponseSchema,
 } from '@happier-dev/protocol';
 
 import { isAuthenticationError } from '@/api/client/httpStatusError';
+import { extractClaudeJsonlMessageKeyFromLocalId } from '@/backends/claude/utils/claudeJsonlMessageKey';
 import { emitSocketWithAck } from '@/session/transport/shared/socketAck';
+import { logger } from '@/ui/logger';
 
+import { findTranscriptMessageForRevision } from '../transcriptMessageLookup';
 import type { PersistedTranscriptMessageAppendMutationV1 } from './sessionMutationTypes';
 
 type TranscriptMessageMutationSocket = {
@@ -45,7 +49,7 @@ function resolveObservation(
 ) {
     const provenance = SessionTranscriptObservationProvenanceV1Schema.safeParse(mutation.provenance);
     if (!provenance.success) {
-        return { ok: false, reason: 'transcript_observation_provenance_missing_or_invalid' as const };
+        return { ok: false, reason: 'transcript_observation_provenance_missing_or_invalid' } as const;
     }
     const observation = SessionTranscriptObservationV1Schema.safeParse({
         v: 1,
@@ -60,7 +64,7 @@ function resolveObservation(
         ...(mutation.sessionEventType ? { sessionEventType: mutation.sessionEventType } : {}),
     });
     if (!observation.success) {
-        return { ok: false, reason: 'transcript_observation_provenance_conflict' as const };
+        return { ok: false, reason: 'transcript_observation_provenance_conflict' } as const;
     }
     return { ok: true, observation: observation.data } as const;
 }
@@ -84,6 +88,23 @@ async function negotiateObservationCapability(params: Readonly<{
     return true;
 }
 
+// After a runner restart or cache eviction the first observation may only exist
+// on the relay. Use its creation time and still require an acknowledgement
+// for the current revision, which can have different content.
+async function recoverClaudeCreationTime(token: string, row: SessionTranscriptObservationV1): Promise<number | null> {
+    if (row.provenance.source !== (row.sidechainId ? 'sidechain' : 'external')
+        || !extractClaudeJsonlMessageKeyFromLocalId(row.localId)) return null;
+    const stored = await findTranscriptMessageForRevision(token, row);
+    if (stored?.localId !== row.localId || stored.sidechainId !== (row.sidechainId ?? null)) return null;
+    const original = stored.observation;
+    if (!original || original.messageRole !== row.messageRole
+        || original.transcriptObservationProvenance.source !== row.provenance.source
+        || original.sourceCreatedAt > original.sourceUpdatedAt
+        || original.sourceCreatedAt > row.updatedAt
+        || original.sourceCreatedAt === row.createdAt) return null;
+    return original.sourceCreatedAt;
+}
+
 export async function deliverTranscriptMessageMutation(params: Readonly<{
     token: string;
     socket: TranscriptMessageMutationSocket;
@@ -102,12 +123,24 @@ export async function deliverTranscriptMessageMutation(params: Readonly<{
         if (!supported) {
             return { status: 'unsupported_capability', reason: 'transcript_observation_transport_unsupported' };
         }
-        const raw = await emitSocketWithAck({
-            socket: params.socket,
-            event: SESSION_TRANSCRIPT_OBSERVATION_EVENT_V1,
-            payload: resolved.observation,
-        });
-        const parsed = SessionTranscriptObservationAckV1Schema.safeParse(raw);
+        const send = async (payload: SessionTranscriptObservationV1) => {
+            const raw = await emitSocketWithAck({
+                socket: params.socket,
+                event: SESSION_TRANSCRIPT_OBSERVATION_EVENT_V1,
+                payload,
+            });
+            return SessionTranscriptObservationAckV1Schema.safeParse(raw);
+        };
+        let parsed = await send(resolved.observation);
+        if (parsed.success && !parsed.data.ok && parsed.data.error === 'invalid_observation') {
+            const createdAt = await recoverClaudeCreationTime(params.token, resolved.observation);
+            if (createdAt !== null) {
+                logger.infoFile('[API] Retrying Claude transcript revision with relay creation time', {
+                    sessionId: params.mutation.sessionId, localId: params.mutation.localId,
+                });
+                parsed = await send({ ...resolved.observation, createdAt });
+            }
+        }
         if (!parsed.success) {
             return { status: 'retryable', reason: 'transcript_observation_transport_unavailable' };
         }

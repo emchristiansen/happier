@@ -273,7 +273,7 @@ describe('ApiSessionClient transcript vNext transport', () => {
     );
   });
 
-  it('uses deterministic local ids for raw Claude JSONL rows', async () => {
+  it('keeps the first creation time when the subagent file revises a live Claude row', async () => {
     vi.resetModules();
     sessionSocketStub = createApiSessionSocketStub({ connected: true, emitWithAck: resolveApiSessionTranscriptObservationAck });
     userSocketStub = createApiSessionSocketStub({ connected: true, emitWithAckResult: { ok: true } });
@@ -281,25 +281,40 @@ describe('ApiSessionClient transcript vNext transport', () => {
     const { ApiSessionClient } = await import('./sessionClient');
 
     const client = new ApiSessionClient('tok', createPlainSessionFixture({ id: 's1' }));
-    await client.enqueueClaudeTranscriptMessage({
+    const row = (sidechainId: string, text: string): RawJSONLines => ({
       type: 'assistant',
       uuid: 'assistant-1',
-      sidechainId: 'toolu_1',
-      message: { role: 'assistant', content: [{ type: 'text', text: 'hello' }] },
-    } as RawJSONLines);
-    await client.enqueueClaudeTranscriptMessage({
-      type: 'assistant',
-      uuid: 'assistant-1',
-      sidechainId: 'toolu_1',
-      message: { role: 'assistant', content: [{ type: 'text', text: 'hello again' }] },
-    } as RawJSONLines);
+      sidechainId,
+      message: { role: 'assistant', content: [{ type: 'text', text }] },
+    });
+    const first = Date.now();
+    const later = first + 1_000;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(first);
+    try {
+      await client.enqueueClaudeTranscriptMessage(row('toolu_1', 'hello'));
+      await client.flush();
+      clock.mockReturnValue(later);
+      await client.enqueueClaudeTranscriptMessages([
+        { message: row('toolu_1', 'hello again'), meta: { importedFrom: 'claude-subagent-file' } },
+        { message: row('toolu_2', 'another sidechain') },
+      ]);
+      await client.flush();
+    } finally {
+      clock.mockRestore();
+    }
 
-    await client.flush();
-
-    const localIds = sessionSocketStub.emitWithAck.mock.calls
-      .filter((call) => call[0] === SESSION_TRANSCRIPT_OBSERVATION_EVENT_V1)
-      .map((call) => call[1]?.localId);
-    expect([...new Set(localIds)]).toEqual(['claude-jsonl:toolu_1:assistant:assistant-1']);
+    const observations = sessionSocketStub.emitWithAck.mock.calls
+      .filter(([event]) => event === SESSION_TRANSCRIPT_OBSERVATION_EVENT_V1)
+      .map(([, observation]) => observation);
+    const localId = 'claude-jsonl:toolu_1:assistant:assistant-1';
+    expect(observations).toMatchObject([
+      { localId, createdAt: first, updatedAt: first },
+      {
+        localId, createdAt: first, updatedAt: later, provenance: { source: 'sidechain' },
+        content: { t: 'plain', v: { content: { data: { message: { content: [{ text: 'hello again' }] } } } } },
+      },
+      { localId: 'claude-jsonl:toolu_2:assistant:assistant-1', createdAt: later, updatedAt: later },
+    ]);
   });
 
   it('records consumed Claude JSONL rows as non-visible event markers keyed by the raw row id', async () => {

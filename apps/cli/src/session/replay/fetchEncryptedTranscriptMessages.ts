@@ -1,7 +1,7 @@
 import axios from 'axios';
 import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
 
-import { createAuthenticationHttpStatusError, isAuthenticationStatus } from '@/api/client/httpStatusError';
+import { createAuthenticationHttpStatusError, createHttpStatusError, createInvalidResponseShapeError, isAuthenticationStatus } from '@/api/client/httpStatusError';
 import { resolveServerHttpBaseUrl } from '@/session/transport/http/serverHttpBaseUrl';
 
 // Eric, 2026-12-09: timeouts are at least 60 s. Was 10_000; a page that timed out was fetched again by the replay walk.
@@ -117,22 +117,22 @@ export async function fetchEncryptedTranscriptMessagesPage(params: Readonly<{
       throw createAuthenticationHttpStatusError(response.status, `Unauthorized (${response.status})`);
     }
     if (response.status !== 200) {
-      throw new Error(`Unexpected status from /v1/sessions/:id/messages: ${response.status}`);
+      throw createHttpStatusError(response.status, `Unexpected status from /v1/sessions/:id/messages: ${response.status}`);
     }
 
     // Released server-v0.2.1 returns an explicit page and continuation. A malformed
     // successful response is not proof of empty/complete committed history.
     const data: unknown = response.data;
     if (typeof data !== 'object' || data === null || Array.isArray(data)) {
-      throw new Error('Invalid transcript messages page');
+      throw createInvalidResponseShapeError('Invalid transcript messages page');
     }
     const page = data as Record<string, unknown>;
     if (!Array.isArray(page.messages) || typeof page.hasMore !== 'boolean') {
-      throw new Error('Invalid transcript messages page');
+      throw createInvalidResponseShapeError('Invalid transcript messages page');
     }
     const messages: RawTranscriptRow[] = page.messages.map((row: unknown) => {
       if (typeof row !== 'object' || row === null || Array.isArray(row)) {
-        throw new Error('Invalid transcript message row');
+        throw createInvalidResponseShapeError('Invalid transcript message row');
       }
       return row as Record<string, unknown>;
     });
@@ -140,7 +140,7 @@ export async function fetchEncryptedTranscriptMessagesPage(params: Readonly<{
     const readCursor = (value: unknown): number | null => {
       if (value === undefined || value === null) return null;
       if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
-        throw new Error('Invalid transcript page cursor');
+        throw createInvalidResponseShapeError('Invalid transcript page cursor');
       }
       return value;
     };
@@ -149,18 +149,18 @@ export async function fetchEncryptedTranscriptMessagesPage(params: Readonly<{
     if (hasMore && (messages.length === 0 || (afterSeq !== undefined
       ? nextAfterSeq === null || nextAfterSeq <= afterSeq
       : nextBeforeSeq === null || (beforeSeq !== undefined && nextBeforeSeq >= beforeSeq)))) {
-      throw new Error('Transcript page continuation cannot advance');
+      throw createInvalidResponseShapeError('Transcript page continuation cannot advance');
     }
     if (hasMore) {
       const sequences = messages.map((row) => {
         if (typeof row.seq !== 'number' || !Number.isSafeInteger(row.seq) || row.seq < 0) {
-          throw new Error('Invalid transcript message sequence');
+          throw createInvalidResponseShapeError('Invalid transcript message sequence');
         }
         return row.seq;
       });
       const boundarySeq = afterSeq !== undefined ? Math.max(...sequences) : Math.min(...sequences);
       if ((afterSeq !== undefined ? nextAfterSeq : nextBeforeSeq) !== boundarySeq) {
-        throw new Error('Transcript page continuation skips returned boundary');
+        throw createInvalidResponseShapeError('Transcript page continuation skips returned boundary');
       }
     }
 
