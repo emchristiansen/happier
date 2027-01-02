@@ -1,5 +1,11 @@
 import axios from 'axios';
-import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
+import {
+    readPendingLocalId,
+    SessionMessageRoleSchema,
+    SessionTranscriptObservationProvenanceV1Schema,
+    TIMEOUT_FLOOR_MS,
+} from '@happier-dev/protocol';
+import { z } from 'zod';
 import type { ManagedConnectionSupervisor } from '@happier-dev/connection-supervisor';
 import { Agent as HttpAgent } from 'node:http';
 import { Agent as HttpsAgent } from 'node:https';
@@ -11,10 +17,16 @@ import { SessionMessageContentSchema, type SessionMessageContent } from '../type
 import { readAuthenticationStatus, readHttpStatus } from '@/api/client/httpStatusError';
 import { TranscriptRecoveryCoordinator, type TranscriptRecoveryResult } from './recovery/TranscriptRecoveryCoordinator';
 import { readNonBlankOpaqueIdentifier } from '@/utils/opaqueIdentifiers';
-import { readPendingLocalId } from '@happier-dev/protocol';
 
 const KEEP_ALIVE_HTTP_AGENT = new HttpAgent({ keepAlive: true, maxSockets: 16 });
 const KEEP_ALIVE_HTTPS_AGENT = new HttpsAgent({ keepAlive: true, maxSockets: 16 });
+
+const observationMetadataSchema = z.object({
+    messageRole: SessionMessageRoleSchema,
+    sourceCreatedAt: z.number().int().nonnegative(),
+    sourceUpdatedAt: z.number().int().nonnegative(),
+    transcriptObservationProvenance: SessionTranscriptObservationProvenanceV1Schema,
+});
 
 export type TranscriptMessageLookupResult = {
     id: string;
@@ -24,6 +36,7 @@ export type TranscriptMessageLookupResult = {
     createdAt: number;
     updatedAt: number;
     content: SessionMessageContent;
+    observation?: z.infer<typeof observationMetadataSchema>;
 };
 
 export type TranscriptLookupOutcome =
@@ -140,6 +153,7 @@ function parseTranscriptLookupMessageFromUnknown(found: unknown): TranscriptMess
     if (!(typeof createdAtRaw === 'number' && Number.isSafeInteger(createdAtRaw) && createdAtRaw >= 0)) return null;
     const updatedAtRaw = record.updatedAt;
     if (!(typeof updatedAtRaw === 'number' && Number.isSafeInteger(updatedAtRaw) && updatedAtRaw >= 0)) return null;
+    const observation = record.transcriptObservationProvenance ? observationMetadataSchema.safeParse(record) : null;
     return {
         id: record.id,
         seq: record.seq,
@@ -148,6 +162,7 @@ function parseTranscriptLookupMessageFromUnknown(found: unknown): TranscriptMess
         createdAt: createdAtRaw,
         updatedAt: updatedAtRaw,
         content: content.data,
+        ...(observation?.success ? { observation: observation.data } : {}),
     };
 }
 
