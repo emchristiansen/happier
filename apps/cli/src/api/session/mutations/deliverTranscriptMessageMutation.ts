@@ -15,7 +15,7 @@ import { extractClaudeJsonlMessageKeyFromLocalId } from '@/backends/claude/utils
 import { emitSocketWithAck } from '@/session/transport/shared/socketAck';
 import { logger } from '@/ui/logger';
 
-import { findTranscriptEncryptedMessageByLocalId } from '../transcriptMessageLookup';
+import { findTranscriptMessageForRevision } from '../transcriptMessageLookup';
 import type { PersistedTranscriptMessageAppendMutationV1 } from './sessionMutationTypes';
 
 type TranscriptMessageMutationSocket = {
@@ -94,9 +94,7 @@ async function negotiateObservationCapability(params: Readonly<{
 async function recoverClaudeCreationTime(token: string, row: SessionTranscriptObservationV1): Promise<number | null> {
     if (row.provenance.source !== (row.sidechainId ? 'sidechain' : 'external')
         || !extractClaudeJsonlMessageKeyFromLocalId(row.localId)) return null;
-    const stored = await findTranscriptEncryptedMessageByLocalId({
-        token, sessionId: row.sessionId, localId: row.localId,
-    });
+    const stored = await findTranscriptMessageForRevision(token, row);
     if (stored?.localId !== row.localId || stored.sidechainId !== (row.sidechainId ?? null)) return null;
     const original = stored.observation;
     if (!original || original.messageRole !== row.messageRole

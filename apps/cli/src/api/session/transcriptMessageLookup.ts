@@ -3,6 +3,7 @@ import {
     readPendingLocalId,
     SessionMessageRoleSchema,
     SessionTranscriptObservationProvenanceV1Schema,
+    type SessionTranscriptObservationV1,
     TIMEOUT_FLOOR_MS,
 } from '@happier-dev/protocol';
 import { z } from 'zod';
@@ -12,9 +13,10 @@ import { Agent as HttpsAgent } from 'node:https';
 
 import { runSupervisedRequest } from '@/api/connection/requestSupervision/runSupervisedRequest';
 import { configuration } from '@/configuration';
+import { fetchEncryptedTranscriptMessagesPage, MAX_TRANSCRIPT_MESSAGES_PAGE_SIZE } from '@/session/replay/fetchEncryptedTranscriptMessages';
 import { resolveServerHttpBaseUrl } from '@/session/transport/http/serverHttpBaseUrl';
 import { SessionMessageContentSchema, type SessionMessageContent } from '../types';
-import { readAuthenticationStatus, readHttpStatus } from '@/api/client/httpStatusError';
+import { isPermanentRequestError, readAuthenticationStatus, readHttpStatus } from '@/api/client/httpStatusError';
 import { TranscriptRecoveryCoordinator, type TranscriptRecoveryResult } from './recovery/TranscriptRecoveryCoordinator';
 import { readNonBlankOpaqueIdentifier } from '@/utils/opaqueIdentifiers';
 
@@ -164,6 +166,32 @@ function parseTranscriptLookupMessageFromUnknown(found: unknown): TranscriptMess
         content: content.data,
         ...(observation?.success ? { observation: observation.data } : {}),
     };
+}
+
+// The exact GET limits path parameters and the batch POST only reports absence.
+// Look for the original in its chain, newest first, without putting the local ID in the URL.
+export async function findTranscriptMessageForRevision(
+    token: string,
+    row: SessionTranscriptObservationV1,
+): Promise<TranscriptMessageLookupResult | null> {
+    let beforeSeq: number | undefined;
+    try {
+        for (;;) {
+            const page = await fetchEncryptedTranscriptMessagesPage({
+                token, sessionId: row.sessionId, role: row.messageRole,
+                scope: row.sidechainId ? 'sidechain' : 'main', sidechainId: row.sidechainId,
+                limit: MAX_TRANSCRIPT_MESSAGES_PAGE_SIZE, beforeSeq,
+            });
+            const match = page.messages.find(message => message.localId === row.localId);
+            if (match) return parseTranscriptLookupMessageFromUnknown(match);
+            if (!page.hasMore || page.nextBeforeSeq === null) return null;
+            beforeSeq = page.nextBeforeSeq;
+        }
+    } catch (error) {
+        // The write was already rejected. Only 408 and 429 warrant retrying a 4xx lookup.
+        if (isPermanentRequestError(error) || readHttpStatus(error) === 425) return null;
+        throw error;
+    }
 }
 
 export async function findTranscriptEncryptedMessageByLocalIdV2(params: {

@@ -2328,10 +2328,17 @@ describe('createSessionMutationOutbox', () => {
         await outbox.close();
     });
 
-    it('reports permanently rejected transcript rows together and delivers the following row', async () => {
+    it.each(['history', 'external'] as const)('reports rejected %s rows together and delivers the following row', async (source) => {
         const observedLocalIds: string[] = [];
         const issues: unknown[] = [];
-        const invalidLocalIds = ['invalid-history-1', 'invalid-history-2'];
+        const invalidLocalIds = source === 'history'
+            ? ['invalid-history-1', 'invalid-history-2']
+            : ['claude-jsonl:main:assistant:a', 'claude-jsonl:main:assistant:b'];
+        if (source === 'external') {
+            vi.mocked(axios.get)
+                .mockResolvedValueOnce({ status: 414, data: {} })
+                .mockResolvedValueOnce({ status: 404, data: { error: 'Session not found' } });
+        }
         const socket = createObservationSocket({
             observe: (payload) => {
                 const localId = String((payload as { localId?: unknown }).localId ?? '');
@@ -2360,7 +2367,7 @@ describe('createSessionMutationOutbox', () => {
         });
         const transcriptMutation = (localId: string) => createTranscriptMessageAppendMutation({
             sessionId: 's-invalid-history',
-            provenance: { kind: 'non_dependent', source: 'history' },
+            provenance: { kind: 'non_dependent', source },
             localId,
             messageRole: 'agent',
             content: { t: 'plain', v: { role: 'agent', content: { type: 'text', text: localId } } },
@@ -2369,8 +2376,12 @@ describe('createSessionMutationOutbox', () => {
         });
 
         try {
-            const localIds = [...invalidLocalIds, 'following-history-row'];
-            await outbox.enqueueRecoveredTranscriptMessages(localIds.map(transcriptMutation));
+            const localIds = [...invalidLocalIds, 'following-row'];
+            if (source === 'history') {
+                await outbox.enqueueRecoveredTranscriptMessages(localIds.map(transcriptMutation));
+            } else {
+                await outbox.enqueueLiveTranscriptMessages(localIds.map(localId => ({ mutation: transcriptMutation(localId) })));
+            }
             await outbox.flush('flush');
             await outbox.flush('connect');
 
@@ -2392,6 +2403,41 @@ describe('createSessionMutationOutbox', () => {
                     reason: 'transcript_observation_invalid',
                 })),
             }]);
+        } finally {
+            await outbox.close();
+        }
+    });
+
+    it('retries a rejected Claude revision after a transient lookup outage', async () => {
+        const { createSessionMutationOutbox } = await import('./createSessionMutationOutbox');
+        const { createTranscriptMessageAppendMutation } = await import('./sessionMutationTypes');
+        const sessionId = 's-transient-lookup';
+        const revision = createTranscriptMessageAppendMutation({
+            sessionId, localId: 'claude-jsonl:main:assistant:retry', messageRole: 'agent',
+            provenance: { kind: 'non_dependent', source: 'external' },
+            content: { t: 'encrypted', c: 'revised' }, createdAt: 2_000,
+        });
+        const socket = createObservationSocket({
+            observe: (payload) => (payload as { createdAt: number }).createdAt === 1_000
+                ? { ok: true, status: 'observed', id: 'row', localId: revision.localId, seq: 1, didWrite: false, didUpdate: true, ingestedAt: 2_100 }
+                : { ok: false, error: 'invalid_observation' },
+        });
+        vi.mocked(axios.get).mockResolvedValue({ status: 503, data: {} });
+        const outbox = createSessionMutationOutbox({ token: 'tok', sessionId, getSocket: () => socket, requestReconnect: () => {} });
+        try {
+            await outbox.enqueueTranscriptMessage(revision);
+            await outbox.flush('flush');
+            const [pending] = await readPersistedOutboxMutations(sessionId);
+            expect(pending).toMatchObject({ mutationId: revision.mutationId, nextAttemptAt: expect.any(Number) });
+            expect((pending as { nextAttemptAt: number }).nextAttemptAt).toBeGreaterThan(Date.now());
+            vi.mocked(axios.get).mockResolvedValue({ status: 200, data: { hasMore: false, messages: [{
+                id: 'row', seq: 1, localId: revision.localId, messageRole: revision.messageRole,
+                transcriptObservationProvenance: revision.provenance, content: { t: 'encrypted', c: 'original' },
+                createdAt: 1_050, updatedAt: 1_050, sourceCreatedAt: 1_000, sourceUpdatedAt: 1_000,
+            }] } });
+            await outbox.flush('connect');
+            await expect(readPersistedOutboxMutations(sessionId)).resolves.toEqual([]);
+            await expect(readDeadLetterEntries(sessionId)).resolves.toEqual([]);
         } finally {
             await outbox.close();
         }
