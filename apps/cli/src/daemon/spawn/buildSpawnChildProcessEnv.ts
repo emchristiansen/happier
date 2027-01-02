@@ -8,6 +8,7 @@ import {
 } from '@/utils/env/resolveHappierRuntimeContextEnv';
 import { resolveStackProcessKindOverrideForSessionSpawn } from './resolveStackProcessKindOverrideForSessionSpawn';
 import { CLAUDE_MODEL_EFFORT_OVERRIDES_ENV } from '@/backends/claude/utils/claudeModelEffortOverrides';
+import { CODEX_ASTRA_EFFORT_ENV } from '@/backends/codex/appServer/reasoningEffort';
 import { MACHINE_SESSION_FORWARD_ENV_KEY } from './selectMachineSessionEnvironment';
 import { HAPPIER_SPAWN_EXPLICIT_ENV_KEYS_JSON_ENV_VAR } from './spawnExplicitEnvKeysMarker';
 import { isAllowedExactEnvKey } from '@/utils/env/isAllowedExactEnvKey';
@@ -34,6 +35,7 @@ export const DAEMON_DECIDED_CHILD_ENV_KEYS = [
   // The operator's per-model effort pin follows the daemon's configuration, never a stale
   // value left in a long-lived tmux server's environment.
   CLAUDE_MODEL_EFFORT_OVERRIDES_ENV,
+  CODEX_ASTRA_EFFORT_ENV,
   MACHINE_SESSION_FORWARD_ENV_KEY,
   HAPPIER_SPAWN_EXPLICIT_ENV_KEYS_JSON_ENV_VAR,
 ] as const;
@@ -51,9 +53,13 @@ export function buildSpawnChildProcessEnv(params: {
   const env = stripNestedSessionDetectionEnv({ ...baseEnv, ...params.extraEnv });
   for (const key of DAEMON_ONLY_ENV_KEYS) delete env[key];
   for (const key of Object.keys(env)) {
+    if (key.toUpperCase() === CODEX_ASTRA_EFFORT_ENV) delete env[key];
     if (key.toUpperCase() === MACHINE_SESSION_FORWARD_ENV_KEY) delete env[key];
     if (key.toUpperCase() === HAPPIER_SPAWN_EXPLICIT_ENV_KEYS_JSON_ENV_VAR) delete env[key];
   }
+  // A resumed session can carry an older policy in its saved spawn environment.
+  const astraEffort = params.processEnv[CODEX_ASTRA_EFFORT_ENV];
+  if (astraEffort !== undefined) env[CODEX_ASTRA_EFFORT_ENV] = astraEffort;
   const explicitEnvKeys = params.extraEnv[HAPPIER_SPAWN_EXPLICIT_ENV_KEYS_JSON_ENV_VAR];
   if (explicitEnvKeys !== undefined) env[HAPPIER_SPAWN_EXPLICIT_ENV_KEYS_JSON_ENV_VAR] = explicitEnvKeys;
   const stackProcessKindOverride = resolveStackProcessKindOverrideForSessionSpawn(env);

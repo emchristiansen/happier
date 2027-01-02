@@ -9350,8 +9350,15 @@ describe('createCodexAppServerRuntime', () => {
         }
     });
 
-    it.each(['high', 'medium', null])('uses ultra on Astra resume and turns without replacing a saved effort of %s', async (saved) => {
+    it.each([
+        { policy: undefined, saved: 'high', expected: 'ultra' },
+        { policy: 'ultra', saved: 'medium', expected: 'ultra' },
+        { policy: 'ultra', saved: null, expected: 'ultra' },
+        { policy: 'session', saved: 'high', expected: 'high' },
+        { policy: 'session', saved: null, expected: null },
+    ])('uses Astra policy $policy on resume and turns without replacing saved effort $saved', async ({ policy, saved, expected }) => {
         const { root, requestLogPath } = await createRuntimeFixture('happier-codex-astra-');
+        envScope.patch({ HAPPIER_CODEX_ASTRA_EFFORT: policy });
         const runtime = createCodexAppServerRuntime({
             directory: root,
             session: createApiSessionClientFixture(),
@@ -9366,12 +9373,18 @@ describe('createCodexAppServerRuntime', () => {
         await runtime.sendPrompt('second');
 
         const requests = await readRequestLog(requestLogPath);
-        expect(requests.find((entry) => entry.method === 'thread/resume')?.params).toMatchObject({
-            model: 'gpt-6.3-astra',
-            config: { model_reasoning_effort: 'ultra' },
-        });
-        expect(requests.filter((entry) => entry.method === 'turn/start').map((entry) => entry.params)).toMatchObject([
-            { model: 'gpt-6.3-astra', effort: 'ultra', collaborationMode: { settings: { reasoning_effort: 'ultra' } } },
+        const resume = requests.find((entry) => entry.method === 'thread/resume')?.params;
+        expect(resume).toMatchObject({ model: 'gpt-6.3-astra' });
+        const turns = requests.filter((entry) => entry.method === 'turn/start').map((entry) => entry.params);
+        if (expected) {
+            expect(resume).toHaveProperty('config.model_reasoning_effort', expected);
+            expect(turns[0]).toHaveProperty('effort', expected);
+        } else {
+            expect(resume).not.toHaveProperty('config.model_reasoning_effort');
+            expect(turns[0]).not.toHaveProperty('effort');
+        }
+        expect(turns).toMatchObject([
+            { model: 'gpt-6.3-astra', collaborationMode: { settings: { reasoning_effort: expected ?? 'medium' } } },
             { model: 'gpt-5.4', ...(saved ? { effort: saved } : {}), collaborationMode: { settings: { reasoning_effort: saved ?? 'medium' } } },
         ]);
     });
@@ -9381,6 +9394,7 @@ describe('createCodexAppServerRuntime', () => {
         { from: 'gpt-6.3-astra', model: 'gpt-5.4', effort: 'high' },
     ])('keeps turn and plan settings aligned when switching to $model during attachment processing', async ({ from, model, effort }) => {
         const { root, requestLogPath } = await createRuntimeFixture('happier-codex-attachment-switch-');
+        envScope.patch({ HAPPIER_CODEX_ASTRA_EFFORT: 'ultra' });
         const runtime = createCodexAppServerRuntime({
             directory: root,
             session: createApiSessionClientFixture(),

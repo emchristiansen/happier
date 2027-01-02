@@ -158,7 +158,7 @@ export async function forkCodexAppServerConversationNative(
       sqliteHome: await client.readRuntimeSqliteHome?.(params.signal ? { signal: params.signal } : undefined) ?? null,
     });
     params.signal?.throwIfAborted();
-    const effort = effectiveCodexReasoningEffort(params.modelId ?? null, null);
+    const effort = effectiveCodexReasoningEffort(params.modelId ?? null, null, params.processEnv ?? process.env);
     for (const method of ['thread/fork', 'conversation/fork'] as const) {
       logNativeForkDiagnostic(diagnosticsLogger, '[CodexAppServerNativeFork] attempting method', {
         ...baseDiagnostic,
