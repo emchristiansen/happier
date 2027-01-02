@@ -493,6 +493,7 @@ import {
   resolveResumedConnectedServiceRestartTarget,
   resumeDeferredConnectedServiceRestarts,
 } from './connectedServices/sessionAuthSwitch/resumeDeferredConnectedServiceRestarts';
+import { createVersionRefreshAtTurnBoundary } from './plannedRunnerRestart/versionRefreshAtTurnBoundary';
 import { resolveCurrentSessionRunnerLaunchIdentity } from './sessionRunnerRuntime/resolveRunnerEntrypointIdentity';
 import { shouldRefreshSessionRunnerResumeIdentity } from './sessionRunnerRuntime/resolveRestartEligibility';
 import { resolveSessionRunnerRuntimeState } from './sessionRunnerRuntime/resolveRuntimeState';
@@ -6763,6 +6764,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         const requestVersionRuntimeRefreshWithDeferral = async (input: Readonly<{
           sessionId: string;
           tracked: TrackedSession;
+          holdCurrent?: () => boolean;
         }>): Promise<Readonly<{
           signaled: boolean;
           notSignaledReason?: PlannedRunnerRestartNotSignaledReason;
@@ -6786,11 +6788,14 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               pid: runnerPid,
               processGroupPid: resolveConnectedServiceRestartProcessGroupPid(input.tracked),
               delayMs: 0,
-              shouldSignal: async () => {
-                const signal = await shouldSignal();
-                // Named before the signal, so the exit it causes is already known as a version refresh.
-                if (signal) versionRuntimeRefreshRestartPids.add(input.tracked.pid);
-                return signal;
+              shouldSignal,
+              isShutdownRequested: isDaemonShuttingDown,
+              isTurnOpen: () => connectedServiceTurnDeferralQueue.isTurnInFlight(input.sessionId),
+              takeRestart: () => {
+                // Check the socket and owner synchronously with the signal after all probes.
+                if (input.holdCurrent && !input.holdCurrent()) return false;
+                versionRuntimeRefreshRestartPids.add(input.tracked.pid);
+                return true;
               },
               onSignalFailure: (error) => {
                 versionRuntimeRefreshRestartPids.delete(input.tracked.pid);
@@ -6811,6 +6816,24 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           logDebug: (message, payload) => logger.debug(message, payload),
           logWarn: (message, payload) => logger.warn(message, payload),
         });
+        const versionRefresh = createVersionRefreshAtTurnBoundary({
+          currentIdentity: resolveCurrentSessionRunnerLaunchIdentity,
+          isCurrent: (tracked) => !isDaemonShuttingDown() && pidToTrackedSession.get(tracked.pid) === tracked
+            && !getCurrentChildren().some((other) => other !== tracked && other.happySessionId === tracked.happySessionId),
+          hold: async (tracked, sessionId, restoredTurnId) => await apiMachineForSessions?.holdSessionRunnerClaims({
+            sessionId, publisherIncarnationId: tracked.publisherIncarnationId, restoredTurnId,
+          }) ?? null,
+          restart: (tracked, request, holdCurrent) => restartSessionRunnerOnCurrentRuntime({
+            request, tracked,
+            currentIdentity: resolveCurrentSessionRunnerLaunchIdentity(),
+            requestRestart: (params) => requestVersionRuntimeRefreshWithDeferral({ ...params, holdCurrent }),
+            resolveActivityDisabledReason: resolveSessionRunnerActivityDisabledReason,
+            refreshTrackedSessionRuntimeSnapshot: refreshTrackedSessionRuntimeSnapshotForPlannedRestart,
+            readServerRuntimeActivity: readSessionRunnerServerRuntimeActivity,
+          }),
+          warn: (sessionId, error) => logger.warn('[DAEMON RUN] Version refresh deferred or skipped', { sessionId, error }),
+        });
+
         const verifyConnectedServiceAccountAdoption = createSessionConnectedServiceAccountAdoptionVerifier();
 
         /**
@@ -7197,6 +7220,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             return true;
           },
           onPidPromoted: ({ fromPid, toPid, previousTrackedSession, trackedSession }) => {
+            versionRefresh.forget(previousTrackedSession);
             sessionRunnerRespawnManager.transferReplacement(previousTrackedSession, trackedSession);
             if (trackedSession.happySessionId) {
               sessionRunnerRestartCompletionWaiters.transferPid(trackedSession.happySessionId, previousTrackedSession, trackedSession);
@@ -7285,6 +7309,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             });
         const onChildExited = shareStoppedRunnerExit(pidToTrackedSession, async (pid, exit) => {
           const trackedBeforeExit = pidToTrackedSession.get(pid) ?? null;
+          if (trackedBeforeExit) versionRefresh.forget(trackedBeforeExit);
           if (trackedBeforeExit) claudeRefreshRestart.forget(trackedBeforeExit);
           const wasConnectedServicesRestartRequested = connectedServicesRestartRequestedPids.has(pid);
           await onChildExitedBase(pid, exit);
@@ -8770,6 +8795,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             request,
             tracked,
             currentIdentity: resolveCurrentSessionRunnerLaunchIdentity(),
+            deferUntilTurnBoundary: versionRefresh.arm,
             requestRestart: requestVersionRuntimeRefreshWithDeferral,
             resolveActivityDisabledReason: resolveSessionRunnerActivityDisabledReason,
             refreshTrackedSessionRuntimeSnapshot: refreshTrackedSessionRuntimeSnapshotForPlannedRestart,
@@ -9339,9 +9365,11 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           acpPromptStopReason: input.acpPromptStopReason,
           event,
           ...(input.turnId ? { turnId: input.turnId } : {}),
-          onTurnBoundary: () => {
+          onTurnStarted: versionRefresh.observeTurn,
+          onTurnBoundary: (matched) => {
             connectedServiceTurnDeferralQueue.recordTurnLifecycleEvent({ sessionId: input.sessionId, event, turnId: input.turnId });
             wakePendingRestarts(input.sessionId);
+            if (matched) versionRefresh.boundary(matched, input.nativeProviderSource?.publisherIncarnationId);
           },
         });
         if (isAcpSettlement) return connectedServiceTurnLifecycleContinue(trackedTurnResult);
@@ -11105,6 +11133,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
 
               machineConnectionStateCleanup = connectedApiMachine.onConnectionStateChange((state) => {
                 const wasOnline = daemonServerWorkOnline;
+                if (wasOnline && state.phase !== 'online') versionRefresh.cancelAll();
                 daemonServerWorkOnline = state.phase === 'online';
                 if (daemonServerWorkOnline) {
                   runtimeAuthRecoveryStorm.recordSuccess();
@@ -11152,6 +11181,9 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                   if (shutdownInitiated) return;
 
                   wakePendingRestarts();
+                  // A reattached turn may have started before this daemon connected.
+                  // No restart runs here. Only its exact terminal can consume the hold.
+                  for (const tracked of getCurrentChildren()) versionRefresh.observeTurn(tracked, tracked.activeTurnId);
                   await sessionMachineControlRecovery.reconcilePending();
 
                   await recoverPendingSessionActivations({
@@ -11305,6 +11337,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             // Setup signal handlers
                 const cleanupAndShutdown = async (source: 'happier-app' | 'happier-cli' | 'os-signal' | 'exception', errorMessage?: string) => {
           shutdownInitiated = true;
+          versionRefresh.cancelAll();
           claudeRefreshRestart.stop();
           connectedServiceQuotaActivationAbort.abort();
           eventLoopStallMonitor.stop();

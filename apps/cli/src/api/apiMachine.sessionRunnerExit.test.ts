@@ -27,6 +27,23 @@ describe('ApiMachineClient session runner exit report', () => {
         vi.useRealTimers();
     });
 
+    it('releases the exact version refresh hold and invalidates it on reconnect', async () => {
+        const publisher = { sessionId: 'session', publisherIncarnationId: 'publisher' };
+        const emitWithAck = vi.fn(async (_event: string, _request: { holdId: string }) => ({ ...publisher, status: 'held' }));
+        const socket = { id: 'first', connected: true, timeout: () => ({ emitWithAck }), emitWithAck, emit: vi.fn() };
+        const hold = await createClient(socket).holdSessionRunnerClaims(publisher);
+        expect(hold?.current()).toBe(true);
+        expect(emitWithAck).toHaveBeenCalledWith('machine-session-runner-claims', {
+            ...publisher, action: 'hold', holdId: expect.any(String),
+        });
+        hold?.release();
+        expect(socket.emit).toHaveBeenCalledWith('machine-session-runner-claims', {
+            ...publisher, action: 'release', holdId: emitWithAck.mock.calls[0]![1].holdId,
+        });
+        socket.id = 'reconnected';
+        expect(hold?.current()).toBe(false);
+    });
+
     it('reports the exited session over the machine socket and returns the server acknowledgement', async () => {
         const emitWithAck = vi.fn(async () => ({ status: 'closed', sessionId: 'session-exited' }));
         const client = createClient({ connected: true, timeout: () => ({ emitWithAck }), emitWithAck });

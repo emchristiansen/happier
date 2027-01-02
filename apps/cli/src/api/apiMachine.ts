@@ -4,6 +4,7 @@ import { clearExitedPublisherReceipts, readExitedPublisherReceipts } from './ses
  * Similar to ApiSessionClient but for machine-scoped connections
  */
 
+import { randomUUID } from 'node:crypto';
 import axios from 'axios';
 import { logger } from '@/ui/logger';
 import { configuration } from '@/configuration';
@@ -29,6 +30,8 @@ import { SOCKET_RPC_EVENTS } from '@happier-dev/protocol/socketRpc';
 import { RPC_METHODS } from '@happier-dev/protocol/rpc';
 import {
     TIMEOUT_FLOOR_MS,
+    MACHINE_SESSION_RUNNER_CLAIMS_EVENT,
+    MachineSessionRunnerClaimsAckSchema,
     MACHINE_SESSION_RUNNER_EXITED_EVENT,
     MachineSessionRunnerExitedAckSchema,
     sealAccountScopedBlobCiphertext,
@@ -746,6 +749,35 @@ export class ApiMachineClient {
 
     async enqueueDaemonTerminalExactTurnEnd(mutation: ExactSessionTurnEndMutationV1): Promise<void> {
         await this.getDaemonTerminalSessionMutationOutbox(mutation.sessionId).enqueueExactTurnEnd(mutation);
+    }
+
+    async holdSessionRunnerClaims(input: { sessionId: string; publisherIncarnationId?: string; restoredTurnId?: string }) {
+        const socket = this.socket;
+        if (!socket?.connected) return null;
+        const socketId = socket.id;
+        const holdId = randomUUID();
+        const current = () => this.socket === socket && socket.connected && socket.id === socketId;
+        const release = () => {
+            if (current()) socket.emit(MACHINE_SESSION_RUNNER_CLAIMS_EVENT, { ...input, holdId, action: 'release' });
+        };
+        try {
+            const response = await emitSocketWithAck({
+                socket: socket as unknown as EmitWithAckSocket,
+                event: MACHINE_SESSION_RUNNER_CLAIMS_EVENT,
+                payload: { ...input, holdId, action: 'hold' },
+                timeoutMs: TIMEOUT_FLOOR_MS,
+            });
+            const ack = MachineSessionRunnerClaimsAckSchema.safeParse(response);
+            if (current() && ack.success && ack.data.status === 'held' && ack.data.sessionId === input.sessionId
+                && (!input.publisherIncarnationId || ack.data.publisherIncarnationId === input.publisherIncarnationId)) {
+                return { current, release, publisherIncarnationId: ack.data.publisherIncarnationId };
+            }
+        } catch {
+            logger.warn('[API MACHINE] Runner claim hold not acknowledged', { sessionId: input.sessionId });
+        }
+        // An acknowledgement lost after installation must not strand Pending.
+        release();
+        return null;
     }
 
     // Presence timeout cannot release a delivery. Keep retrying this exact exit through

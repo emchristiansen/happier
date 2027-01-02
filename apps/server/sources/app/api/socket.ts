@@ -18,6 +18,7 @@ import { usageHandler } from "./socket/usageHandler";
 import { rpcHandler } from "./socket/rpcHandler";
 import { pingHandler } from "./socket/pingHandler";
 import { sessionUpdateHandler } from "./socket/sessionUpdateHandler";
+import { registerMachineRunnerClaimHolds } from "./socket/machineRunnerClaimHolds";
 import { machineUpdateHandler } from "./socket/machineUpdateHandler";
 import { machineTransferHandler } from "./socket/machineTransferHandler";
 import { artifactUpdateHandler } from "./socket/artifactUpdateHandler";
@@ -530,6 +531,10 @@ export function startSocket(app: Fastify): LiveSessionPublishers {
                 : undefined,
         );
         if (connection.connectionType === "machine-scoped") {
+            // A process-local hold cannot cover another relay instance.
+            if (!shouldEnableRedisAdapter) {
+                registerMachineRunnerClaimHolds(socket, sessionPublisherPresence, userId, connection.machineId);
+            }
             registerMachineSessionRunnerExitedSocketEvent({
                 socket,
                 presence: sessionPublisherPresence,

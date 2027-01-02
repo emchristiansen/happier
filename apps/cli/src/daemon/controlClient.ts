@@ -1023,7 +1023,9 @@ export async function requestDaemonSessionRunnerRestart(
 ): Promise<RestartSessionRunnerResultV1> {
   const body = RestartSessionRunnerRequestV1Schema.parse(request);
   const result = await daemonPost('/session-runners/restart', body, {
-    timeoutMs: resolveDaemonSessionRunnerRestartTimeoutMs(),
+    // A named CLI request can now wait for the current turn to finish.
+    timeoutMs: body.reason === 'daemon_restart_session_runners_command' && !body.dryRun
+      ? null : resolveDaemonSessionRunnerRestartTimeoutMs(),
     ...options,
   });
   if (result?.error) {

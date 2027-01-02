@@ -133,7 +133,7 @@ function scheduleSessionParticipantBadgeRefresh(params: Parameters<typeof refres
 
 type TrustedTranscriptObservationPublisher = Readonly<{
     presence: Pick<ReturnType<typeof createSessionPublisherPresence>, "resolveCurrentPublisher">
-        & Partial<Pick<ReturnType<typeof createSessionPublisherPresence>, "runAsCurrentPublisher" | "runAsCurrentPublisherInTx" | "awaitRegistration">>;
+        & Partial<Pick<ReturnType<typeof createSessionPublisherPresence>, "runAsCurrentPublisher" | "runAsCurrentPublisherInTx" | "awaitRegistration" | "isPublisherClaimHeld">>;
     binding: Readonly<{ accountId: string; machineId: string; sessionId: string }>;
 }>;
 
@@ -1305,6 +1305,13 @@ export function sessionUpdateHandler(
                     socket,
                     binding: trusted.binding,
                     action: async (publisher, tx) => {
+                        // Existing runners understand this retryable refusal. Their next claim
+                        // must never mark a queued row as delivering during a version change.
+                        if (trusted.presence.isPublisherClaimHeld?.(socket, sid)) {
+                            return { result: {
+                                ok: false, error: "transaction-unavailable", retryAfterMs: resolvePendingTransactionRetryAfterMs(Math.random),
+                            } as const, custodyDeliveryStatuses: undefined };
+                        }
                         const result = await materializeNextPendingMessageForCurrentPublisherInTx({
                             ...commonMaterializeParams,
                             tx,

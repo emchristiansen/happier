@@ -111,6 +111,27 @@ export type SessionRuntimeActivityCloseAck = z.infer<typeof SessionRuntimeActivi
  */
 export const SessionPublisherIncarnationIdSchema = lazySchema(() => z.string().trim().min(1).max(128));
 
+/** Temporary, machine-socket-owned exclusion of Pending claims during a version refresh. */
+export const MACHINE_SESSION_RUNNER_CLAIMS_EVENT = 'machine-session-runner-claims';
+export const MachineSessionRunnerClaimsRequestSchema = lazySchema(() => z.object({
+  sessionId: z.string().trim().min(1),
+  holdId: z.string().uuid(),
+  action: z.enum(['hold', 'release']),
+  restoredTurnId: z.string().trim().min(1).max(512).optional(),
+  // Reattached daemon markers predate publisher incarnation IDs.
+  publisherIncarnationId: SessionPublisherIncarnationIdSchema.optional(),
+}).strict());
+export const MachineSessionRunnerClaimsAckSchema = lazySchema(() => z.union([
+  z.object({
+    status: z.literal('held'),
+    sessionId: z.string().trim().min(1),
+    publisherIncarnationId: SessionPublisherIncarnationIdSchema,
+  }).strict(),
+  z.object({ status: z.enum(['released', 'rejected']) }).strict(),
+]));
+export type MachineSessionRunnerClaimsRequest = z.infer<typeof MachineSessionRunnerClaimsRequestSchema>;
+export type MachineSessionRunnerClaimsAck = z.infer<typeof MachineSessionRunnerClaimsAckSchema>;
+
 /**
  * Machine-scoped proof that one exact runner incarnation exited. A dead runner cannot close its own
  * publisher fence, so the daemon that observed the exit asks the server to retire it. The server

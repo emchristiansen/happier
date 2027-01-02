@@ -404,6 +404,7 @@ const harness = vi.hoisted(() => {
   });
 
   const apiMachine = {
+    holdSessionRunnerClaims: vi.fn(async () => ({ current: (): boolean => true, release: vi.fn() })),
     recoverDaemonTerminalSessionMutationJournals: vi.fn(async () => {}),
     enqueueDaemonTerminalExactTurnEnd: vi.fn(async () => {}),
     setRPCHandlers: vi.fn(),
@@ -4937,6 +4938,7 @@ describe('startDaemon spawn resume wiring (integration)', () => {
       });
 
       const { startDaemon } = await import('./startDaemon');
+      harness.apiMachine.connect.mockClear();
       run = startDaemon().finally(() => {
         finished = true;
       });
@@ -4997,6 +4999,72 @@ describe('startDaemon spawn resume wiring (integration)', () => {
         sessions.set(6482, { ...sessions.get(6480)!, pid: 6482, happySessionId: 'sess-other' });
       },
     });
+  });
+
+  it.each(['automatic', 'explicit'] as const)('waits for the exact turn boundary before %s version refresh', async (mode) => {
+    const marker = vi.spyOn(await import('./sessionRegistry'), 'updateSessionMarkerActiveTurn').mockResolvedValue(true);
+    const sessionId = mode === 'automatic' ? 'sess-stale-on-update' : 'sess-current-on-update';
+    const pid = mode === 'automatic' ? 6480 : 6481;
+    const release = vi.fn();
+    harness.apiMachine.holdSessionRunnerClaims.mockResolvedValueOnce({ current: () => true, release });
+    try {
+      await runStaleRunnerOnUpdateScenario(async ({ isSignalled, waitUntil }) => {
+        await waitUntil(() => harness.apiMachine.connect.mock.calls.length > 0);
+        const lifecycle = harness.getTurnLifecycleHandler()!;
+        await lifecycle({ sessionId, event: 'task_started', turnId: 'turn-1' });
+        const control = vi.mocked((await import('./controlServer')).startDaemonControlServer);
+        const result = mode === 'automatic' ? null : control.mock.calls.at(-1)![0].handleSessionRunnerRestart!({
+          sessionId, expectedRunnerPid: pid, mode: 'force_current_cli', reason: 'daemon_restart_session_runners_command',
+        });
+        await waitUntil(() => harness.apiMachine.holdSessionRunnerClaims.mock.calls.length > 0);
+        expect(harness.apiMachine.holdSessionRunnerClaims).toHaveBeenCalledWith(expect.objectContaining({ sessionId }));
+        await lifecycle({ sessionId, event: 'assistant_message_end', turnId: 'previous' });
+        expect(isSignalled(pid)).toBe(false);
+        expect(release).not.toHaveBeenCalled();
+        await lifecycle({ sessionId, event: 'assistant_message_end', turnId: 'turn-1', terminalStatus: 'completed' });
+        await waitUntil(() => isSignalled(pid));
+        expect(isSignalled(pid)).toBe(true);
+        expect(release).not.toHaveBeenCalled();
+        sessionRespawnManagerCapture.instances.at(-1)?.__params.onRespawnSuccess?.({ sessionId, previousPid: pid, result: {} });
+        if (result) await expect(result).resolves.toMatchObject({ status: 'restarted' });
+        await waitUntil(() => release.mock.calls.length > 0);
+        expect(release).toHaveBeenCalledOnce();
+      });
+    } finally {
+      marker.mockRestore();
+      harness.apiMachine.holdSessionRunnerClaims.mockReset();
+    }
+  });
+
+  it('leaves the runner alive if the relay disconnects during the final version refresh probe', async () => {
+    const marker = vi.spyOn(await import('./sessionRegistry'), 'updateSessionMarkerActiveTurn').mockResolvedValue(true);
+    let connected = true;
+    let probed = false;
+    const release = vi.fn();
+    harness.apiMachine.holdSessionRunnerClaims.mockResolvedValueOnce({ current: () => connected, release });
+    const sessionId = 'sess-stale-on-update';
+    try {
+      await runStaleRunnerOnUpdateScenario(async ({ isSignalled, waitUntil }) => {
+        await waitUntil(() => harness.apiMachine.connect.mock.calls.length > 0);
+        const lifecycle = harness.getTurnLifecycleHandler()!;
+        await lifecycle({ sessionId, event: 'task_started', turnId: 'active' });
+        await waitUntil(() => harness.apiMachine.holdSessionRunnerClaims.mock.calls.length > 0);
+        await lifecycle({ sessionId, event: 'assistant_message_end', turnId: 'active' });
+        await waitUntil(() => release.mock.calls.length !== 0);
+        expect(probed).toBe(true);
+        expect(isSignalled(6480)).toBe(false);
+        expect(release).toHaveBeenCalledOnce();
+      }, {
+        isPidSafe: async () => {
+          probed = true;
+          connected = false;
+          return true;
+        },
+      });
+    } finally {
+      marker.mockRestore();
+      harness.apiMachine.holdSessionRunnerClaims.mockReset();
+    }
   });
 
   it('does not signal a stale runner once shutdown begins during the final safety probe', async () => {

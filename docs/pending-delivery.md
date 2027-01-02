@@ -1,5 +1,18 @@
 # Pending delivery architecture
 
+## Runner version changes
+
+The workstation daemon asks the single-process relay to hold new claims while an eligible stale runner finishes its turn.
+An explicit CLI restart can request the same hold.
+An old runner wakes its input consumer before reporting its terminal event, so the daemon needs an acknowledged hold before that boundary.
+The relay checks the authenticated machine against the current publisher and serializes the hold with claims.
+While held, both claim paths return the existing retryable transaction refusal.
+Settlement of earlier claims continues.
+The hold follows one publisher incarnation through reconnects and ends on release or machine disconnect.
+The replacement has a different incarnation and can claim the original rows immediately.
+Only a matching terminal event permits the daemon to retry the normal restart checks.
+A missing hold, an older relay or a distributed relay leaves the runner in place.
+
 ## Live custody and recovery
 
 A claim belongs to one producer. The input consumer hands the launcher a
