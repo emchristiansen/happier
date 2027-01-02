@@ -1031,6 +1031,53 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
         });
     };
 
+    // Serialize with claims on the live publisher socket. The hold follows this process
+    // through a reconnect, but never follows the session to its replacement.
+    const claimHolds = new Map<string, { incarnation: string; owner: AbortSignal }>();
+    const holdPublisherClaims = async (
+        binding: PublisherBinding, expected: string | undefined, owner: AbortSignal, restoredTurnId?: string,
+    ) => {
+        const { sessionId } = binding;
+        const install = (incarnation: string) => {
+            if (owner.aborted || (expected && expected !== incarnation)) return null;
+            if (claimHolds.has(sessionId)) return null;
+            claimHolds.set(sessionId, { incarnation, owner });
+            owner.addEventListener("abort", () => {
+                if (claimHolds.get(sessionId)?.owner === owner) claimHolds.delete(sessionId);
+            }, { once: true });
+            return incarnation;
+        };
+        // During a simultaneous relay/daemon upgrade the machine can reconnect
+        // first. Only the same still-open turn may authorize a restored marker.
+        if (restoredTurnId) {
+            const incarnation = await inTx(async (tx) => {
+                if (!await hasCurrentSessionScopedMachineAccessInTx({ tx, ...binding })) return null;
+                const session = await tx.session.findUnique({
+                    where: { id: sessionId },
+                    select: {
+                        pendingPublisherMachineId: true, pendingPublisherIncarnationId: true,
+                        archivedAt: true, latestTurnId: true, latestTurnStatus: true,
+                    },
+                });
+                return session?.pendingPublisherMachineId === binding.machineId && session.archivedAt === null
+                    && session.latestTurnId === restoredTurnId && session.latestTurnStatus === "in_progress"
+                    ? session.pendingPublisherIncarnationId : null;
+            });
+            if (!incarnation) return null;
+            const live = currentPublisherSocketBySession.get(sessionId);
+            if (!live) return install(incarnation);
+            if (incarnationsBySocket.get(live) !== incarnation) return null;
+        }
+        const live = currentPublisherSocketBySession.get(sessionId);
+        const incarnation = live && incarnationsBySocket.get(live);
+        if (!live || !incarnation) return null;
+        const outcome = await runAsCurrentPublisher({
+            socket: live, binding,
+            action: async () => currentPublisherSocketBySession.get(sessionId) === live ? install(incarnation) : null,
+        });
+        return outcome.status === "current" ? outcome.value : null;
+    };
+
     /** Records the runner incarnation a publisher socket named in its handshake, before it registers. */
     const bindPublisherIncarnation = (params: Readonly<{ socket: object; publisherIncarnationId: string }>): void => {
         incarnationsBySocket.set(params.socket, params.publisherIncarnationId);
@@ -1042,6 +1089,11 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
         closePublisher,
         captureExplicitMachineStop,
         finalizeExplicitMachineStop,
+        holdPublisherClaims,
+        isPublisherClaimHeld(socket: object, sessionId: string) {
+            const hold = claimHolds.get(sessionId);
+            return !!hold && hold.incarnation === incarnationsBySocket.get(socket);
+        },
         bindPublisherIncarnation,
         awaitRegistration,
         retireExitedPublisher,

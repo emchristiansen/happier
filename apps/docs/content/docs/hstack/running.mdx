@@ -74,9 +74,13 @@ In interactive TTY runs, `hstack dev` enables watch mode by default:
 - `happier-cli` changes → rebuild + restart the daemon
 - some long-lived processes can be restarted safely when hstack knows they are stack-owned
 
-Restarting the daemon does not replace session runners that are already running. Each existing runner stays pinned to the immutable CLI snapshot admitted when it started, so its Agent process and bundled tools continue on one consistent runtime. Fresh sessions, and eligible runners that you explicitly restart, select the daemon's current admitted snapshot.
+Restarting the daemon leaves idle session runners on their existing CLI snapshot.
+With this fork's relay, an eligible stale runner moves to the daemon's snapshot after its current turn finishes.
+The replacement picks up the queued input.
 
-Use `happier daemon restart-session-runners --dry-run` to preview which stale daemon-started runners are eligible, then run `happier daemon restart-session-runners --session-id <id>` to refresh one immediately. The Happier sessions stay the same.
+Use `happier daemon restart-session-runners --dry-run` to preview which stale daemon-started runners are eligible, then run `happier daemon restart-session-runners --session-id <id>` to refresh one.
+The command waits for an active turn to finish.
+The Happier session stays the same.
 
 Control flags:
 

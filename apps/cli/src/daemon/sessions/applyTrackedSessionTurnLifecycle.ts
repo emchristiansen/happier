@@ -16,7 +16,8 @@ export async function applyTrackedSessionTurnLifecycle(input: Readonly<{
   updateSessionMarkerActiveTurn?: typeof updateSessionMarkerActiveTurn;
   runnerBoundarySource?: RunnerBoundarySource;
   acpPromptStopReason?: StopReason;
-  onTurnBoundary?: () => void;
+  onTurnStarted?: (tracked: TrackedSession) => void;
+  onTurnBoundary?: (matched?: TrackedSession) => void;
 }>): Promise<TrackedSessionTurnLifecycleResult> {
   const matches = Array.from(input.trackedSessions).filter(
     (tracked) => tracked.happySessionId === input.sessionId,
@@ -25,9 +26,9 @@ export async function applyTrackedSessionTurnLifecycle(input: Readonly<{
   const isTerminal = isPromptCompletion || input.event === 'assistant_message_end' || input.event === 'turn_cancelled';
   const requiresPromptCompletion = input.runnerBoundarySource === 'acp' ||
     matches.some((session) => hasBuiltInAcpConfig(resolveTrackedSessionCatalogAgentId(session)));
-  const notifyBoundary = (branch: string) => {
+  const notifyBoundary = (branch: string, matched?: TrackedSession) => {
     logger.debug('[DAEMON RUN] Observed restart turn boundary', { sessionId: input.sessionId, turnId: input.turnId, event: input.event, branch });
-    input.onTurnBoundary?.();
+    input.onTurnBoundary?.(matched);
   };
   const allowIdleFallback = isTerminal && !isPromptCompletion && !requiresPromptCompletion;
   if (matches.length !== 1 && allowIdleFallback && input.runnerBoundarySource === 'runner' && !matches.some((session) => session.activeTurnId)) {
@@ -72,7 +73,8 @@ export async function applyTrackedSessionTurnLifecycle(input: Readonly<{
     });
   } finally {
     // Deliver in arrival order so a slow marker write cannot release a later anonymous prompt.
-    if (closesTurn) notifyBoundary('matched_active_turn');
+    if (closesTurn) notifyBoundary('matched_active_turn', tracked);
+    else if (!isTerminal) input.onTurnStarted?.(tracked);
   }
   const markerUpdated = await markerWrite;
   const activeTurnId = tracked.activeTurnId ?? null;

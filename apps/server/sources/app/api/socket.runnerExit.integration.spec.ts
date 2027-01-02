@@ -208,6 +208,128 @@ describe("startSocket machine-reported runner exit", () => {
         })).resolves.toMatchObject({ ok: true, didApply: true });
     }
 
+    it("keeps queued prompts for the replacement when the old runner claims immediately after firing turn end", async () => {
+        const machineId = "m-refresh";
+        const { accountId, sessionId, token } = await seedMachineSession(machineId);
+        const { app, url } = await startServer();
+        const daemon = machineSocket(url, token, machineId);
+        const publisher = { sessionId, publisherIncarnationId: "runner-old" };
+        const old = await registerRunner({ url, token, machineId, ...publisher });
+        const hold = { ...publisher, holdId: randomUUID(), action: "hold" };
+        const claim = (runner: ClientSocket) => runner.timeout(60_000).emitWithAck("pending-materialize-next", {
+            sid: sessionId, deliveryState: "provider", foregroundState: "ready",
+            deliveryTiming: "after_foreground_ready", claimBatch: true,
+        });
+        let replacement: ClientSocket | undefined;
+        try {
+            await connect(daemon);
+            await beginTurn(accountId, sessionId, "busy-turn");
+            for (const localId of ["first", "second"]) {
+                expect(await enqueuePendingMessage({
+                    actorUserId: accountId, sessionId, localId, ciphertext: "cipher-" + localId,
+                    messageRole: "user", requestedAction: { v: 1, kind: "enqueue" },
+                })).toMatchObject({ ok: true });
+            }
+            await expect(daemon.timeout(60_000).emitWithAck("machine-session-runner-claims", hold))
+                .resolves.toMatchObject({ status: "held", ...publisher });
+            // These binaries do not await the daemon's local turn-end HTTP response.
+            // Race both old claim paths against retirement while the publisher is still live.
+            const turnEnd = applySessionTurnMutation({
+                actorUserId: accountId,
+                mutation: {
+                    v: 1, sessionId, mutationId: "complete-busy-turn", action: "complete", turnId: "busy-turn", observedAt: Date.now(),
+                },
+            });
+            const oldClaim = claim(old);
+            await expect(turnEnd).resolves.toMatchObject({ ok: true, didApply: true });
+            await expect(oldClaim).resolves.toMatchObject({ ok: false, error: "transaction-unavailable" });
+            await expect(old.timeout(60_000).emitWithAck("pending-materialize-exact-v1", {
+                sid: sessionId, requestedLocalId: "first", deliveryState: "provider",
+                foregroundState: "ready", deliveryTiming: "after_foreground_ready",
+            })).resolves.toMatchObject({ ok: false, error: "transaction-unavailable" });
+            expect(await db.sessionPendingMessage.count({
+                where: { sessionId, status: "queued", deliveryState: null },
+            })).toBe(2);
+            await killRunner(old, sessionId);
+            await daemon.timeout(60_000).emitWithAck(MACHINE_SESSION_RUNNER_EXITED_EVENT, publisher);
+            replacement = await registerRunner({ url, token, machineId, sessionId, publisherIncarnationId: "runner-new" });
+            // The old hold must never apply to a successor with the same session id.
+            await expect(claim(replacement)).resolves.toMatchObject({
+                didMaterialize: true, message: { localId: "first" }, riders: [{ localId: "second" }],
+            });
+        } finally {
+            old.close();
+            replacement?.close();
+            daemon.close();
+            await app.close();
+        }
+    });
+
+    it("drops a retiring publisher's hold on machine disconnect and refuses a mismatched incarnation", async () => {
+        const machineId = "m-hold";
+        const { accountId, sessionId, token } = await seedMachineSession(machineId);
+        const { app, url } = await startServer();
+        const daemon = machineSocket(url, token, machineId);
+        const old = await registerRunner({ url, token, machineId, sessionId, publisherIncarnationId: "runner" });
+        try {
+            await connect(daemon);
+            const hold = { sessionId, action: "hold", holdId: randomUUID() };
+            await expect(daemon.timeout(60_000).emitWithAck("machine-session-runner-claims", {
+                ...hold, publisherIncarnationId: "other",
+            })).resolves.toEqual({ status: "rejected" });
+            await expect(daemon.timeout(60_000).emitWithAck("machine-session-runner-claims", hold))
+                .resolves.toEqual({ status: "held", sessionId, publisherIncarnationId: "runner" });
+            daemon.close();
+            await enqueuePendingMessage({
+                actorUserId: accountId, sessionId, localId: "after-disconnect", ciphertext: "cipher",
+                messageRole: "user", requestedAction: { v: 1, kind: "enqueue" },
+            });
+            await waitFor(async () => {
+                const claim = await old.timeout(60_000).emitWithAck("pending-materialize-next", {
+                    sid: sessionId, deliveryState: "provider", foregroundState: "ready", deliveryTiming: "after_foreground_ready",
+                });
+                return claim.didMaterialize && claim.message.localId === "after-disconnect";
+            }, "Pending did not resume after machine disconnect");
+        } finally {
+            old.close();
+            daemon.close();
+            await app.close();
+        }
+    });
+
+    it("can arm an exact reattached turn before its publisher reconnects and rejects a stale marker", async () => {
+        const machineId = "m-reattach";
+        const { accountId, sessionId, token } = await seedMachineSession(machineId);
+        const { app, url } = await startServer();
+        const daemon = machineSocket(url, token, machineId);
+        const params = { url, token, machineId, sessionId, publisherIncarnationId: "runner-reconnecting" };
+        let runner = await registerRunner(params);
+        try {
+            await beginTurn(accountId, sessionId, "restored");
+            await killRunner(runner, sessionId);
+            await connect(daemon);
+            const hold = { action: "hold", sessionId, holdId: randomUUID(), restoredTurnId: "restored" };
+            await expect(daemon.timeout(60_000).emitWithAck("machine-session-runner-claims", {
+                ...hold, restoredTurnId: "past",
+            })).resolves.toEqual({ status: "rejected" });
+            await expect(daemon.timeout(60_000).emitWithAck("machine-session-runner-claims", hold))
+                .resolves.toMatchObject({ status: "held", publisherIncarnationId: params.publisherIncarnationId });
+            runner = await registerRunner(params);
+            const claim = () => runner.timeout(60_000).emitWithAck("pending-materialize-next", {
+                sid: sessionId, deliveryState: "provider", foregroundState: "ready", deliveryTiming: "after_foreground_ready",
+            });
+            await expect(claim()).resolves.toMatchObject({ error: "transaction-unavailable" });
+            await expect(daemon.timeout(60_000).emitWithAck("machine-session-runner-claims", {
+                sessionId, holdId: hold.holdId, action: "release",
+            })).resolves.toEqual({ status: "released" });
+            await expect(claim()).resolves.toMatchObject({ ok: true, didMaterialize: false });
+        } finally {
+            runner.close();
+            daemon.close();
+            await app.close();
+        }
+    });
+
     it("stops reading active once the session's machine reports that its runner exited", async () => {
         const machineId = "m-runner-exit";
         const seeded = await seedMachineSession(machineId);
@@ -373,7 +495,7 @@ describe("startSocket machine-reported runner exit", () => {
                 publisherIncarnationId: "runner-a",
             });
 
-            expect(ack).toEqual({ status: "rejected", sessionId: seeded.sessionId, reason: "unmatched" });
+            expect(ack).toEqual({ status: "rejected", sessionId: seeded.sessionId, reason: "superseded" });
             await expect(readPresence(seeded.sessionId)).resolves.toEqual(beforeReport);
         } finally {
             runnerB?.close();
@@ -437,8 +559,11 @@ describe("startSocket machine-reported runner exit", () => {
             const runnerA = await registerRunner({
                 url, token: seeded.token, machineId, sessionId: seeded.sessionId, publisherIncarnationId: "runner-a",
             });
-            await killRunner(runnerA, seeded.sessionId);
             await connect(otherDaemon);
+            await expect(otherDaemon.timeout(60_000).emitWithAck("machine-session-runner-claims", {
+                sessionId: seeded.sessionId, action: "hold", holdId: randomUUID(),
+            })).resolves.toEqual({ status: "rejected" });
+            await killRunner(runnerA, seeded.sessionId);
 
             const ack = await otherDaemon.timeout(5_000).emitWithAck(MACHINE_SESSION_RUNNER_EXITED_EVENT, {
                 sessionId: seeded.sessionId,

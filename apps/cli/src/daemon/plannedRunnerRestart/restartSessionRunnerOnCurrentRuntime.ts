@@ -196,6 +196,7 @@ export async function restartSessionRunnerOnCurrentRuntime(input: Readonly<{
   tracked: TrackedSession | null | undefined;
   currentIdentity: SessionRunnerEntrypointIdentity;
   requestRestart: RequestRestart;
+  deferUntilTurnBoundary?: (tracked: TrackedSession, request: RestartSessionRunnerRequest) => Promise<RestartSessionRunnerResult>;
   resolveActivityDisabledReason?: ResolveActivityDisabledReason;
   refreshTrackedSessionRuntimeSnapshot?: RefreshTrackedSessionRuntimeSnapshot;
   readTerminalAttachmentInfo?: typeof readTerminalAttachmentInfo;
@@ -237,12 +238,17 @@ export async function restartSessionRunnerOnCurrentRuntime(input: Readonly<{
   });
   if (versionGate) return versionGate;
 
+  const handleActivity = (reason: SessionRunnerRestartDisabledReason) => {
+    if (reason === 'turn_in_progress' && tracked.activeTurnId && !input.request.dryRun
+        && input.request.reason === 'daemon_restart_session_runners_command' && input.deferUntilTurnBoundary) {
+      return input.deferUntilTurnBoundary(tracked, input.request);
+    }
+    return skipped('busy', sessionId, reason);
+  };
   const activityDisabledReason = resolveSessionRunnerActivityDisabledReason(sessionId, {}, tracked)
     ?? input.resolveActivityDisabledReason?.(sessionId)
     ?? null;
-  if (activityDisabledReason) {
-    return skipped('busy', sessionId, activityDisabledReason);
-  }
+  if (activityDisabledReason) return handleActivity(activityDisabledReason);
   if (
     input.readServerRuntimeActivity
     && input.request.reason !== USER_CONFIRMED_RESTART_REASON
@@ -271,7 +277,7 @@ export async function restartSessionRunnerOnCurrentRuntime(input: Readonly<{
       return skipped('runner_identity_changed', sessionId);
     }
     if (restart.notSignaledReason === 'activity_in_progress') {
-      return skipped('busy', sessionId, restart.activityDisabledReason ?? 'turn_in_progress');
+      return handleActivity(restart.activityDisabledReason ?? 'turn_in_progress');
     }
     return skipped('busy', sessionId);
   }

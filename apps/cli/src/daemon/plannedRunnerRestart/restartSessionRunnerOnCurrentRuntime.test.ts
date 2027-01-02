@@ -530,6 +530,23 @@ describe('restartSessionRunnerOnCurrentRuntime', () => {
     }));
   });
 
+  it('defers an explicit refresh when the turn opens during the final probe', async () => {
+    const tracked = trackedSession();
+    const request = {
+      sessionId: 'sess-1', mode: 'force_current_cli', reason: 'daemon_restart_session_runners_command',
+    } as const;
+    const deferUntilTurnBoundary = vi.fn(async () => ({ ok: true, status: 'restarted', sessionId: 'sess-1' } as const));
+    const result = await restartSessionRunnerOnCurrentRuntime({
+      request, tracked, currentIdentity: currentIdentity('0.2.11'), deferUntilTurnBoundary,
+      requestRestart: async () => {
+        tracked.activeTurnId = 'started-during-probe';
+        return { signaled: false, notSignaledReason: 'activity_in_progress', activityDisabledReason: 'turn_in_progress' };
+      },
+    });
+    expect(deferUntilTurnBoundary).toHaveBeenCalledWith(tracked, request);
+    expect(result.status).toBe('restarted');
+  });
+
   it('reports the exact busy reason when the planned restart signal guard rejects for activity', async () => {
     const requestRestart = vi.fn(async () => ({
       signaled: false,

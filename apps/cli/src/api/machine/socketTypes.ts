@@ -1,8 +1,10 @@
 import type { SocketRpcCallPayload, SocketRpcCallResponse, SocketRpcRequestPayload, Update } from '../types';
 import { SOCKET_RPC_EVENTS } from '@happier-dev/protocol/socketRpc';
-import { MACHINE_SESSION_RUNNER_EXITED_EVENT } from '@happier-dev/protocol';
+import { MACHINE_SESSION_RUNNER_CLAIMS_EVENT, MACHINE_SESSION_RUNNER_EXITED_EVENT } from '@happier-dev/protocol';
 import type {
   DirectSessionTranscriptDeltaEphemeral,
+  MachineSessionRunnerClaimsRequest,
+  MachineSessionRunnerClaimsAck,
   MachineSessionRunnerExitedAck,
   MachineSessionRunnerExitedRequest,
   ActionOperationRevisionEphemeralV1,
@@ -44,6 +46,11 @@ export interface DaemonToServerEvents {
         | { result: 'version-mismatch'; version: number; daemonState: string }
         | { result: 'success'; version: number; daemonState: string }
     ) => void
+  ) => void;
+
+  [MACHINE_SESSION_RUNNER_CLAIMS_EVENT]: (
+    data: MachineSessionRunnerClaimsRequest,
+    cb?: (answer: MachineSessionRunnerClaimsAck) => void
   ) => void;
 
   [MACHINE_SESSION_RUNNER_EXITED_EVENT]: (
