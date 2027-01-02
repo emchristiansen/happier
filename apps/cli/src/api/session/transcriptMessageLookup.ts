@@ -1,20 +1,34 @@
 import axios from 'axios';
-import { TIMEOUT_FLOOR_MS } from '@happier-dev/protocol';
+import {
+    readPendingLocalId,
+    SessionMessageRoleSchema,
+    SessionTranscriptObservationProvenanceV1Schema,
+    type SessionTranscriptObservationV1,
+    TIMEOUT_FLOOR_MS,
+} from '@happier-dev/protocol';
+import { z } from 'zod';
 import type { ManagedConnectionSupervisor } from '@happier-dev/connection-supervisor';
 import { Agent as HttpAgent } from 'node:http';
 import { Agent as HttpsAgent } from 'node:https';
 
 import { runSupervisedRequest } from '@/api/connection/requestSupervision/runSupervisedRequest';
 import { configuration } from '@/configuration';
+import { fetchEncryptedTranscriptMessagesPage, MAX_TRANSCRIPT_MESSAGES_PAGE_SIZE } from '@/session/replay/fetchEncryptedTranscriptMessages';
 import { resolveServerHttpBaseUrl } from '@/session/transport/http/serverHttpBaseUrl';
 import { SessionMessageContentSchema, type SessionMessageContent } from '../types';
-import { readAuthenticationStatus, readHttpStatus } from '@/api/client/httpStatusError';
+import { isPermanentRequestError, readAuthenticationStatus, readHttpStatus } from '@/api/client/httpStatusError';
 import { TranscriptRecoveryCoordinator, type TranscriptRecoveryResult } from './recovery/TranscriptRecoveryCoordinator';
 import { readNonBlankOpaqueIdentifier } from '@/utils/opaqueIdentifiers';
-import { readPendingLocalId } from '@happier-dev/protocol';
 
 const KEEP_ALIVE_HTTP_AGENT = new HttpAgent({ keepAlive: true, maxSockets: 16 });
 const KEEP_ALIVE_HTTPS_AGENT = new HttpsAgent({ keepAlive: true, maxSockets: 16 });
+
+const observationMetadataSchema = z.object({
+    messageRole: SessionMessageRoleSchema,
+    sourceCreatedAt: z.number().int().nonnegative(),
+    sourceUpdatedAt: z.number().int().nonnegative(),
+    transcriptObservationProvenance: SessionTranscriptObservationProvenanceV1Schema,
+});
 
 export type TranscriptMessageLookupResult = {
     id: string;
@@ -24,6 +38,7 @@ export type TranscriptMessageLookupResult = {
     createdAt: number;
     updatedAt: number;
     content: SessionMessageContent;
+    observation?: z.infer<typeof observationMetadataSchema>;
 };
 
 export type TranscriptLookupOutcome =
@@ -140,6 +155,7 @@ function parseTranscriptLookupMessageFromUnknown(found: unknown): TranscriptMess
     if (!(typeof createdAtRaw === 'number' && Number.isSafeInteger(createdAtRaw) && createdAtRaw >= 0)) return null;
     const updatedAtRaw = record.updatedAt;
     if (!(typeof updatedAtRaw === 'number' && Number.isSafeInteger(updatedAtRaw) && updatedAtRaw >= 0)) return null;
+    const observation = record.transcriptObservationProvenance ? observationMetadataSchema.safeParse(record) : null;
     return {
         id: record.id,
         seq: record.seq,
@@ -148,7 +164,34 @@ function parseTranscriptLookupMessageFromUnknown(found: unknown): TranscriptMess
         createdAt: createdAtRaw,
         updatedAt: updatedAtRaw,
         content: content.data,
+        ...(observation?.success ? { observation: observation.data } : {}),
     };
+}
+
+// The exact GET limits path parameters and the batch POST only reports absence.
+// Look for the original in its chain, newest first, without putting the local ID in the URL.
+export async function findTranscriptMessageForRevision(
+    token: string,
+    row: SessionTranscriptObservationV1,
+): Promise<TranscriptMessageLookupResult | null> {
+    let beforeSeq: number | undefined;
+    try {
+        for (;;) {
+            const page = await fetchEncryptedTranscriptMessagesPage({
+                token, sessionId: row.sessionId, role: row.messageRole,
+                scope: row.sidechainId ? 'sidechain' : 'main', sidechainId: row.sidechainId,
+                limit: MAX_TRANSCRIPT_MESSAGES_PAGE_SIZE, beforeSeq,
+            });
+            const match = page.messages.find(message => message.localId === row.localId);
+            if (match) return parseTranscriptLookupMessageFromUnknown(match);
+            if (!page.hasMore || page.nextBeforeSeq === null) return null;
+            beforeSeq = page.nextBeforeSeq;
+        }
+    } catch (error) {
+        // The write was already rejected. Only 408 and 429 warrant retrying a 4xx lookup.
+        if (isPermanentRequestError(error) || readHttpStatus(error) === 425) return null;
+        throw error;
+    }
 }
 
 export async function findTranscriptEncryptedMessageByLocalIdV2(params: {

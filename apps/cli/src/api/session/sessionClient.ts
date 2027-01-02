@@ -13,7 +13,7 @@ import { backoff, delayUnrefAbortable } from '@/utils/time';
 import { classifyServerEndpointError } from '@/api/client/classifyServerEndpointError';
 import { PendingInputRetryEpisode } from './pendingInputRetryEpisode';
 import { SessionArchiveInputAdmission, type RequestArchivedSessionCleanup } from './sessionArchiveInputAdmission';
-import { LruSet } from '@/utils/collections/lru';
+import { LruSet, setBoundedMap } from '@/utils/collections/lru';
 import { readNonBlankOpaqueIdentifier } from '@/utils/opaqueIdentifiers';
 import { readTranscriptSidechainId } from '@/session/shared/readTranscriptSidechainId';
 import { createSerializedWorkQueueDiagnostics, type SerializedWorkDiagnosticContext } from '@/utils/serializedWorkQueueDiagnostics';
@@ -797,6 +797,7 @@ export class ApiSessionClient extends EventEmitter {
     private readonly pendingMaterializedLocalIds = new Set<string>();
     private readonly committedLocalIdsAwaitingEcho = new Set<string>();
     private readonly pendingClaudeJsonlConsumedKeysByLocalId = new Map<string, string>();
+    private readonly liveClaudeCreatedAtByLocalId = new Map<string, number>();
     private readonly pendingQueueMaterializedLocalIds = new Set<string>();
     private readonly canonicalPendingDeliveryByLocalId = new Map<string, Readonly<{
         custody: PendingInputCustody;
@@ -5547,6 +5548,10 @@ export class ApiSessionClient extends EventEmitter {
                     if (isToolTraceEnabled()) recordClaudeToolTraceEvents({ sessionId: this.sessionId, body: message });
                     const localId = requireExactCommitLocalId(buildClaudeJsonlLocalId(message));
                     const { body, content, sidechainId } = await this.prepareClaudeSessionMessage(message, meta);
+                    // The SDK and the subagent file can publish different projections of one
+                    // Claude row. Only updatedAt advances when the other projection arrives.
+                    const createdAt = this.liveClaudeCreatedAtByLocalId.get(localId) ?? observedAt;
+                    setBoundedMap(this.liveClaudeCreatedAtByLocalId, localId, createdAt, SESSION_CLIENT_RECEIVED_MESSAGE_ID_CACHE_MAX_ENTRIES);
                     const text = turnToken ? extractTurnAssistantTextFromSessionContent(content) : null;
                     const observeCommit = this.createClaudeTranscriptCommitObserver(body);
                     this.logSendWhileDisconnected('Claude session message', { type: message.type });
@@ -5561,7 +5566,7 @@ export class ApiSessionClient extends EventEmitter {
                             localId,
                             sidechainId,
                             messageRole: resolveClaudeSessionMessageRole(message),
-                            createdAt: observedAt,
+                            createdAt,
                             updatedAt: observedAt,
                             provenance: { kind: 'non_dependent', source: sidechainId ? 'sidechain' : 'external' },
                         }),
