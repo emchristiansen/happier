@@ -176,6 +176,18 @@ describe('tmux session resource policy', () => {
     });
   });
 
+  it.each(['session', 'ultra', undefined])('uses daemon Astra policy %s over stale runner settings', async (policy) => {
+    const config = await buildTmuxSpawnConfig({
+      launchId: LAUNCH_ID,
+      agent: 'codex',
+      directory: '/tmp',
+      extraEnv: { HAPPIER_CODEX_ASTRA_EFFORT: 'ultra' },
+      processEnv: { PATH: '/bin', HAPPIER_CODEX_ASTRA_EFFORT: policy },
+    });
+
+    expect(config.tmuxEnv.HAPPIER_CODEX_ASTRA_EFFORT).toBe(policy ?? '');
+  });
+
   it.each([
     { title: 'carries the daemon\'s Claude effort pin', daemonValue: '{"claude-opus-5-5":"medium"}', expected: '{"claude-opus-5-5":"medium"}' },
     { title: 'masks a stale tmux-server Claude effort pin when the daemon has none', daemonValue: undefined, expected: '' },

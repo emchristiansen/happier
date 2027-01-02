@@ -1322,7 +1322,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
     // Keep the session preference for other models. Native resumes can ignore
     // thread config, so use the same policy for every turn and collaboration mode.
     const effectiveReasoningEffort = () =>
-        effectiveCodexReasoningEffort(currentModelId, requestedReasoningEffort);
+        effectiveCodexReasoningEffort(currentModelId, requestedReasoningEffort, runtimeEnv);
     let currentServiceTier: string | null = null;
     let hasServiceTierOverride = false;
     let pendingTurnStartSeqInclusive: number | null = null;
@@ -5553,7 +5553,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
                 try {
                     const input = await buildCodexTurnInputForPrompt(promptForAttempt, params.directory, optionsForAttempt);
                     const model = currentModelId;
-                    const currentReasoningEffort = effectiveCodexReasoningEffort(model, requestedReasoningEffort);
+                    const currentReasoningEffort = effectiveReasoningEffort();
                     const collaborationMode = currentCollaborationMode
                         ? {
                             ...currentCollaborationMode,
